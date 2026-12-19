@@ -151,48 +151,57 @@ export default function BoldPayButton({
         loadBoldPaymentButtonScript(),
       ]);
 
-      const contentType = configRes.headers.get('content-type') || '';
-      if (!contentType.toLowerCase().includes('application/json')) {
-        // Static hosting (e.g. GitHub Pages) has no /api/* server: open Bold's official
-        // zero-backend Botón de Pagos (open-amount) using ONLY the public Identity Key.
+      const tryOpenPublicEmbeddedCheckout = async (): Promise<boolean> => {
         let publicApiKey = sanitizeBoldPublicApiKey(import.meta.env.VITE_BOLD_API_KEY);
         if (!publicApiKey) {
           const settings = await getBillingSettingsFromFirestore().catch(() => null);
           publicApiKey = sanitizeBoldPublicApiKey(settings?.boldPublicApiKey);
         }
 
-        if (publicApiKey && scriptLoaded && typeof window.BoldCheckout === 'function') {
-          const amountNote = invoice.amount ? ` · Total: ${invoice.amount}` : '';
-          const description = `Factura ${invoice.reference}${amountNote}${
-            invoice.concept ? ` - ${invoice.concept}` : ''
-          }`.slice(0, 100);
-          const redirectionUrl =
-            window.location.protocol === 'https:'
-              ? `${window.location.origin}/tramites.html`
-              : undefined;
+        if (!publicApiKey || !scriptLoaded || typeof window.BoldCheckout !== 'function') {
+          return false;
+        }
 
-          try {
-            document.querySelectorAll('bold-embedded-checkout').forEach((el) => el.remove());
-            const checkout = new window.BoldCheckout({
-              apiKey: publicApiKey,
-              description,
-              redirectionUrl,
-              renderMode: 'embedded',
-            });
-            checkout.open();
-            return;
-          } catch {
-            // Fall through to helpful error below
-          }
+        const amountNote = invoice.amount ? ` · Total: ${invoice.amount}` : '';
+        const description = `Factura ${invoice.reference}${amountNote}${
+          invoice.concept ? ` - ${invoice.concept}` : ''
+        }`.slice(0, 100);
+        const redirectionUrl =
+          window.location.protocol === 'https:'
+            ? `${window.location.origin}/tramites.html`
+            : undefined;
+
+        try {
+          document.querySelectorAll('bold-embedded-checkout').forEach((el) => el.remove());
+          const checkout = new window.BoldCheckout({
+            apiKey: publicApiKey,
+            description,
+            redirectionUrl,
+            renderMode: 'embedded',
+          });
+          checkout.open();
+          return true;
+        } catch {
+          return false;
+        }
+      };
+
+      const contentType = configRes.headers.get('content-type') || '';
+      if (!contentType.toLowerCase().includes('application/json')) {
+        // Static hosting (e.g. GitHub Pages) has no /api/* server: open Bold's official
+        // zero-backend Botón de Pagos (open-amount) using ONLY the public Identity Key.
+        if (await tryOpenPublicEmbeddedCheckout()) {
+          return;
         }
 
         onError(
-          'Para activar pagos directos desde GitHub Pages sin servidor, ingresa tu Llave de identidad pública de Bold en Panel Admin → Pagos → Impuestos y Bold.'
+          'Para activar pagos directos sin servidor, ingresa tu Llave de identidad pública de Bold en Panel Admin → Pagos → Impuestos y Bold.'
         );
         return;
       }
 
       const data = (await configRes.json()) as {
+        code?: string;
         apiKey?: string;
         orderId?: string;
         amount?: string;
@@ -202,6 +211,14 @@ export default function BoldPayButton({
         redirectionUrl?: string;
         error?: string;
       };
+
+      if (
+        (!configRes.ok &&
+          (configRes.status === 503 || data.code === 'BOLD_NOT_CONFIGURED')) &&
+        (await tryOpenPublicEmbeddedCheckout())
+      ) {
+        return;
+      }
 
       if (!configRes.ok || !data.apiKey || !data.orderId) {
         onError(

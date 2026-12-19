@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import crypto from 'crypto';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -531,7 +532,9 @@ async function probeBoldIdentityKey(
 }
 
 async function resolveBoldCredentials(forceRefresh = false): Promise<ResolvedBoldCredentials> {
-  const rawApiKey = normalizeBoldSecretValue(process.env.BOLD_API_KEY);
+  const rawApiKey = normalizeBoldSecretValue(
+    process.env.BOLD_API_KEY || process.env.VITE_BOLD_API_KEY
+  );
   const rawSecretKey = normalizeBoldSecretValue(process.env.BOLD_SECRET_KEY);
   const rawWebhookSecret = normalizeBoldSecretValue(process.env.BOLD_WEBHOOK_SECRET);
   const keyLengths = {
@@ -1229,8 +1232,9 @@ async function startServer() {
     const boldSecretKey = creds.secretKey;
     if (!boldApiKey) {
       res.status(503).json({
+        code: 'BOLD_NOT_CONFIGURED',
         error:
-          'El botón de pagos Bold aún no está activado. El administrador debe configurar BOLD_API_KEY en el servidor.',
+          'El botón de pagos Bold aún no está activado. El administrador debe configurar BOLD_API_KEY y BOLD_SECRET_KEY en las variables de entorno del servidor (Render → Environment).',
       });
       return;
     }
@@ -1528,8 +1532,9 @@ async function startServer() {
     const boldSecretKey = creds.secretKey;
     if (!boldApiKey) {
       res.status(503).json({
+        code: 'BOLD_NOT_CONFIGURED',
         error:
-          'El botón de donaciones Bold aún no está activado. El administrador debe configurar BOLD_API_KEY en el servidor.',
+          'El botón de donaciones Bold aún no está activado. El administrador debe configurar BOLD_API_KEY y BOLD_SECRET_KEY en las variables de entorno del servidor (Render → Environment).',
       });
       return;
     }
@@ -1984,7 +1989,9 @@ async function startServer() {
       res.json({
         items: rows.map(serializeBoldPayment),
         config: {
-          apiKeyConfigured: Boolean(process.env.BOLD_API_KEY?.trim()),
+          apiKeyConfigured: Boolean(
+            (process.env.BOLD_API_KEY || process.env.VITE_BOLD_API_KEY)?.trim()
+          ),
           webhookSecretConfigured: Boolean(
             process.env.BOLD_WEBHOOK_SECRET?.trim() ||
               process.env.BOLD_SECRET_KEY?.trim() ||
