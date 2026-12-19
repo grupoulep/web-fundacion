@@ -35,6 +35,8 @@ import {
   type PaymentRecord,
   type PazYSalvoRecord,
 } from '../security/firestoreTramites';
+import { isSupabaseConfigured } from '../lib/supabase';
+import { getPublicApprovedBoldPaymentsByCedulaFromSupabase } from '../security/supabaseTramites';
 import {
   calculateInvoiceBreakdown,
   DEFAULT_BILLING_SETTINGS,
@@ -158,7 +160,7 @@ function PublicConsultaPagosPanel({
     setReadyCheckoutLinks({});
 
     try {
-      const [payments, boldStatusRes, liveBillingSettings] = await Promise.all([
+      const [payments, boldStatusApi, boldStatusSupabase, liveBillingSettings] = await Promise.all([
         getPublicPaymentsByCedulaFromFirestore(cleanCedula),
         fetch(resolveApiUrl(`/api/public/bold-status/${encodeURIComponent(cleanCedula)}`), {
           cache: 'no-store',
@@ -171,11 +173,18 @@ function PublicConsultaPagosPanel({
             return Array.isArray(json.approved) ? json.approved : [];
           })
           .catch(() => [] as BoldApprovedRecord[]),
+        isSupabaseConfigured
+          ? getPublicApprovedBoldPaymentsByCedulaFromSupabase(cleanCedula).catch(
+              () => [] as BoldApprovedRecord[]
+            )
+          : Promise.resolve([] as BoldApprovedRecord[]),
         getBillingSettingsFromFirestore().catch(() => ({ ...DEFAULT_BILLING_SETTINGS })),
       ]);
 
       setResults(payments);
-      setBoldConfirmed(boldStatusRes);
+      setBoldConfirmed(
+        boldStatusApi.length > 0 ? boldStatusApi : boldStatusSupabase
+      );
       setBillingSettings(liveBillingSettings);
 
       if (autoExpandRef) {

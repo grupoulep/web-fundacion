@@ -25,7 +25,12 @@ import {
   isSupabaseAdminUser,
   isSupabaseConfigured,
   SUPABASE_ADMIN_EMAIL,
+  supabaseProjectUrl,
 } from '../lib/supabase';
+import {
+  listAdminBoldPaymentsFromSupabase,
+  markBoldPaymentSyncedInSupabase,
+} from '../security/supabaseTramites';
 import type { User as SupabaseUser } from '@supabase/supabase-js';
 import {
   auth,
@@ -611,18 +616,21 @@ export default function AdminPortalOverlay({
   );
 
   const refreshFirestoreAuditLogs = useCallback(async () => {
-    if (!isFirebaseAdminUser(auth.currentUser)) return;
+    const canReadAudit = isSupabaseConfigured
+      ? isSupabaseAdminUser(supabaseUser)
+      : isFirebaseAdminUser(auth.currentUser);
+    if (!canReadAudit) return;
     setLoadingAudit(true);
     setAuditError('');
     try {
       const items = await fetchFirestoreAuditLogsOnce();
       setAuditLogs(items);
     } catch {
-      setAuditError('No se pudieron actualizar los registros de auditoría desde Firestore.');
+      setAuditError('No se pudieron actualizar los registros de auditoría.');
     } finally {
       setLoadingAudit(false);
     }
-  }, []);
+  }, [supabaseUser]);
 
   const loadBoldPayments = useCallback(async () => {
     if (!authToken) return;
@@ -638,11 +646,27 @@ export default function AdminPortalOverlay({
       if (data) {
         setBoldPayments(Array.isArray(data.items) ? data.items : []);
         setBoldConfig(data.config ?? null);
+        return;
+      }
+
+      if (isSupabaseConfigured && isSupabaseAdminUser(supabaseUser)) {
+        const sbItems = await listAdminBoldPaymentsFromSupabase();
+        setBoldPayments(sbItems);
+        setBoldConfig({
+          apiKeyConfigured: Boolean(
+            billingSettings.boldPublicApiKey || import.meta.env.VITE_BOLD_API_KEY
+          ),
+          webhookSecretConfigured: true,
+          sandboxMode: false,
+          webhookUrl: supabaseProjectUrl
+            ? `${supabaseProjectUrl}/functions/v1/bold-webhook`
+            : '/api/bold/webhook',
+        });
       }
     } finally {
       setLoadingBoldPayments(false);
     }
-  }, [authToken, buildAuditHeaders]);
+  }, [authToken, billingSettings.boldPublicApiKey, buildAuditHeaders, supabaseUser]);
 
   const handleSyncBoldPayment = useCallback(
     async (boldItem: BoldPaymentItem) => {
@@ -689,11 +713,24 @@ export default function AdminPortalOverlay({
               ? `Factura ${matchedInvoice.reference} (C.C. ${matchedInvoice.cedula}) marcada como pagada desde Bold.`
               : `Transacción Bold ${boldItem.reference || boldItem.paymentLinkId} marcada como sincronizada.`,
           });
+        } else if (isSupabaseConfigured) {
+          await markBoldPaymentSyncedInSupabase(boldItem.id);
+          setBoldPayments((prev) =>
+            prev.map((row) =>
+              row.id === boldItem.id ? { ...row, firestoreSynced: true } : row
+            )
+          );
+          setPaymentNotice({
+            type: 'ok',
+            text: matchedInvoice
+              ? `Factura ${matchedInvoice.reference} (C.C. ${matchedInvoice.cedula}) marcada como pagada desde Bold.`
+              : `Transacción Bold ${boldItem.reference || boldItem.paymentLinkId} marcada como sincronizada.`,
+          });
         }
       } catch {
         setPaymentNotice({
           type: 'err',
-          text: 'No se pudo sincronizar el pago de Bold con la factura en Firestore.',
+          text: 'No se pudo sincronizar el pago de Bold con la factura.',
         });
       } finally {
         setSyncingBoldId(null);

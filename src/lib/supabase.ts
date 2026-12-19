@@ -19,6 +19,8 @@ export const isSupabaseConfigured = Boolean(
   isValidHttpsUrl(rawSupabaseUrl) && rawSupabaseAnonKey.length >= 20
 );
 
+export const supabaseProjectUrl = isSupabaseConfigured ? rawSupabaseUrl : '';
+
 let clientInstance: SupabaseClient | null = null;
 
 export function getSupabaseClient(): SupabaseClient | null {

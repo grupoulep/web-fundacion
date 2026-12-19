@@ -936,7 +936,82 @@ async function startServer() {
       const currency = String(amountObj.currency || 'COP').trim().toUpperCase() || 'COP';
       const transactionDate = String(dataObj.transaction_date || '').trim();
 
+      const mirrorWebhookToSupabase = async (params: {
+        invoiceId?: string;
+        cedula?: string;
+        reference: string;
+        status: string;
+      }) => {
+        const sbUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '')
+          .trim()
+          .replace(/\/+$/, '');
+        const sbServiceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+        if (!sbUrl || !sbServiceKey) return;
+        try {
+          const parsedUrl = new URL(sbUrl);
+          if (parsedUrl.protocol !== 'https:') return;
+        } catch {
+          return;
+        }
+        try {
+          const formattedCop =
+            amountCop > 0 ? `$${Math.round(amountCop).toLocaleString('es-CO')}` : '';
+          await fetch(`${sbUrl}/rest/v1/bold_payments`, {
+            method: 'POST',
+            headers: {
+              apikey: sbServiceKey,
+              Authorization: `Bearer ${sbServiceKey}`,
+              'Content-Type': 'application/json',
+              Prefer: 'resolution=ignore-duplicates',
+            },
+            body: JSON.stringify({
+              payment_link_id: metadataReference.startsWith('LNK_') ? metadataReference : '',
+              invoice_id: params.invoiceId || '',
+              cedula: params.cedula || '',
+              reference: params.reference,
+              concept: 'Pago confirmado vía Webhook Bold',
+              amount_display: formattedCop,
+              amount_cop: String(amountCop),
+              currency,
+              status: params.status,
+              event_type: eventType || 'UNKNOWN',
+              bold_payment_id: boldPaymentId,
+              bold_subject: boldSubject,
+              payment_method: paymentMethod,
+              card_brand: cardBrand,
+              webhook_event_id: webhookEventId,
+              transaction_date: transactionDate,
+              firestore_synced: params.status === 'APPROVED',
+            }),
+            signal: AbortSignal.timeout(6000),
+          });
+          if (params.status === 'APPROVED' && params.cedula && CEDULA_REGEX.test(params.cedula)) {
+            await fetch(
+              `${sbUrl}/rest/v1/payments?cedula=eq.${encodeURIComponent(
+                params.cedula
+              )}&reference=ilike.${encodeURIComponent(params.reference)}&is_paid=eq.false`,
+              {
+                method: 'PATCH',
+                headers: {
+                  apikey: sbServiceKey,
+                  Authorization: `Bearer ${sbServiceKey}`,
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ is_paid: true, updated_by: 'bold-webhook' }),
+                signal: AbortSignal.timeout(6000),
+              }
+            );
+          }
+        } catch (sbErr) {
+          console.error('Supabase webhook mirror error:', sbErr);
+        }
+      };
+
       if (!isSqlConfigured) {
+        await mirrorWebhookToSupabase({
+          reference: metadataReference || boldSubject || boldPaymentId,
+          status: mappedStatus,
+        });
         console.log(
           `[Bold Webhook] Evento verificado (${eventType || 'UNKNOWN'}): ref=${metadataReference || 'N/A'} estado=${mappedStatus}`
         );
@@ -958,6 +1033,15 @@ async function startServer() {
           currency,
           transactionDate,
         });
+
+        if (!duplicate) {
+          await mirrorWebhookToSupabase({
+            invoiceId: row.invoiceId,
+            cedula: row.cedula,
+            reference: row.reference || metadataReference || boldSubject || boldPaymentId,
+            status: row.status,
+          });
+        }
 
         if (!duplicate && mappedStatus === 'APPROVED') {
           if (row.cedula && CEDULA_REGEX.test(row.cedula)) {

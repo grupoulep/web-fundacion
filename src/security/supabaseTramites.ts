@@ -537,3 +537,129 @@ export async function saveBillingSettingsInSupabase(input: {
   }
   return mapRowToBillingSettings(data as BillingSettingsRow);
 }
+
+export interface SupabaseBoldApprovedRecord {
+  invoiceId: string;
+  reference: string;
+  paymentLinkId: string;
+  paymentMethod: string;
+  amountDisplay: string;
+  transactionDate: string;
+}
+
+export interface SupabaseBoldPaymentLedgerItem {
+  id: number;
+  paymentLinkId: string;
+  checkoutUrl: string;
+  invoiceId: string;
+  storageMode: string;
+  cedula: string;
+  reference: string;
+  concept: string;
+  amountDisplay: string;
+  amountCop: number;
+  currency: string;
+  status: string;
+  eventType: string;
+  boldPaymentId: string;
+  boldSubject: string;
+  paymentMethod: string;
+  cardBrand: string;
+  webhookEventId: string;
+  transactionDate: string;
+  firestoreSynced: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface BoldPaymentTableRow {
+  id: number;
+  payment_link_id: string;
+  checkout_url: string;
+  invoice_id: string;
+  storage_mode: string;
+  cedula: string;
+  reference: string;
+  concept: string;
+  amount_display: string;
+  amount_cop: string;
+  currency: string;
+  status: string;
+  event_type: string;
+  bold_payment_id: string;
+  bold_subject: string;
+  payment_method: string;
+  card_brand: string;
+  webhook_event_id: string;
+  transaction_date: string;
+  firestore_synced: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function getPublicApprovedBoldPaymentsByCedulaFromSupabase(
+  rawCedula: string
+): Promise<SupabaseBoldApprovedRecord[]> {
+  const cleanCedula = rawCedula.replace(/\D/g, '');
+  if (!CEDULA_REGEX.test(cleanCedula)) return [];
+  const client = getSupabaseClient();
+  if (!client) return [];
+
+  const { data, error } = await client.rpc('lookup_approved_bold_payments_by_cedula', {
+    p_cedula: cleanCedula,
+  });
+  if (error || !Array.isArray(data)) return [];
+  return data.map((row: Record<string, unknown>) => ({
+    invoiceId: String(row.invoice_id ?? ''),
+    reference: String(row.reference ?? ''),
+    paymentLinkId: String(row.payment_link_id ?? ''),
+    paymentMethod: String(row.payment_method ?? ''),
+    amountDisplay: String(row.amount_display ?? ''),
+    transactionDate: String(row.transaction_date ?? ''),
+  }));
+}
+
+export async function listAdminBoldPaymentsFromSupabase(): Promise<
+  SupabaseBoldPaymentLedgerItem[]
+> {
+  const { client } = await requireVerifiedSupabaseAdmin();
+  const { data, error } = await client
+    .from('bold_payments')
+    .select('*')
+    .order('updated_at', { ascending: false })
+    .limit(300);
+
+  if (error || !Array.isArray(data)) {
+    return [];
+  }
+  return (data as BoldPaymentTableRow[]).map((row) => ({
+    id: Number(row.id),
+    paymentLinkId: String(row.payment_link_id ?? ''),
+    checkoutUrl: String(row.checkout_url ?? ''),
+    invoiceId: String(row.invoice_id ?? ''),
+    storageMode: String(row.storage_mode ?? 'multi'),
+    cedula: String(row.cedula ?? ''),
+    reference: String(row.reference ?? ''),
+    concept: String(row.concept ?? ''),
+    amountDisplay: String(row.amount_display ?? ''),
+    amountCop: Number(row.amount_cop) || 0,
+    currency: String(row.currency ?? 'COP'),
+    status: String(row.status ?? 'PENDING'),
+    eventType: String(row.event_type ?? ''),
+    boldPaymentId: String(row.bold_payment_id ?? ''),
+    boldSubject: String(row.bold_subject ?? ''),
+    paymentMethod: String(row.payment_method ?? ''),
+    cardBrand: String(row.card_brand ?? ''),
+    webhookEventId: String(row.webhook_event_id ?? ''),
+    transactionDate: String(row.transaction_date ?? ''),
+    firestoreSynced: Boolean(row.firestore_synced),
+    createdAt: row.created_at || new Date().toISOString(),
+    updatedAt: row.updated_at || row.created_at || new Date().toISOString(),
+  }));
+}
+
+export async function markBoldPaymentSyncedInSupabase(id: number): Promise<void> {
+  const { client } = await requireVerifiedSupabaseAdmin();
+  await client.from('bold_payments').update({ firestore_synced: true }).eq('id', id);
+}
+

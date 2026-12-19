@@ -320,6 +320,90 @@ create policy "admin_insert_audit_logs"
   on public.audit_logs for insert
   with check (public.is_ulep_admin());
 
+-- ----------------------------------------------------------------------------
+-- 8. PAGOS CONFIRMADOS VÍA WEBHOOK DE BOLD
+-- ----------------------------------------------------------------------------
+create table if not exists public.bold_payments (
+  id bigint generated always as identity primary key,
+  payment_link_id text not null default '',
+  checkout_url text not null default '',
+  invoice_id text not null default '',
+  storage_mode text not null default 'multi',
+  cedula text not null default '',
+  reference text not null default '',
+  concept text not null default '',
+  amount_display text not null default '',
+  amount_cop text not null default '0',
+  currency text not null default 'COP',
+  status text not null default 'PENDING' check (status in ('PENDING','APPROVED','REJECTED','VOIDED','EXPIRED')),
+  event_type text not null default '',
+  bold_payment_id text not null default '',
+  bold_subject text not null default '',
+  payment_method text not null default '',
+  card_brand text not null default '',
+  webhook_event_id text not null default '',
+  transaction_date text not null default '',
+  firestore_synced boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_bold_payments_cedula on public.bold_payments (cedula);
+create index if not exists idx_bold_payments_reference on public.bold_payments (reference);
+create unique index if not exists idx_bold_payments_webhook_event_id
+  on public.bold_payments (webhook_event_id)
+  where webhook_event_id <> '';
+
+drop trigger if exists trg_bold_payments_updated_at on public.bold_payments;
+create trigger trg_bold_payments_updated_at
+  before update on public.bold_payments
+  for each row execute function public.set_updated_at();
+
+create or replace function public.lookup_approved_bold_payments_by_cedula(p_cedula text)
+returns table (
+  invoice_id text,
+  reference text,
+  payment_link_id text,
+  payment_method text,
+  amount_display text,
+  transaction_date text
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_clean text := regexp_replace(coalesce(p_cedula, ''), '[^0-9]', '', 'g');
+begin
+  if v_clean !~ '^[0-9]{5,15}$' then
+    return;
+  end if;
+
+  return query
+    select
+      bp.invoice_id,
+      bp.reference,
+      bp.payment_link_id,
+      bp.payment_method,
+      bp.amount_display,
+      coalesce(nullif(bp.transaction_date, ''), bp.updated_at::text) as transaction_date
+    from public.bold_payments bp
+    where bp.cedula = v_clean
+      and bp.status = 'APPROVED'
+    order by bp.updated_at desc;
+end;
+$$;
+
+grant execute on function public.lookup_approved_bold_payments_by_cedula(text) to anon, authenticated;
+
+alter table public.bold_payments enable row level security;
+
+drop policy if exists "admin_all_bold_payments" on public.bold_payments;
+create policy "admin_all_bold_payments"
+  on public.bold_payments for all
+  using (public.is_ulep_admin())
+  with check (public.is_ulep_admin());
+
 -- ============================================================================
 -- REALTIME (actualizaciones en vivo para el Panel Administrativo)
 -- ============================================================================
@@ -334,7 +418,8 @@ begin
     'pqrs_submissions',
     'empresa_submissions',
     'course_enrollments',
-    'audit_logs'
+    'audit_logs',
+    'bold_payments'
   ] loop
     if not exists (
       select 1
@@ -347,3 +432,4 @@ begin
     end if;
   end loop;
 end $$;
+
