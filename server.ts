@@ -707,6 +707,10 @@ const DEFAULT_ALLOWED_FRONTEND_ORIGINS = [
 
 function getAllowedCorsOrigins(): Set<string> {
   const allowed = new Set<string>(DEFAULT_ALLOWED_FRONTEND_ORIGINS);
+  const renderExternal = process.env.RENDER_EXTERNAL_URL?.trim().replace(/\/+$/, '') || '';
+  if (/^https:\/\/[a-zA-Z0-9.-]+(?::\d+)?$/.test(renderExternal)) {
+    allowed.add(renderExternal.toLowerCase());
+  }
   const rawExtra = process.env.CORS_ALLOWED_ORIGINS?.trim() || '';
   if (rawExtra) {
     for (const entry of rawExtra.split(',')) {
@@ -733,7 +737,7 @@ function resolvePublicOrigin(req: Request): string {
   if (trustedOrigin) {
     return trustedOrigin;
   }
-  const envUrl = process.env.APP_URL?.trim();
+  const envUrl = (process.env.APP_URL || process.env.RENDER_EXTERNAL_URL || '').trim();
   if (envUrl && /^https:\/\/[a-zA-Z0-9.-]+(?::\d+)?(?:\/.*)?$/.test(envUrl)) {
     return envUrl.replace(/\/+$/, '');
   }
@@ -752,6 +756,98 @@ function resolvePublicOrigin(req: Request): string {
     return '';
   }
   return `${proto}://${rawHost}`;
+}
+
+function getServerSupabaseConfig(): { url: string; serviceKey: string } | null {
+  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '')
+    .trim()
+    .replace(/\/+$/, '');
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (!url || !serviceKey) return null;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:') return null;
+    return { url: parsed.origin, serviceKey };
+  } catch {
+    return null;
+  }
+}
+
+async function recordBoldSessionInSupabase(input: {
+  paymentLinkId: string;
+  checkoutUrl: string;
+  invoiceId: string;
+  storageMode: string;
+  cedula: string;
+  reference: string;
+  concept: string;
+  amountDisplay: string;
+  amountCop: number;
+  currency: string;
+}): Promise<void> {
+  const sb = getServerSupabaseConfig();
+  if (!sb) return;
+  try {
+    await fetch(`${sb.url}/rest/v1/bold_payments`, {
+      method: 'POST',
+      headers: {
+        apikey: sb.serviceKey,
+        Authorization: `Bearer ${sb.serviceKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        payment_link_id: input.paymentLinkId.slice(0, 120),
+        checkout_url: input.checkoutUrl.slice(0, 500),
+        invoice_id: input.invoiceId.slice(0, 128),
+        storage_mode: input.storageMode === 'legacy' ? 'legacy' : 'multi',
+        cedula: input.cedula.slice(0, 15),
+        reference: input.reference.slice(0, 80),
+        concept: input.concept.slice(0, 200),
+        amount_display: input.amountDisplay.slice(0, 40),
+        amount_cop: String(Math.max(0, Math.round(input.amountCop))),
+        currency: (input.currency || 'COP').slice(0, 10),
+        status: 'PENDING',
+        firestore_synced: false,
+      }),
+      signal: AbortSignal.timeout(6000),
+    });
+  } catch (err) {
+    console.warn('Supabase pending Bold session log skipped:', err);
+  }
+}
+
+async function findPendingBoldSessionInSupabase(
+  metadataRef: string
+): Promise<{ id: number; invoiceId: string; cedula: string; reference: string } | null> {
+  const sb = getServerSupabaseConfig();
+  const cleanRef = metadataRef.trim().slice(0, 120);
+  if (!sb || !cleanRef) return null;
+  try {
+    const queryUrl = `${sb.url}/rest/v1/bold_payments?select=id,invoice_id,cedula,reference&or=(payment_link_id.eq.${encodeURIComponent(
+      cleanRef
+    )},reference.eq.${encodeURIComponent(cleanRef)})&order=created_at.desc&limit=1`;
+    const res = await fetch(queryUrl, {
+      headers: {
+        apikey: sb.serviceKey,
+        Authorization: `Bearer ${sb.serviceKey}`,
+      },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok) return null;
+    const rows = (await res.json().catch(() => null)) as
+      | { id?: number; invoice_id?: string; cedula?: string; reference?: string }[]
+      | null;
+    const match = Array.isArray(rows) ? rows[0] : undefined;
+    if (!match || typeof match.id !== 'number') return null;
+    return {
+      id: match.id,
+      invoiceId: String(match.invoice_id ?? ''),
+      cedula: String(match.cedula ?? ''),
+      reference: String(match.reference ?? cleanRef),
+    };
+  } catch {
+    return null;
+  }
 }
 
 function verifyBoldWebhookSignature(
@@ -832,6 +928,12 @@ async function startServer() {
       }
     }
     next();
+  });
+
+  // Healthcheck endpoint for Render and uptime monitors
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({ ok: true });
   });
 
   // Bold Webhook MUST run BEFORE express.json() so raw request bytes stay intact for HMAC-SHA256 verification
@@ -942,65 +1044,96 @@ async function startServer() {
         reference: string;
         status: string;
       }) => {
-        const sbUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '')
-          .trim()
-          .replace(/\/+$/, '');
-        const sbServiceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-        if (!sbUrl || !sbServiceKey) return;
+        const sb = getServerSupabaseConfig();
+        if (!sb) return;
         try {
-          const parsedUrl = new URL(sbUrl);
-          if (parsedUrl.protocol !== 'https:') return;
-        } catch {
-          return;
-        }
-        try {
+          const pendingMatch =
+            !params.cedula || !params.invoiceId
+              ? await findPendingBoldSessionInSupabase(
+                  metadataReference || params.reference || boldSubject
+                )
+              : null;
+          const resolvedInvoiceId = params.invoiceId || pendingMatch?.invoiceId || '';
+          const resolvedCedula = params.cedula || pendingMatch?.cedula || '';
+          const resolvedReference = pendingMatch?.reference || params.reference;
           const formattedCop =
             amountCop > 0 ? `$${Math.round(amountCop).toLocaleString('es-CO')}` : '';
-          await fetch(`${sbUrl}/rest/v1/bold_payments`, {
-            method: 'POST',
-            headers: {
-              apikey: sbServiceKey,
-              Authorization: `Bearer ${sbServiceKey}`,
-              'Content-Type': 'application/json',
-              Prefer: 'resolution=ignore-duplicates',
-            },
-            body: JSON.stringify({
-              payment_link_id: metadataReference.startsWith('LNK_') ? metadataReference : '',
-              invoice_id: params.invoiceId || '',
-              cedula: params.cedula || '',
-              reference: params.reference,
-              concept: 'Pago confirmado vía Webhook Bold',
-              amount_display: formattedCop,
-              amount_cop: String(amountCop),
-              currency,
-              status: params.status,
-              event_type: eventType || 'UNKNOWN',
-              bold_payment_id: boldPaymentId,
-              bold_subject: boldSubject,
-              payment_method: paymentMethod,
-              card_brand: cardBrand,
-              webhook_event_id: webhookEventId,
-              transaction_date: transactionDate,
-              firestore_synced: params.status === 'APPROVED',
-            }),
-            signal: AbortSignal.timeout(6000),
-          });
-          if (params.status === 'APPROVED' && params.cedula && CEDULA_REGEX.test(params.cedula)) {
-            await fetch(
-              `${sbUrl}/rest/v1/payments?cedula=eq.${encodeURIComponent(
-                params.cedula
-              )}&reference=ilike.${encodeURIComponent(params.reference)}&is_paid=eq.false`,
-              {
-                method: 'PATCH',
-                headers: {
-                  apikey: sbServiceKey,
-                  Authorization: `Bearer ${sbServiceKey}`,
-                  'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({ is_paid: true, updated_by: 'bold-webhook' }),
-                signal: AbortSignal.timeout(6000),
-              }
-            );
+
+          if (pendingMatch) {
+            await fetch(`${sb.url}/rest/v1/bold_payments?id=eq.${pendingMatch.id}`, {
+              method: 'PATCH',
+              headers: {
+                apikey: sb.serviceKey,
+                Authorization: `Bearer ${sb.serviceKey}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                status: params.status,
+                event_type: eventType || 'UNKNOWN',
+                bold_payment_id: boldPaymentId,
+                bold_subject: boldSubject,
+                payment_method: paymentMethod,
+                card_brand: cardBrand,
+                webhook_event_id: webhookEventId,
+                transaction_date: transactionDate,
+                amount_cop: amountCop > 0 ? String(amountCop) : undefined,
+                amount_display: formattedCop || undefined,
+                firestore_synced: params.status === 'APPROVED',
+              }),
+              signal: AbortSignal.timeout(6000),
+            });
+          } else {
+            await fetch(`${sb.url}/rest/v1/bold_payments`, {
+              method: 'POST',
+              headers: {
+                apikey: sb.serviceKey,
+                Authorization: `Bearer ${sb.serviceKey}`,
+                'Content-Type': 'application/json',
+                Prefer: 'resolution=ignore-duplicates',
+              },
+              body: JSON.stringify({
+                payment_link_id: metadataReference.startsWith('LNK_') ? metadataReference : '',
+                invoice_id: resolvedInvoiceId,
+                cedula: resolvedCedula,
+                reference: resolvedReference,
+                concept: 'Pago confirmado vía Webhook Bold',
+                amount_display: formattedCop,
+                amount_cop: String(amountCop),
+                currency,
+                status: params.status,
+                event_type: eventType || 'UNKNOWN',
+                bold_payment_id: boldPaymentId,
+                bold_subject: boldSubject,
+                payment_method: paymentMethod,
+                card_brand: cardBrand,
+                webhook_event_id: webhookEventId,
+                transaction_date: transactionDate,
+                firestore_synced: params.status === 'APPROVED',
+              }),
+              signal: AbortSignal.timeout(6000),
+            });
+          }
+
+          if (
+            params.status === 'APPROVED' &&
+            resolvedCedula &&
+            CEDULA_REGEX.test(resolvedCedula)
+          ) {
+            const invoiceFilter = resolvedInvoiceId
+              ? `id=eq.${encodeURIComponent(resolvedInvoiceId)}&is_paid=eq.false`
+              : `cedula=eq.${encodeURIComponent(
+                  resolvedCedula
+                )}&reference=ilike.${encodeURIComponent(resolvedReference)}&is_paid=eq.false`;
+            await fetch(`${sb.url}/rest/v1/payments?${invoiceFilter}`, {
+              method: 'PATCH',
+              headers: {
+                apikey: sb.serviceKey,
+                Authorization: `Bearer ${sb.serviceKey}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({ is_paid: true, updated_by: 'bold-webhook' }),
+              signal: AbortSignal.timeout(6000),
+            });
           }
         } catch (sbErr) {
           console.error('Supabase webhook mirror error:', sbErr);
@@ -1174,24 +1307,27 @@ async function startServer() {
       ? `${publicOrigin}/tramites.html`
       : '';
 
+    const sessionPayload = {
+      paymentLinkId: orderId,
+      checkoutUrl: 'https://checkout.bold.co/library/boldPaymentButton.js',
+      invoiceId,
+      storageMode,
+      cedula: rawCedula,
+      reference,
+      concept: rawConcept || 'Pago institucional Fundación ULEP',
+      amountDisplay: rawAmount || (amountCop > 0 ? `$${amountCop.toLocaleString('es-CO')}` : ''),
+      amountCop,
+      currency,
+    };
+
     if (isSqlConfigured) {
       try {
-        await createBoldPaymentSession({
-          paymentLinkId: orderId,
-          checkoutUrl: 'https://checkout.bold.co/library/boldPaymentButton.js',
-          invoiceId,
-          storageMode,
-          cedula: rawCedula,
-          reference,
-          concept: rawConcept || 'Pago institucional Fundación ULEP',
-          amountDisplay: rawAmount || (amountCop > 0 ? `$${amountCop.toLocaleString('es-CO')}` : ''),
-          amountCop,
-          currency,
-        });
+        await createBoldPaymentSession(sessionPayload);
       } catch (error) {
         console.warn('Bold checkout-config SQL log skipped:', error);
       }
     }
+    await recordBoldSessionInSupabase(sessionPayload);
 
     res.status(201).json({
       apiKey: boldApiKey,
@@ -1323,24 +1459,27 @@ async function startServer() {
         return;
       }
 
+      const linkSessionPayload = {
+        paymentLinkId,
+        checkoutUrl,
+        invoiceId,
+        storageMode,
+        cedula: rawCedula,
+        reference,
+        concept: rawConcept || 'Pago institucional Fundación ULEP',
+        amountDisplay: rawAmount || (amountCop > 0 ? `$${amountCop.toLocaleString('es-CO')}` : ''),
+        amountCop,
+        currency: 'COP',
+      };
+
       if (isSqlConfigured) {
         try {
-          await createBoldPaymentSession({
-            paymentLinkId,
-            checkoutUrl,
-            invoiceId,
-            storageMode,
-            cedula: rawCedula,
-            reference,
-            concept: rawConcept || 'Pago institucional Fundación ULEP',
-            amountDisplay: rawAmount || (amountCop > 0 ? `$${amountCop.toLocaleString('es-CO')}` : ''),
-            amountCop,
-            currency: 'COP',
-          });
+          await createBoldPaymentSession(linkSessionPayload);
         } catch (error) {
           console.warn('Bold create-link SQL log skipped:', error);
         }
       }
+      await recordBoldSessionInSupabase(linkSessionPayload);
 
       res.status(201).json({
         paymentLinkId,
@@ -1776,6 +1915,41 @@ async function startServer() {
     }
 
     if (!isSqlConfigured) {
+      const sb = getServerSupabaseConfig();
+      if (sb) {
+        try {
+          const sbRes = await fetch(
+            `${sb.url}/rest/v1/bold_payments?select=invoice_id,reference,payment_link_id,payment_method,amount_display,transaction_date,updated_at&cedula=eq.${encodeURIComponent(
+              cleanCedula
+            )}&status=eq.APPROVED&order=updated_at.desc`,
+            {
+              headers: {
+                apikey: sb.serviceKey,
+                Authorization: `Bearer ${sb.serviceKey}`,
+              },
+              signal: AbortSignal.timeout(6000),
+            }
+          );
+          if (sbRes.ok) {
+            const sbRows = (await sbRes.json().catch(() => [])) as Record<string, unknown>[];
+            res.json({
+              approved: Array.isArray(sbRows)
+                ? sbRows.map((row) => ({
+                    invoiceId: String(row.invoice_id ?? ''),
+                    reference: String(row.reference ?? ''),
+                    paymentLinkId: String(row.payment_link_id ?? ''),
+                    paymentMethod: String(row.payment_method ?? ''),
+                    amountDisplay: String(row.amount_display ?? ''),
+                    transactionDate: String(row.transaction_date || row.updated_at || ''),
+                  }))
+                : [],
+            });
+            return;
+          }
+        } catch {
+          // Fall through to empty list
+        }
+      }
       res.json({ approved: [] });
       return;
     }

@@ -42,8 +42,8 @@ jobs:
 
       - name: Build production site
         env:
-          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
-          VITE_BOLD_API_KEY: ${{ vars.VITE_BOLD_API_KEY }}
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || secrets.VITE_API_BASE_URL }}
+          VITE_BOLD_API_KEY: ${{ vars.VITE_BOLD_API_KEY || secrets.VITE_BOLD_API_KEY }}
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY || secrets.VITE_SUPABASE_ANON_KEY }}
         run: npm run build
