@@ -194,3 +194,25 @@ export async function markBoldPaymentFirestoreSynced(
     .returning();
   return rows[0] ?? null;
 }
+
+export async function findBoldPaymentByTransactionId(
+  identifier: string
+): Promise<BoldPaymentRow | null> {
+  const cleanId = identifier.trim().slice(0, 120);
+  if (!cleanId) return null;
+  const rows = await db
+    .select()
+    .from(boldPayments)
+    .where(
+      or(
+        eq(boldPayments.paymentLinkId, cleanId),
+        eq(boldPayments.boldPaymentId, cleanId),
+        eq(boldPayments.boldSubject, cleanId),
+        eq(boldPayments.reference, cleanId)
+      )
+    )
+    .orderBy(desc(boldPayments.updatedAt))
+    .limit(1);
+  return rows[0] ?? null;
+}
+

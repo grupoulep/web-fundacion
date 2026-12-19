@@ -22,6 +22,7 @@ import {
 } from './src/db/tramites.ts';
 import {
   createBoldPaymentSession,
+  findBoldPaymentByTransactionId,
   listAllBoldPayments,
   listApprovedBoldPaymentsByCedula,
   markBoldPaymentFirestoreSynced,
@@ -1551,6 +1552,134 @@ async function startServer() {
         error: 'No se pudo conectar con la pasarela Bold. Intenta nuevamente en unos segundos.',
       });
     }
+  });
+
+  // PUBLIC: Query a Bold transaction or payment link status by ID (server-verified against Bold API + local DB)
+  const BOLD_TX_ID_REGEX = /^[A-Za-z0-9_-]{4,120}$/;
+  const normalizeBoldRemoteStatus = (
+    raw: unknown
+  ): 'APPROVED' | 'REJECTED' | 'PENDING' | 'VOIDED' | 'EXPIRED' => {
+    const val = String(raw ?? '').trim().toUpperCase();
+    if (val === 'PAID' || val === 'APPROVED' || val === 'SALE_APPROVED') return 'APPROVED';
+    if (val === 'REJECTED' || val === 'FAILED' || val === 'SALE_REJECTED') return 'REJECTED';
+    if (val === 'VOIDED' || val === 'CANCELLED' || val === 'VOID_APPROVED') return 'VOIDED';
+    if (val === 'EXPIRED') return 'EXPIRED';
+    return 'PENDING';
+  };
+
+  app.get('/api/bold/transactions/:transactionId', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ip = extractClientIp(req);
+    if (!checkBoldLinkRateLimit(ip)) {
+      res.status(429).json({
+        error: 'Demasiadas consultas seguidas. Espera un momento e intenta nuevamente.',
+      });
+      return;
+    }
+
+    const rawId = String(req.params.transactionId ?? '').trim();
+    if (!BOLD_TX_ID_REGEX.test(rawId)) {
+      res.status(400).json({ error: 'Identificador de transacción Bold inválido.' });
+      return;
+    }
+
+    let localRow: BoldPaymentRow | null = null;
+    if (isSqlConfigured) {
+      try {
+        localRow = await findBoldPaymentByTransactionId(rawId);
+      } catch (err) {
+        console.error('Local Bold transaction lookup failed:', err);
+      }
+    }
+
+    const creds = await resolveBoldCredentials();
+    const boldApiKey = creds.apiKey;
+
+    if (boldApiKey) {
+      const targetUrl = rawId.startsWith('LNK_')
+        ? `${BOLD_LINK_API_URL}/${encodeURIComponent(rawId)}`
+        : `https://payments.api.bold.co/v2/payment-voucher/${encodeURIComponent(rawId)}`;
+
+      try {
+        const boldRes = await fetch(targetUrl, {
+          method: 'GET',
+          headers: {
+            Authorization: `x-api-key ${boldApiKey}`,
+            Accept: 'application/json',
+          },
+          signal: AbortSignal.timeout(8000),
+        });
+
+        if (boldRes.ok) {
+          const remote = (await boldRes.json().catch(() => null)) as Record<string, unknown> | null;
+          if (remote && typeof remote === 'object') {
+            const payload =
+              remote.payload && typeof remote.payload === 'object'
+                ? (remote.payload as Record<string, unknown>)
+                : remote;
+            const rawStatus =
+              payload.payment_status ?? payload.status ?? remote.payment_status ?? remote.status;
+            const normalizedStatus = normalizeBoldRemoteStatus(rawStatus);
+            const totalObj =
+              payload.amount && typeof payload.amount === 'object'
+                ? (payload.amount as Record<string, unknown>)
+                : null;
+            const amountCop = Number(
+              payload.total ??
+                totalObj?.total_amount ??
+                payload.amount ??
+                localRow?.amountCop ??
+                0
+            );
+            const paymentMethod = String(
+              payload.payment_method ?? localRow?.paymentMethod ?? ''
+            ).trim();
+            const transactionDate = String(
+              payload.transaction_date ??
+                payload.creation_date ??
+                localRow?.transactionDate ??
+                ''
+            ).trim();
+
+            res.json({
+              found: true,
+              source: 'bold_api',
+              transactionId: rawId,
+              status: normalizedStatus,
+              rawStatus: String(rawStatus ?? ''),
+              amountCop: Number.isFinite(amountCop) ? Math.max(0, Math.round(amountCop)) : 0,
+              currency: String(payload.currency ?? totalObj?.currency ?? 'COP'),
+              paymentMethod,
+              transactionDate,
+            });
+            return;
+          }
+        }
+      } catch (err) {
+        console.error('Bold remote transaction status query failed:', err);
+      }
+    }
+
+    if (localRow) {
+      res.json({
+        found: true,
+        source: 'database',
+        transactionId: rawId,
+        status: normalizeBoldRemoteStatus(localRow.status),
+        rawStatus: localRow.status,
+        amountCop: Number(localRow.amountCop) || 0,
+        currency: localRow.currency || 'COP',
+        paymentMethod: localRow.paymentMethod || '',
+        transactionDate: localRow.transactionDate || localRow.updatedAt.toISOString(),
+      });
+      return;
+    }
+
+    res.status(404).json({
+      found: false,
+      transactionId: rawId,
+      error: 'No se encontró una transacción Bold con ese identificador.',
+    });
   });
 
   // PUBLIC: Exact-cedula approved Bold webhook lookup (so citizen immediately sees confirmed payments)

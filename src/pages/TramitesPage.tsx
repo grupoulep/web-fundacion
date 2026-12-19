@@ -187,7 +187,7 @@ function PublicConsultaPagosPanel({
       }
     } catch {
       setErrorMsg(
-        'No se pudieron consultar tus facturas en Firestore en este momento. Intenta de nuevo.'
+        'No se pudieron consultar tus facturas en este momento. Intenta de nuevo.'
       );
     } finally {
       setLoading(false);
@@ -208,26 +208,53 @@ function PublicConsultaPagosPanel({
     const rawRef = (params.get('ref') || '').trim();
     const txStatus = (params.get('bold-tx-status') || '').trim().toLowerCase();
 
-    if (txStatus === 'approved') {
-      setBoldReturnNotice({
-        tone: 'ok',
-        text: 'Tu pago fue aprobado por Bold. La confirmación de tu factura se refleja aquí automáticamente.',
-      });
-    } else if (txStatus === 'rejected' || txStatus === 'failed') {
-      setBoldReturnNotice({
-        tone: 'err',
-        text: 'El pago en Bold fue rechazado o no se pudo completar. Puedes intentarlo nuevamente desde tu factura.',
-      });
-    } else if (txStatus === 'pending' || txStatus === 'processing') {
-      setBoldReturnNotice({
-        tone: 'warn',
-        text: 'Tu pago en Bold está pendiente de verificación bancaria. Apenas Bold lo confirme, tu factura aparecerá como pagada.',
-      });
-    } else {
-      setBoldReturnNotice({
-        tone: 'ok',
-        text: 'Regresaste desde el Botón de Pagos Bold. Si ya completaste el pago, la confirmación aparecerá aquí automáticamente.',
-      });
+    const applyStatusBanner = (normalized: string) => {
+      if (normalized === 'approved' || normalized === 'paid') {
+        setBoldReturnNotice({
+          tone: 'ok',
+          text: 'Tu pago fue aprobado por Bold. La confirmación de tu factura se refleja aquí automáticamente.',
+        });
+      } else if (
+        normalized === 'rejected' ||
+        normalized === 'failed' ||
+        normalized === 'voided' ||
+        normalized === 'expired'
+      ) {
+        setBoldReturnNotice({
+          tone: 'err',
+          text: 'El pago en Bold fue rechazado o no se pudo completar. Puedes intentarlo nuevamente desde tu factura.',
+        });
+      } else if (normalized === 'pending' || normalized === 'processing') {
+        setBoldReturnNotice({
+          tone: 'warn',
+          text: 'Tu pago en Bold está pendiente de verificación bancaria. Apenas Bold lo confirme, tu factura aparecerá como pagada.',
+        });
+      } else {
+        setBoldReturnNotice({
+          tone: 'ok',
+          text: 'Regresaste desde el Botón de Pagos Bold. Si ya completaste el pago, la confirmación aparecerá aquí automáticamente.',
+        });
+      }
+    };
+
+    applyStatusBanner(txStatus);
+
+    if (boldOrderId && /^[A-Za-z0-9_-]{4,120}$/.test(boldOrderId)) {
+      void fetch(resolveApiUrl(`/api/bold/transactions/${encodeURIComponent(boldOrderId)}`), {
+        cache: 'no-store',
+      })
+        .then(async (res) => {
+          if (!res.ok) return;
+          const ct = res.headers.get('content-type') || '';
+          if (!ct.toLowerCase().includes('application/json')) return;
+          const json = (await res.json()) as { found?: boolean; status?: string };
+          if (json.found && json.status) {
+            applyStatusBanner(json.status.toLowerCase());
+          }
+        })
+        .catch(() => {
+          // Keep redirect status banner when running on static hosting without backend
+        });
     }
 
     window.history.replaceState(null, '', `${window.location.pathname}#consulta-pagos`);

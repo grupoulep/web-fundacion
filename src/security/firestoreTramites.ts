@@ -28,6 +28,23 @@ import {
   sanitizeBoldPublicApiKey,
   type BillingSettings,
 } from '../utils/billingCalc';
+import { isSupabaseConfigured } from '../lib/supabase';
+import {
+  createPaymentInSupabase,
+  createPazYSalvoInSupabase,
+  deletePaymentInSupabase,
+  deletePazYSalvoInSupabase,
+  getBillingSettingsFromSupabase,
+  getPublicPaymentsByCedulaFromSupabase,
+  getPublicPazYSalvosByCedulaFromSupabase,
+  saveBillingSettingsInSupabase,
+  subscribeAdminPaymentsSupabase,
+  subscribeAdminPazYSalvosSupabase,
+  subscribeBillingSettingsSupabase,
+  togglePaymentPaidInSupabase,
+  updatePaymentInSupabase,
+  updatePazYSalvoInSupabase,
+} from './supabaseTramites';
 
 export type { BillingSettings };
 export const BILLING_SETTINGS_COLLECTION = 'billing_settings';
@@ -182,6 +199,9 @@ function sanitizePaymentInput(input: PaymentInput) {
 export async function getPublicPaymentsByCedulaFromFirestore(
   rawCedula: string
 ): Promise<PaymentRecord[]> {
+  if (isSupabaseConfigured) {
+    return getPublicPaymentsByCedulaFromSupabase(rawCedula);
+  }
   const cleanCedula = rawCedula.replace(/\D/g, '');
   if (!CEDULA_REGEX.test(cleanCedula)) {
     throw new Error('Ingresa un número de cédula válido (solo dígitos, entre 5 y 15 números).');
@@ -245,6 +265,9 @@ export async function getPublicPaymentByCedulaFromFirestore(
 export async function getPublicPazYSalvosByCedulaFromFirestore(
   rawCedula: string
 ): Promise<PazYSalvoRecord[]> {
+  if (isSupabaseConfigured) {
+    return getPublicPazYSalvosByCedulaFromSupabase(rawCedula);
+  }
   const cleanCedula = rawCedula.replace(/\D/g, '');
   if (!CEDULA_REGEX.test(cleanCedula)) {
     throw new Error('Ingresa un número de cédula válido (solo dígitos, entre 5 y 15 números).');
@@ -284,6 +307,9 @@ export function subscribeAdminPayments(
   onData: (items: PaymentRecord[]) => void,
   onError?: (message: string) => void
 ): Unsubscribe {
+  if (isSupabaseConfigured) {
+    return subscribeAdminPaymentsSupabase(onData, onError);
+  }
   if (!isFirebaseAdminUser(auth.currentUser)) {
     onData([]);
     return () => undefined;
@@ -346,6 +372,9 @@ export function subscribeAdminPayments(
  * and /payment_queries/{cedula}/items/{id}. Supports multiple invoices per cedula.
  */
 export async function createPaymentInFirestore(input: PaymentInput): Promise<PaymentRecord> {
+  if (isSupabaseConfigured) {
+    return createPaymentInSupabase(input);
+  }
   const uid = requireVerifiedAdminUid();
   const {
     cleanCedula,
@@ -413,6 +442,9 @@ export async function updatePaymentInFirestore(
   target: Pick<PaymentRecord, 'id' | 'cedula' | 'storageMode'>,
   input: PaymentInput
 ): Promise<PaymentRecord> {
+  if (isSupabaseConfigured) {
+    return updatePaymentInSupabase(target, input);
+  }
   const uid = requireVerifiedAdminUid();
   const {
     cleanCedula,
@@ -479,6 +511,9 @@ export async function togglePaymentPaidInFirestore(
   target: Pick<PaymentRecord, 'id' | 'cedula' | 'storageMode'>,
   nextIsPaid: boolean
 ): Promise<void> {
+  if (isSupabaseConfigured) {
+    return togglePaymentPaidInSupabase(target, nextIsPaid);
+  }
   const uid = requireVerifiedAdminUid();
   const cleanCedula = target.cedula.replace(/\D/g, '');
   if (!CEDULA_REGEX.test(cleanCedula)) {
@@ -521,6 +556,9 @@ export async function togglePaymentPaidInFirestore(
 export async function deletePaymentInFirestore(
   target: Pick<PaymentRecord, 'id' | 'cedula' | 'storageMode'>
 ): Promise<void> {
+  if (isSupabaseConfigured) {
+    return deletePaymentInSupabase(target);
+  }
   requireVerifiedAdminUid();
   const cleanCedula = target.cedula.replace(/\D/g, '');
   if (!CEDULA_REGEX.test(cleanCedula)) {
@@ -557,6 +595,9 @@ export function subscribeAdminPazYSalvos(
   onData: (items: PazYSalvoRecord[]) => void,
   onError?: (message: string) => void
 ): Unsubscribe {
+  if (isSupabaseConfigured) {
+    return subscribeAdminPazYSalvosSupabase(onData, onError);
+  }
   if (!isFirebaseAdminUser(auth.currentUser)) {
     onData([]);
     return () => undefined;
@@ -595,6 +636,9 @@ export async function createPazYSalvoInFirestore(input: {
   description: string;
   downloadUrl: string;
 }): Promise<PazYSalvoRecord> {
+  if (isSupabaseConfigured) {
+    return createPazYSalvoInSupabase(input);
+  }
   const uid = requireVerifiedAdminUid();
   const cleanCedula = input.cedula.replace(/\D/g, '');
   const registrationNumber = input.registrationNumber.trim().slice(0, 60);
@@ -677,6 +721,9 @@ export async function updatePazYSalvoInFirestore(
   },
   previousCedula?: string
 ): Promise<PazYSalvoRecord> {
+  if (isSupabaseConfigured) {
+    return updatePazYSalvoInSupabase(id, input);
+  }
   const uid = requireVerifiedAdminUid();
   const cleanCedula = input.cedula.replace(/\D/g, '');
   const cleanPrevCedula = (previousCedula ?? '').replace(/\D/g, '');
@@ -787,6 +834,9 @@ export async function updatePazYSalvoInFirestore(
  * and /paz_y_salvo_queries/{cedula}/items/{id}.
  */
 export async function deletePazYSalvoInFirestore(id: string, cedula?: string): Promise<void> {
+  if (isSupabaseConfigured) {
+    return deletePazYSalvoInSupabase(id);
+  }
   requireVerifiedAdminUid();
   const cleanCedula = (cedula ?? '').replace(/\D/g, '');
   const path = `${PAZ_Y_SALVOS_COLLECTION}/${id}`;
@@ -835,6 +885,9 @@ function normalizeBillingSettingsDoc(data: Record<string, unknown> | undefined):
  * PUBLIC / ADMIN: Read global tax & Bold fee configuration from /billing_settings/global.
  */
 export async function getBillingSettingsFromFirestore(): Promise<BillingSettings> {
+  if (isSupabaseConfigured) {
+    return getBillingSettingsFromSupabase();
+  }
   const path = `${BILLING_SETTINGS_COLLECTION}/${BILLING_SETTINGS_DOC_ID}`;
   try {
     const snap = await getDoc(doc(db, BILLING_SETTINGS_COLLECTION, BILLING_SETTINGS_DOC_ID));
@@ -857,6 +910,9 @@ export function subscribeBillingSettings(
   onData: (settings: BillingSettings) => void,
   onError?: (err: unknown) => void
 ): Unsubscribe {
+  if (isSupabaseConfigured) {
+    return subscribeBillingSettingsSupabase(onData, onError);
+  }
   const ref = doc(db, BILLING_SETTINGS_COLLECTION, BILLING_SETTINGS_DOC_ID);
   return onSnapshot(
     ref,
@@ -885,6 +941,9 @@ export async function saveBillingSettingsInFirestore(input: {
   boldFixedCop: number;
   boldPublicApiKey?: string;
 }): Promise<BillingSettings> {
+  if (isSupabaseConfigured) {
+    return saveBillingSettingsInSupabase(input);
+  }
   const uid = requireVerifiedAdminUid();
   const path = `${BILLING_SETTINGS_COLLECTION}/${BILLING_SETTINGS_DOC_ID}`;
   const cleanLabel = input.taxLabel.trim().slice(0, 40) || 'Impuesto';

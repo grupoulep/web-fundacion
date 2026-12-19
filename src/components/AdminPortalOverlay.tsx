@@ -21,6 +21,13 @@ import {
 } from 'firebase/auth';
 import { resolveApiUrl } from '../lib/apiUrl';
 import {
+  getSupabaseClient,
+  isSupabaseAdminUser,
+  isSupabaseConfigured,
+  SUPABASE_ADMIN_EMAIL,
+} from '../lib/supabase';
+import type { User as SupabaseUser } from '@supabase/supabase-js';
+import {
   auth,
   googleProvider,
   isFirebaseAdminUser,
@@ -373,29 +380,34 @@ export default function AdminPortalOverlay({
   const [pazImporting, setPazImporting] = useState(false);
   const [pazNotice, setPazNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  // Firebase Auth state for direct Firestore audit_logs access
+  // Firebase / Supabase Auth state for admin data access
   const [firebaseUser, setFirebaseUser] = useState<User | null>(() => auth.currentUser);
   const [firebaseAuthReady, setFirebaseAuthReady] = useState(false);
+  const [supabaseUser, setSupabaseUser] = useState<SupabaseUser | null>(null);
+  const [supabaseAuthReady, setSupabaseAuthReady] = useState(!isSupabaseConfigured);
   const [connectingFirestoreGoogle, setConnectingFirestoreGoogle] = useState(false);
 
-  // Auditoría (Firestore) state
+  // Auditoría state
   const [auditLogs, setAuditLogs] = useState<FirestoreAuditLogRecord[]>([]);
   const [loadingAudit, setLoadingAudit] = useState(false);
   const [auditError, setAuditError] = useState('');
 
-  // PQRS (Firestore) state
+  // PQRS state
   const [pqrsSubmissions, setPqrsSubmissions] = useState<PqrsSubmissionRecord[]>([]);
   const [loadingPqrs, setLoadingPqrs] = useState(false);
   const [pqrsError, setPqrsError] = useState('');
   const [updatingPqrsId, setUpdatingPqrsId] = useState<string | null>(null);
 
-  // Form Empresa (Firestore) state
+  // Form Empresa state
   const [empresaSubmissions, setEmpresaSubmissions] = useState<EmpresaSubmissionRecord[]>([]);
   const [loadingEmpresa, setLoadingEmpresa] = useState(false);
   const [empresaError, setEmpresaError] = useState('');
   const [deletingEmpresaId, setDeletingEmpresaId] = useState<string | null>(null);
 
-  const isFirebaseAdmin = isFirebaseAdminUser(firebaseUser);
+  const isFirebaseAdmin = isSupabaseConfigured
+    ? isSupabaseAdminUser(supabaseUser)
+    : isFirebaseAdminUser(firebaseUser);
+  const dataAuthReady = isSupabaseConfigured ? supabaseAuthReady : firebaseAuthReady;
 
   // Build standardized audit metadata headers for every admin request
   const buildAuditHeaders = useCallback(
@@ -514,6 +526,43 @@ export default function AdminPortalOverlay({
     };
   }, []);
 
+  // Track Supabase Auth session when VITE_SUPABASE_URL + VITE_SUPABASE_ANON_KEY are configured
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+    const client = getSupabaseClient();
+    if (!client) return;
+    let active = true;
+
+    void client.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!active) return;
+        const session = data.session;
+        setSupabaseUser(session?.user ?? null);
+        setSupabaseAuthReady(true);
+        if (session && isSupabaseAdminUser(session.user)) {
+          setAuthToken((prev) => prev || session.access_token);
+        }
+      })
+      .catch(() => {
+        if (active) setSupabaseAuthReady(true);
+      });
+
+    const { data: listener } = client.auth.onAuthStateChange((_event, session) => {
+      if (!active) return;
+      setSupabaseUser(session?.user ?? null);
+      setSupabaseAuthReady(true);
+      if (session && isSupabaseAdminUser(session.user)) {
+        setAuthToken(session.access_token);
+      }
+    });
+
+    return () => {
+      active = false;
+      listener.subscription.unsubscribe();
+    };
+  }, []);
+
   const fetchServerAuditContext = useCallback(
     async (token: string): Promise<Partial<AuditNetworkContext>> => {
       const data = await fetchJsonIfAvailable<Partial<AuditNetworkContext>>(
@@ -538,7 +587,10 @@ export default function AdminPortalOverlay({
         context?: Partial<AuditNetworkContext>;
       }
     ) => {
-      if (!isFirebaseAdminUser(auth.currentUser)) return;
+      const canWriteAudit = isSupabaseConfigured
+        ? isSupabaseAdminUser(supabaseUser)
+        : isFirebaseAdminUser(auth.currentUser);
+      if (!canWriteAudit) return;
       try {
         const resolvedContext =
           event.context ?? (token ? await fetchServerAuditContext(token) : {});
@@ -552,10 +604,10 @@ export default function AdminPortalOverlay({
           context: resolvedContext,
         });
       } catch (err) {
-        console.error('No se pudo registrar el evento de auditoría en Firestore:', err);
+        console.error('No se pudo registrar el evento de auditoría:', err);
       }
     },
-    [fetchServerAuditContext]
+    [fetchServerAuditContext, supabaseUser]
   );
 
   const refreshFirestoreAuditLogs = useCallback(async () => {
@@ -671,9 +723,9 @@ export default function AdminPortalOverlay({
     };
   }, [isOpen, authToken, buildAuditHeaders]);
 
-  // Real-time Firestore listeners for all admin collections
+  // Real-time listeners for all admin collections (Supabase or Firestore)
   useEffect(() => {
-    if (!isOpen || !authToken || !firebaseAuthReady || !isFirebaseAdmin) {
+    if (!isOpen || !authToken || !dataAuthReady || !isFirebaseAdmin) {
       if (!isFirebaseAdmin) {
         setPayments([]);
         setPazYSalvos([]);
@@ -762,7 +814,7 @@ export default function AdminPortalOverlay({
       unsubEmpresa();
       unsubBilling();
     };
-  }, [isOpen, authToken, firebaseAuthReady, isFirebaseAdmin]);
+  }, [isOpen, authToken, dataAuthReady, isFirebaseAdmin]);
 
   // Fetch Bold webhook transactions whenever admin opens Pagos
   useEffect(() => {
@@ -883,6 +935,45 @@ export default function AdminPortalOverlay({
 
     setAuthLoading(true);
     try {
+      if (isSupabaseConfigured) {
+        const client = getSupabaseClient();
+        if (!client) {
+          setAuthError('Supabase no está disponible en este momento.');
+          return;
+        }
+        const emailToUse = trimmedUser.includes('@') ? trimmedUser : SUPABASE_ADMIN_EMAIL;
+        const { data, error } = await client.auth.signInWithPassword({
+          email: emailToUse,
+          password: trimmedPass,
+        });
+        if (error || !data.session || !data.user) {
+          setAuthError(
+            error?.message || 'Credenciales incorrectas en Supabase Auth.'
+          );
+          return;
+        }
+        if (!isSupabaseAdminUser(data.user)) {
+          await client.auth.signOut();
+          setAuthError(
+            `Debes iniciar sesión con la cuenta administradora autorizada (${SUPABASE_ADMIN_EMAIL}).`
+          );
+          return;
+        }
+        setSupabaseUser(data.user);
+        setAuthToken(data.session.access_token);
+        setUsername('');
+        setPassword('');
+        void appendFirestoreAuditLog({
+          action: 'INICIO_SESION',
+          module: 'ACCESO',
+          targetKey: data.user.email || 'Panel administrativo',
+          summary: 'Inició sesión en el panel administrativo mediante Supabase Auth',
+          details: `Acceso verificado (${window.location.hostname})`,
+          requestMethod: 'SUPABASE_EMAIL_AUTH',
+        });
+        return;
+      }
+
       const endpoint = authConfigured === false ? '/api/admin/setup' : '/api/admin/login';
       const res = await fetch(resolveApiUrl(endpoint), {
         method: 'POST',
@@ -909,6 +1000,25 @@ export default function AdminPortalOverlay({
     setAuthError('');
     setGoogleLoading(true);
     try {
+      if (isSupabaseConfigured) {
+        const client = getSupabaseClient();
+        if (!client) {
+          setAuthError('Supabase no está disponible en este momento.');
+          return;
+        }
+        const { error } = await client.auth.signInWithOAuth({
+          provider: 'google',
+          options: {
+            redirectTo: window.location.href,
+            queryParams: { prompt: 'select_account' },
+          },
+        });
+        if (error) {
+          setAuthError(error.message || 'No se pudo iniciar sesión con Google en Supabase.');
+        }
+        return;
+      }
+
       const result = await signInWithPopup(auth, googleProvider);
       if (!isFirebaseAdminUser(result.user)) {
         await signOut(auth);
@@ -1028,6 +1138,15 @@ export default function AdminPortalOverlay({
       } catch {
         // Ignore network errors on logout
       }
+    }
+    if (isSupabaseConfigured) {
+      try {
+        const client = getSupabaseClient();
+        await client?.auth.signOut();
+      } catch {
+        // Ignore Supabase sign-out error
+      }
+      setSupabaseUser(null);
     }
     try {
       await signOut(auth);
