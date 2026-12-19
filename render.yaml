@@ -10,8 +10,10 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: APP_URL
+        value: https://fundacionulep.fun
       - key: CORS_ALLOWED_ORIGINS
-        value: https://fundacionulep.fun,https://www.fundacionulep.fun
+        value: https://fundacionulep.fun,https://www.fundacionulep.fun,https://web-fundacion-jyc4.onrender.com
       - key: BOLD_SANDBOX_MODE
         value: "false"
       - key: VITE_SUPABASE_URL

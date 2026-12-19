@@ -703,6 +703,7 @@ function isAllowedBoldCheckoutUrl(rawUrl: string): boolean {
 const DEFAULT_ALLOWED_FRONTEND_ORIGINS = [
   'https://fundacionulep.fun',
   'https://www.fundacionulep.fun',
+  'https://web-fundacion-jyc4.onrender.com',
 ];
 
 function getAllowedCorsOrigins(): Set<string> {
