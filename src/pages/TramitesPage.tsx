@@ -140,16 +140,32 @@ function PublicConsultaPagosPanel({
 
   const todayStamp = getLocalTodayStamp();
 
+  const normalizeRefSlug = (raw: string) => raw.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+
   const findBoldConfirmation = (invoice: PaymentRecord): BoldApprovedRecord | undefined => {
     const refLower = invoice.reference.trim().toLowerCase();
-    return boldConfirmed.find(
-      (entry) =>
-        (entry.invoiceId && entry.invoiceId === invoice.id) ||
-        (entry.reference && entry.reference.trim().toLowerCase() === refLower)
-    );
+    const refSlug = normalizeRefSlug(invoice.reference);
+    return boldConfirmed.find((entry) => {
+      if (entry.invoiceId && entry.invoiceId === invoice.id) return true;
+      const entryRefLower = entry.reference.trim().toLowerCase();
+      if (entryRefLower && entryRefLower === refLower) return true;
+      const entryRefSlug = normalizeRefSlug(entry.reference);
+      if (refSlug && entryRefSlug && (entryRefSlug === refSlug || refSlug.startsWith(entryRefSlug))) {
+        return true;
+      }
+      if (refSlug && entry.paymentLinkId) {
+        const linkLower = entry.paymentLinkId.toLowerCase();
+        if (linkLower.includes(`-${refSlug}-`)) return true;
+      }
+      return false;
+    });
   };
 
-  const runLookup = async (cleanCedula: string, autoExpandRef?: string) => {
+  const runLookup = async (
+    cleanCedula: string,
+    autoExpandRef?: string,
+    extraConfirmed?: BoldApprovedRecord | null
+  ) => {
     setErrorMsg('');
     setLoading(true);
     setSearchedCedula(cleanCedula);
@@ -181,15 +197,32 @@ function PublicConsultaPagosPanel({
         getBillingSettingsFromFirestore().catch(() => ({ ...DEFAULT_BILLING_SETTINGS })),
       ]);
 
+      const mergedConfirmed: BoldApprovedRecord[] = [];
+      const seenKeys = new Set<string>();
+      for (const item of [
+        ...boldStatusApi,
+        ...boldStatusSupabase,
+        ...(extraConfirmed ? [extraConfirmed] : []),
+      ]) {
+        const key = `${item.invoiceId}|${item.reference.toLowerCase()}|${item.paymentLinkId}`;
+        if (!seenKeys.has(key)) {
+          seenKeys.add(key);
+          mergedConfirmed.push(item);
+        }
+      }
+
       setResults(payments);
-      setBoldConfirmed(
-        boldStatusApi.length > 0 ? boldStatusApi : boldStatusSupabase
-      );
+      setBoldConfirmed(mergedConfirmed);
       setBillingSettings(liveBillingSettings);
 
       if (autoExpandRef) {
-        const targetRef = autoExpandRef.trim().toLowerCase();
-        const match = payments.find((item) => item.reference.trim().toLowerCase() === targetRef);
+        const targetLower = autoExpandRef.trim().toLowerCase();
+        const targetSlug = normalizeRefSlug(autoExpandRef);
+        const match = payments.find(
+          (item) =>
+            item.reference.trim().toLowerCase() === targetLower ||
+            (targetSlug && normalizeRefSlug(item.reference) === targetSlug)
+        );
         if (match) {
           setSelectedInvoiceId(match.id);
         }
@@ -205,16 +238,19 @@ function PublicConsultaPagosPanel({
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const boldOrderId = (params.get('bold-order-id') || '').trim().toUpperCase();
-    if (params.get('bold_donation') === '1' || boldOrderId.startsWith('DON-ULEP-')) return;
+    const boldOrderId = (params.get('bold-order-id') || '').trim();
+    const boldOrderIdUpper = boldOrderId.toUpperCase();
+    if (params.get('bold_donation') === '1' || boldOrderIdUpper.startsWith('DON-ULEP-')) return;
     const hasBoldReturn =
       params.get('bold_return') === '1' ||
       Boolean(params.get('bold-tx-status')) ||
       Boolean(boldOrderId);
     if (!hasBoldReturn) return;
 
-    const rawCedula = (params.get('cedula') || '').replace(/\D/g, '');
-    const rawRef = (params.get('ref') || '').trim();
+    // Extract cedula and reference from query params or from ULEP-<cedula>-<refSlug>-<suffix>
+    const parsedOrder = /^ULEP-([0-9]{5,15})-([A-Za-z0-9_]+?)-[A-Za-z0-9]{4,}$/i.exec(boldOrderId);
+    let resolvedCedula = (params.get('cedula') || parsedOrder?.[1] || '').replace(/\D/g, '');
+    let resolvedRef = (params.get('ref') || parsedOrder?.[2] || '').trim();
     const txStatus = (params.get('bold-tx-status') || '').trim().toLowerCase();
 
     const applyStatusBanner = (normalized: string) => {
@@ -247,30 +283,66 @@ function PublicConsultaPagosPanel({
     };
 
     applyStatusBanner(txStatus);
-
-    if (boldOrderId && /^[A-Za-z0-9_-]{4,120}$/.test(boldOrderId)) {
-      void fetch(resolveApiUrl(`/api/bold/transactions/${encodeURIComponent(boldOrderId)}`), {
-        cache: 'no-store',
-      })
-        .then(async (res) => {
-          if (!res.ok) return;
-          const ct = res.headers.get('content-type') || '';
-          if (!ct.toLowerCase().includes('application/json')) return;
-          const json = (await res.json()) as { found?: boolean; status?: string };
-          if (json.found && json.status) {
-            applyStatusBanner(json.status.toLowerCase());
-          }
-        })
-        .catch(() => {
-          // Keep redirect status banner when running on static hosting without backend
-        });
-    }
-
     window.history.replaceState(null, '', `${window.location.pathname}#consulta-pagos`);
-    if (CEDULA_REGEX.test(rawCedula)) {
-      setCedulaInput(rawCedula);
-      void runLookup(rawCedula, rawRef);
-    }
+
+    const reconcileAndLookup = async () => {
+      let verifiedEntry: BoldApprovedRecord | null = null;
+      if (boldOrderId && /^[A-Za-z0-9_-]{4,120}$/.test(boldOrderId)) {
+        try {
+          const res = await fetch(
+            resolveApiUrl(`/api/bold/transactions/${encodeURIComponent(boldOrderId)}`),
+            { cache: 'no-store' }
+          );
+          if (res.ok) {
+            const ct = res.headers.get('content-type') || '';
+            if (ct.toLowerCase().includes('application/json')) {
+              const json = (await res.json()) as {
+                found?: boolean;
+                status?: string;
+                invoiceId?: string;
+                cedula?: string;
+                reference?: string;
+                amountCop?: number;
+                paymentMethod?: string;
+                transactionDate?: string;
+              };
+              if (json.cedula && CEDULA_REGEX.test(json.cedula)) {
+                resolvedCedula = json.cedula;
+              }
+              if (json.reference) {
+                resolvedRef = json.reference;
+              }
+              if (json.found && json.status) {
+                const lowerStatus = json.status.toLowerCase();
+                applyStatusBanner(lowerStatus);
+                if (lowerStatus === 'approved' || lowerStatus === 'paid') {
+                  verifiedEntry = {
+                    invoiceId: json.invoiceId || '',
+                    reference: json.reference || resolvedRef,
+                    paymentLinkId: boldOrderId,
+                    paymentMethod: json.paymentMethod || 'Bold',
+                    amountDisplay:
+                      json.amountCop && json.amountCop > 0
+                        ? `$${Math.round(json.amountCop).toLocaleString('es-CO')}`
+                        : '',
+                    transactionDate: json.transactionDate || new Date().toISOString(),
+                  };
+                }
+              }
+            }
+          }
+        } catch {
+          // Keep redirect status banner when running on static hosting without backend
+        }
+      }
+
+      if (CEDULA_REGEX.test(resolvedCedula)) {
+        setCedulaInput(resolvedCedula);
+        await runLookup(resolvedCedula, resolvedRef, verifiedEntry);
+      }
+    };
+
+    void reconcileAndLookup();
   }, []);
 
   const handleDownloadInvoice = async (invoice: PaymentRecord, effectiveIsPaid: boolean) => {

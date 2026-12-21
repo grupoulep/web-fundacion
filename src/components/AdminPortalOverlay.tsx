@@ -674,10 +674,14 @@ export default function AdminPortalOverlay({
       setSyncingBoldId(boldItem.id);
       try {
         const refLower = boldItem.reference.trim().toLowerCase();
+        const refSlug = boldItem.reference.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
         const matchedInvoice = payments.find(
           (inv) =>
             (boldItem.invoiceId && inv.id === boldItem.invoiceId) ||
-            (inv.cedula === boldItem.cedula && inv.reference.trim().toLowerCase() === refLower)
+            (inv.cedula === boldItem.cedula &&
+              (inv.reference.trim().toLowerCase() === refLower ||
+                (refSlug &&
+                  inv.reference.replace(/[^A-Za-z0-9]/g, '').toLowerCase() === refSlug)))
         );
 
         if (matchedInvoice && !matchedInvoice.isPaid && isFirebaseAdmin) {
@@ -865,24 +869,32 @@ export default function AdminPortalOverlay({
       return;
     }
 
-    const pendingSync = boldPayments.filter(
-      (row) =>
-        row.status === 'APPROVED' &&
-        !row.firestoreSynced &&
-        !autoSyncedBoldIdsRef.current.has(row.id)
-    );
+    const findMatchedInvoice = (boldRow: BoldPaymentItem) => {
+      const refLower = boldRow.reference.trim().toLowerCase();
+      const refSlug = boldRow.reference.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+      return payments.find(
+        (inv) =>
+          (boldRow.invoiceId && inv.id === boldRow.invoiceId) ||
+          (inv.cedula === boldRow.cedula &&
+            (inv.reference.trim().toLowerCase() === refLower ||
+              (refSlug &&
+                inv.reference.replace(/[^A-Za-z0-9]/g, '').toLowerCase() === refSlug)))
+      );
+    };
+
+    const pendingSync = boldPayments.filter((row) => {
+      if (row.status !== 'APPROVED' || autoSyncedBoldIdsRef.current.has(row.id)) return false;
+      const matched = findMatchedInvoice(row);
+      if (!matched) return false;
+      return !row.firestoreSynced || !matched.isPaid;
+    });
     if (pendingSync.length === 0) return;
 
     let cancelled = false;
     const syncSequentially = async () => {
       for (const boldRow of pendingSync) {
         if (cancelled) break;
-        const refLower = boldRow.reference.trim().toLowerCase();
-        const matched = payments.find(
-          (inv) =>
-            (boldRow.invoiceId && inv.id === boldRow.invoiceId) ||
-            (inv.cedula === boldRow.cedula && inv.reference.trim().toLowerCase() === refLower)
-        );
+        const matched = findMatchedInvoice(boldRow);
         if (!matched) continue;
 
         autoSyncedBoldIdsRef.current.add(boldRow.id);

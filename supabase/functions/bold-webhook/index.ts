@@ -171,62 +171,173 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  // Try matching an invoice in public.payments by reference (or ULEP-<cedula>-<ref> orderId)
-  let matchedInvoiceId = '';
-  let matchedCedula = '';
-  let matchedRef = metadataReference;
+  const normalizeRefKey = (raw: string) => raw.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+  const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-  const orderMatch = /^ULEP-([0-9]{5,15})-([A-Za-z0-9-]+?)(?:-[0-9]{4,})?$/i.exec(
+  const candidateRefs = Array.from(
+    new Set(
+      [
+        metadataReference,
+        String(dataObj.order_id ?? '').trim(),
+        String(dataObj.payment_link ?? '').trim(),
+        boldSubject,
+        boldPaymentId,
+      ].filter(Boolean)
+    )
+  );
+
+  // Locate existing pending session in bold_payments first
+  let existingPending: {
+    id: number;
+    invoice_id: string;
+    cedula: string;
+    reference: string;
+  } | null = null;
+  if (candidateRefs.length > 0) {
+    const orClauses = candidateRefs
+      .slice(0, 4)
+      .flatMap((c) => [`payment_link_id.eq.${c}`, `reference.eq.${c}`])
+      .join(',');
+    const { data: pendingRows } = await supabase
+      .from('bold_payments')
+      .select('id, invoice_id, cedula, reference')
+      .or(orClauses)
+      .order('created_at', { ascending: false })
+      .limit(1);
+    if (pendingRows?.[0]) {
+      existingPending = pendingRows[0] as {
+        id: number;
+        invoice_id: string;
+        cedula: string;
+        reference: string;
+      };
+    }
+  }
+
+  // Try matching an invoice in public.payments by UUID, exact reference, or ULEP-<cedula>-<refSlug>-<suffix>
+  let matchedInvoiceId = existingPending?.invoice_id || '';
+  let matchedCedula = existingPending?.cedula || '';
+  let matchedRef = existingPending?.reference || metadataReference;
+
+  const orderMatch = /^ULEP-([0-9]{5,15})-([A-Za-z0-9_]+?)-[A-Za-z0-9]{4,}$/i.exec(
     metadataReference
   );
   if (orderMatch) {
-    matchedCedula = orderMatch[1];
-    matchedRef = orderMatch[2];
+    if (!matchedCedula) matchedCedula = orderMatch[1];
+    if (!existingPending?.reference) matchedRef = orderMatch[2];
   }
 
-  if (matchedRef) {
-    const query = supabase
-      .from('payments')
-      .select('id, cedula, reference, is_paid')
-      .ilike('reference', matchedRef)
-      .limit(1);
-    const { data: paymentRows } = await (matchedCedula ? query.eq('cedula', matchedCedula) : query);
-    const matchedPayment = paymentRows?.[0];
-    if (matchedPayment) {
-      matchedInvoiceId = String(matchedPayment.id);
-      matchedCedula = String(matchedPayment.cedula);
-      matchedRef = String(matchedPayment.reference);
-      if (mappedStatus === 'APPROVED' && !matchedPayment.is_paid) {
-        await supabase
-          .from('payments')
-          .update({ is_paid: true, updated_by: 'bold-webhook' })
-          .eq('id', matchedPayment.id);
+  let paymentMarkedPaid = false;
+  if (mappedStatus === 'APPROVED') {
+    if (UUID_REGEX.test(matchedInvoiceId)) {
+      const { data: updatedRows } = await supabase
+        .from('payments')
+        .update({ is_paid: true, updated_by: 'bold-webhook' })
+        .eq('id', matchedInvoiceId)
+        .select('id, cedula, reference');
+      if (updatedRows?.[0]) {
+        paymentMarkedPaid = true;
+        matchedCedula = String(updatedRows[0].cedula);
+        matchedRef = String(updatedRows[0].reference);
+      }
+    }
+
+    if (!paymentMarkedPaid && matchedCedula) {
+      const { data: cedulaPayments } = await supabase
+        .from('payments')
+        .select('id, cedula, reference, is_paid')
+        .eq('cedula', matchedCedula)
+        .order('updated_at', { ascending: false })
+        .limit(50);
+
+      const rows = (cedulaPayments ?? []) as {
+        id: string;
+        cedula: string;
+        reference: string;
+        is_paid: boolean;
+      }[];
+      const targetLower = matchedRef.trim().toLowerCase();
+      const targetSlug = normalizeRefKey(matchedRef);
+
+      let matchedPayment =
+        rows.find((r) => r.reference.trim().toLowerCase() === targetLower) ||
+        rows.find((r) => {
+          const rSlug = normalizeRefKey(r.reference);
+          return Boolean(targetSlug && rSlug && (rSlug === targetSlug || rSlug.startsWith(targetSlug)));
+        });
+      if (!matchedPayment) {
+        const unpaidOnly = rows.filter((r) => !r.is_paid);
+        if (unpaidOnly.length === 1) matchedPayment = unpaidOnly[0];
+      }
+
+      if (matchedPayment) {
+        matchedInvoiceId = String(matchedPayment.id);
+        matchedCedula = String(matchedPayment.cedula);
+        matchedRef = String(matchedPayment.reference);
+        if (matchedPayment.is_paid) {
+          paymentMarkedPaid = true;
+        } else {
+          const { error: updErr } = await supabase
+            .from('payments')
+            .update({ is_paid: true, updated_by: 'bold-webhook' })
+            .eq('id', matchedPayment.id);
+          if (!updErr) paymentMarkedPaid = true;
+        }
       }
     }
   }
 
-  const { error: insertErr } = await supabase.from('bold_payments').insert({
-    payment_link_id: metadataReference.startsWith('LNK_') ? metadataReference : '',
-    invoice_id: matchedInvoiceId,
-    cedula: matchedCedula,
-    reference: matchedRef || boldSubject || boldPaymentId,
-    concept: 'Pago recibido vía Webhook Bold',
-    amount_display: formattedCop,
-    amount_cop: String(amountCop),
-    currency,
-    status: mappedStatus,
-    event_type: eventType || 'UNKNOWN',
-    bold_payment_id: boldPaymentId,
-    bold_subject: boldSubject,
-    payment_method: paymentMethod,
-    card_brand: cardBrand,
-    webhook_event_id: webhookEventId,
-    transaction_date: transactionDate,
-    firestore_synced: Boolean(matchedInvoiceId && mappedStatus === 'APPROVED'),
-  });
+  let dbErr: unknown = null;
+  if (existingPending) {
+    const { error } = await supabase
+      .from('bold_payments')
+      .update({
+        invoice_id: matchedInvoiceId || existingPending.invoice_id,
+        cedula: matchedCedula || existingPending.cedula,
+        reference: matchedRef || existingPending.reference,
+        amount_display: formattedCop || undefined,
+        amount_cop: amountCop > 0 ? String(amountCop) : undefined,
+        currency,
+        status: mappedStatus,
+        event_type: eventType || 'UNKNOWN',
+        bold_payment_id: boldPaymentId,
+        bold_subject: boldSubject,
+        payment_method: paymentMethod,
+        card_brand: cardBrand,
+        webhook_event_id: webhookEventId,
+        transaction_date: transactionDate || new Date().toISOString(),
+        firestore_synced: paymentMarkedPaid,
+      })
+      .eq('id', existingPending.id);
+    dbErr = error;
+  } else {
+    const { error } = await supabase.from('bold_payments').insert({
+      payment_link_id:
+        metadataReference.startsWith('LNK_') || metadataReference.startsWith('ULEP-')
+          ? metadataReference
+          : '',
+      invoice_id: matchedInvoiceId,
+      cedula: matchedCedula,
+      reference: matchedRef || boldSubject || boldPaymentId,
+      concept: 'Pago recibido vía Webhook Bold',
+      amount_display: formattedCop,
+      amount_cop: String(amountCop),
+      currency,
+      status: mappedStatus,
+      event_type: eventType || 'UNKNOWN',
+      bold_payment_id: boldPaymentId,
+      bold_subject: boldSubject,
+      payment_method: paymentMethod,
+      card_brand: cardBrand,
+      webhook_event_id: webhookEventId,
+      transaction_date: transactionDate || new Date().toISOString(),
+      firestore_synced: paymentMarkedPaid,
+    });
+    dbErr = error;
+  }
 
-  if (insertErr) {
-    console.error('Supabase bold_payments insert failed:', insertErr);
+  if (dbErr) {
+    console.error('Supabase bold_payments save failed:', dbErr);
     return new Response(JSON.stringify({ error: 'Database error storing webhook.' }), {
       status: 500,
       headers: { 'Content-Type': 'application/json' },
