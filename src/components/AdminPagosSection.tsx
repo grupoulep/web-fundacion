@@ -232,6 +232,46 @@ export default function AdminPagosSection({
 
   const todayStamp = getTodayDateStamp();
 
+  const boldCounts = useMemo(() => {
+    let approved = 0;
+    let pending = 0;
+    let rejected = 0;
+    for (const row of boldPayments) {
+      if (row.status === 'APPROVED') approved += 1;
+      else if (row.status === 'REJECTED' || row.status === 'VOIDED') rejected += 1;
+      else pending += 1;
+    }
+    return { total: boldPayments.length, approved, pending, rejected };
+  }, [boldPayments]);
+
+  const approvedBoldLookup = useMemo(() => {
+    const byInvoiceId = new Set<string>();
+    const byCedulaRef = new Set<string>();
+    const byCedulaSlug = new Set<string>();
+    for (const row of boldPayments) {
+      if (row.status !== 'APPROVED') continue;
+      if (row.invoiceId) byInvoiceId.add(row.invoiceId);
+      if (row.cedula && row.reference) {
+        byCedulaRef.add(`${row.cedula}::${row.reference.trim().toLowerCase()}`);
+        const slug = row.reference.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+        if (slug) byCedulaSlug.add(`${row.cedula}::${slug}`);
+      }
+    }
+    return { byInvoiceId, byCedulaRef, byCedulaSlug };
+  }, [boldPayments]);
+
+  const isInvoiceBoldApproved = (item: PaymentRecord): boolean => {
+    if (approvedBoldLookup.byInvoiceId.has(item.id)) return true;
+    if (approvedBoldLookup.byCedulaRef.has(`${item.cedula}::${item.reference.trim().toLowerCase()}`)) {
+      return true;
+    }
+    const slug = item.reference.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+    return Boolean(slug && approvedBoldLookup.byCedulaSlug.has(`${item.cedula}::${slug}`));
+  };
+
+  const isEffectivelyPaid = (item: PaymentRecord): boolean =>
+    item.isPaid || isInvoiceBoldApproved(item);
+
   const counts = useMemo(() => {
     let pagado = 0;
     let pendiente = 0;
@@ -239,12 +279,13 @@ export default function AdminPagosSection({
     let sinFecha = 0;
 
     for (const item of payments) {
-      if (item.isPaid) {
+      const paid = isEffectivelyPaid(item);
+      if (paid) {
         pagado += 1;
       } else {
         pendiente += 1;
       }
-      if (isPaymentOverdue(item, todayStamp)) {
+      if (!paid && isPaymentOverdue(item, todayStamp)) {
         mora += 1;
       }
       if (hasNoExpirationDate(item)) {
@@ -259,16 +300,16 @@ export default function AdminPagosSection({
       mora,
       sinFecha,
     };
-  }, [payments, todayStamp]);
+  }, [payments, todayStamp, approvedBoldLookup]);
 
   const filterByKey = (list: PaymentRecord[], key: PaymentFilterKey): PaymentRecord[] => {
     switch (key) {
       case 'pagado':
-        return list.filter((item) => item.isPaid);
+        return list.filter((item) => isEffectivelyPaid(item));
       case 'pendiente':
-        return list.filter((item) => !item.isPaid);
+        return list.filter((item) => !isEffectivelyPaid(item));
       case 'mora':
-        return list.filter((item) => isPaymentOverdue(item, todayStamp));
+        return list.filter((item) => !isEffectivelyPaid(item) && isPaymentOverdue(item, todayStamp));
       case 'sin-fecha':
         return list.filter((item) => hasNoExpirationDate(item));
       default:
@@ -310,37 +351,12 @@ export default function AdminPagosSection({
     });
 
     return sorted;
-  }, [payments, statusFilter, searchQuery, sortBy, todayStamp]);
+  }, [payments, statusFilter, searchQuery, sortBy, todayStamp, approvedBoldLookup]);
 
   const exportRows = useMemo(
     () => filterByKey(payments, exportFilter),
-    [payments, exportFilter, todayStamp]
+    [payments, exportFilter, todayStamp, approvedBoldLookup]
   );
-
-  const boldCounts = useMemo(() => {
-    let approved = 0;
-    let pending = 0;
-    let rejected = 0;
-    for (const row of boldPayments) {
-      if (row.status === 'APPROVED') approved += 1;
-      else if (row.status === 'REJECTED' || row.status === 'VOIDED') rejected += 1;
-      else pending += 1;
-    }
-    return { total: boldPayments.length, approved, pending, rejected };
-  }, [boldPayments]);
-
-  const approvedBoldLookup = useMemo(() => {
-    const byInvoiceId = new Set<string>();
-    const byCedulaRef = new Set<string>();
-    for (const row of boldPayments) {
-      if (row.status !== 'APPROVED') continue;
-      if (row.invoiceId) byInvoiceId.add(row.invoiceId);
-      if (row.cedula && row.reference) {
-        byCedulaRef.add(`${row.cedula}::${row.reference.trim().toLowerCase()}`);
-      }
-    }
-    return { byInvoiceId, byCedulaRef };
-  }, [boldPayments]);
 
   const filteredBoldPayments = useMemo(() => {
     const q = boldSearch.trim().toLowerCase();
@@ -781,7 +797,9 @@ export default function AdminPagosSection({
                   </thead>
                   <tbody className="divide-y divide-border-subtle text-xs sm:text-sm">
                     {filteredPayments.map((item) => {
-                      const overdue = isPaymentOverdue(item, todayStamp);
+                      const boldApproved = isInvoiceBoldApproved(item);
+                      const effectivePaid = item.isPaid || boldApproved;
+                      const overdue = !effectivePaid && isPaymentOverdue(item, todayStamp);
                       const noDate = hasNoExpirationDate(item);
                       const isDeletingConfirm = confirmDeleteId === item.id;
                       const isBusy = togglingId === item.id || deletingId === item.id;
@@ -809,10 +827,10 @@ export default function AdminPagosSection({
                             {(() => {
                               const bd = calculateInvoiceBreakdown(
                                 item.amount,
-                                item.isPaid,
+                                effectivePaid,
                                 billingSettings
                               );
-                              if (!item.isPaid && bd.hasChargesApplied) {
+                              if (!effectivePaid && bd.hasChargesApplied) {
                                 return (
                                   <div className="space-y-0.5">
                                     <p className="font-bold text-brand">{bd.totalDisplay}</p>
@@ -855,16 +873,13 @@ export default function AdminPagosSection({
                           </td>
 
                           <td className="py-3.5 px-4 whitespace-nowrap">
-                            {item.isPaid ? (
+                            {effectivePaid ? (
                               <div className="space-y-0.5">
                                 <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700">
                                   <CheckCircle2 className="w-4 h-4 shrink-0" />
                                   <span>Pagado</span>
                                 </span>
-                                {(approvedBoldLookup.byInvoiceId.has(item.id) ||
-                                  approvedBoldLookup.byCedulaRef.has(
-                                    `${item.cedula}::${item.reference.trim().toLowerCase()}`
-                                  )) && (
+                                {boldApproved && (
                                   <p className="text-[11px] font-semibold text-emerald-600">
                                     Confirmado vía Bold
                                   </p>

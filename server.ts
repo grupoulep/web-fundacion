@@ -1511,13 +1511,18 @@ async function startServer() {
       const resolvedCreds = await resolveBoldCredentials();
       const rawWebhookSecret = normalizeBoldSecretValue(process.env.BOLD_WEBHOOK_SECRET);
       const rawSecretKey = normalizeBoldSecretValue(process.env.BOLD_SECRET_KEY);
+      const rawApiKey = normalizeBoldSecretValue(
+        process.env.BOLD_API_KEY || process.env.VITE_BOLD_API_KEY
+      );
       const secretCandidates = Array.from(
         new Set(
           [
             resolvedCreds.webhookSecret,
             resolvedCreds.secretKey,
+            resolvedCreds.apiKey,
             rawWebhookSecret && !/^https?:\/\//i.test(rawWebhookSecret) ? rawWebhookSecret : '',
             rawSecretKey,
+            rawApiKey,
           ].filter(Boolean)
         )
       );
@@ -1572,20 +1577,35 @@ async function startServer() {
         event.data && typeof event.data === 'object' && !Array.isArray(event.data)
           ? (event.data as Record<string, unknown>)
           : {};
-      const metadataObj =
+      const topMetadataObj =
+        event.metadata && typeof event.metadata === 'object' && !Array.isArray(event.metadata)
+          ? (event.metadata as Record<string, unknown>)
+          : {};
+      const nestedMetadataObj =
         dataObj.metadata &&
         typeof dataObj.metadata === 'object' &&
         !Array.isArray(dataObj.metadata)
           ? (dataObj.metadata as Record<string, unknown>)
           : {};
-      const amountObj =
+      const metadataObj = { ...topMetadataObj, ...nestedMetadataObj };
+      const topAmountObj =
+        event.amount && typeof event.amount === 'object' && !Array.isArray(event.amount)
+          ? (event.amount as Record<string, unknown>)
+          : {};
+      const nestedAmountObj =
         dataObj.amount && typeof dataObj.amount === 'object' && !Array.isArray(dataObj.amount)
           ? (dataObj.amount as Record<string, unknown>)
           : {};
-      const cardObj =
+      const amountObj = { ...topAmountObj, ...nestedAmountObj };
+      const topCardObj =
+        event.card && typeof event.card === 'object' && !Array.isArray(event.card)
+          ? (event.card as Record<string, unknown>)
+          : {};
+      const nestedCardObj =
         dataObj.card && typeof dataObj.card === 'object' && !Array.isArray(dataObj.card)
           ? (dataObj.card as Record<string, unknown>)
           : {};
+      const cardObj = { ...topCardObj, ...nestedCardObj };
 
       let mappedStatus: 'APPROVED' | 'REJECTED' | 'VOIDED' | 'PENDING' = 'PENDING';
       if (eventType === 'SALE_APPROVED' || eventType === 'APPROVED' || eventType === 'PAID') {
@@ -1608,22 +1628,26 @@ async function startServer() {
         new Set(
           [
             String(metadataObj.reference || '').trim(),
-            String(dataObj.order_id || '').trim(),
-            String(dataObj.payment_link || '').trim(),
-            String(dataObj.reference || '').trim(),
+            String(dataObj.order_id || event.order_id || '').trim(),
+            String(dataObj.payment_link || event.payment_link || '').trim(),
+            String(dataObj.reference || event.reference || '').trim(),
             boldSubject,
-            String(dataObj.payment_id || '').trim(),
+            String(dataObj.payment_id || event.payment_id || '').trim(),
           ].filter(Boolean)
         )
       );
       const metadataReference = candidateRefs[0] || '';
-      const boldPaymentId = String(dataObj.payment_id || '').trim();
-      const paymentMethod = String(dataObj.payment_method || '').trim();
+      const boldPaymentId = String(dataObj.payment_id || event.payment_id || '').trim();
+      const paymentMethod = String(dataObj.payment_method || event.payment_method || '').trim();
       const cardBrand = String(cardObj.franchise || cardObj.brand || '').trim();
-      const rawTotal = Number(amountObj.total ?? amountObj.total_amount ?? dataObj.total ?? 0);
+      const rawTotal = Number(
+        amountObj.total ?? amountObj.total_amount ?? dataObj.total ?? event.total ?? 0
+      );
       const amountCop = Number.isFinite(rawTotal) && rawTotal > 0 ? Math.round(rawTotal) : 0;
       const currency = String(amountObj.currency || 'COP').trim().toUpperCase() || 'COP';
-      const transactionDate = String(dataObj.transaction_date || '').trim();
+      const transactionDate = String(
+        dataObj.transaction_date || event.transaction_date || ''
+      ).trim();
       const parsedOrder = candidateRefs.map(parseUlepOrderId).find(Boolean) || null;
 
       if (!isSqlConfigured) {
@@ -2610,6 +2634,149 @@ async function startServer() {
     });
   });
 
+  // Server-to-server helper: check recent PENDING Bold sessions directly against Bold API
+  // so payments are reconciled even if Bold's webhook was delayed or not configured yet
+  const reconcilePendingBoldSessions = async (
+    pendingSessions: {
+      paymentLinkId: string;
+      invoiceId: string;
+      cedula: string;
+      reference: string;
+      amountCop: number;
+      createdAt?: string;
+    }[],
+    maxChecks = 4
+  ) => {
+    const creds = await resolveBoldCredentials();
+    if (!creds.apiKey || pendingSessions.length === 0) return;
+
+    const cutoffMs = Date.now() - 24 * 60 * 60 * 1000;
+    const recent = pendingSessions
+      .filter((s) => {
+        if (!s.paymentLinkId || !BOLD_TX_ID_REGEX.test(s.paymentLinkId)) return false;
+        if (s.createdAt) {
+          const ts = new Date(s.createdAt).getTime();
+          if (Number.isFinite(ts) && ts < cutoffMs) return false;
+        }
+        return true;
+      })
+      .slice(0, maxChecks);
+
+    if (recent.length === 0) return;
+
+    await Promise.all(
+      recent.map(async (session) => {
+        const orderId = session.paymentLinkId;
+        const targetUrl = orderId.startsWith('LNK_')
+          ? `${BOLD_LINK_API_URL}/${encodeURIComponent(orderId)}`
+          : `https://payments.api.bold.co/v2/payment-voucher/${encodeURIComponent(orderId)}`;
+        try {
+          const boldRes = await fetch(targetUrl, {
+            method: 'GET',
+            headers: {
+              Authorization: `x-api-key ${creds.apiKey}`,
+              Accept: 'application/json',
+            },
+            signal: AbortSignal.timeout(4500),
+          });
+          if (!boldRes.ok) return;
+          const remote = (await boldRes.json().catch(() => null)) as Record<string, unknown> | null;
+          if (!remote || typeof remote !== 'object') return;
+          const payload =
+            remote.payload && typeof remote.payload === 'object'
+              ? (remote.payload as Record<string, unknown>)
+              : remote;
+          const rawStatus =
+            payload.payment_status ??
+            payload.tx_status ??
+            payload.status ??
+            remote.payment_status ??
+            remote.status;
+          const normalized = normalizeBoldRemoteStatus(rawStatus);
+          if (normalized !== 'APPROVED') return;
+
+          const totalObj =
+            payload.amount && typeof payload.amount === 'object'
+              ? (payload.amount as Record<string, unknown>)
+              : null;
+          const parsedAmt = Number(
+            payload.total ?? totalObj?.total_amount ?? payload.amount ?? session.amountCop ?? 0
+          );
+          const safeAmt = Number.isFinite(parsedAmt) ? Math.max(0, Math.round(parsedAmt)) : 0;
+          const currency = String(payload.currency ?? totalObj?.currency ?? 'COP');
+          const paymentMethod = String(payload.payment_method ?? '').trim();
+          const transactionDate = String(
+            payload.transaction_date ?? payload.creation_date ?? new Date().toISOString()
+          ).trim();
+          const remotePaymentId = String(payload.payment_id ?? payload.transaction_id ?? '').trim();
+
+          const sbSync = await mirrorConfirmedBoldToSupabase({
+            candidates: [orderId, remotePaymentId].filter(Boolean),
+            invoiceId: session.invoiceId,
+            cedula: session.cedula,
+            reference: session.reference,
+            status: 'APPROVED',
+            eventType: 'API_RECONCILED_APPROVED',
+            boldPaymentId: remotePaymentId,
+            boldSubject: orderId,
+            paymentMethod,
+            cardBrand: '',
+            webhookEventId: '',
+            amountCop: safeAmt,
+            currency,
+            transactionDate,
+            updatedBy: 'bold-api-reconcile',
+          });
+
+          upsertFallbackBoldConfirmation({
+            candidates: [orderId, remotePaymentId].filter(Boolean),
+            invoiceId: sbSync.invoiceId || session.invoiceId,
+            cedula: sbSync.cedula || session.cedula,
+            reference: sbSync.reference || session.reference,
+            status: 'APPROVED',
+            eventType: 'API_RECONCILED_APPROVED',
+            boldPaymentId: remotePaymentId,
+            boldSubject: orderId,
+            paymentMethod,
+            cardBrand: '',
+            webhookEventId: '',
+            amountCop: safeAmt,
+            currency,
+            transactionDate,
+            firestoreSynced: sbSync.supabasePaymentUpdated,
+          });
+
+          if (isSqlConfigured) {
+            await recordBoldWebhookEvent({
+              webhookEventId: '',
+              eventType: 'API_RECONCILED_APPROVED',
+              status: 'APPROVED',
+              boldPaymentId: remotePaymentId,
+              boldSubject: orderId,
+              metadataReference: orderId,
+              paymentMethod,
+              cardBrand: '',
+              amountCop: safeAmt,
+              currency,
+              transactionDate,
+            }).catch(() => undefined);
+            if (session.cedula && CEDULA_REGEX.test(session.cedula)) {
+              await getPaymentByCedula(session.cedula)
+                .then(async (existing) => {
+                  if (existing && !existing.isPaid) {
+                    await togglePaymentPaid(session.cedula, 'bold-api-reconcile');
+                  }
+                })
+                .catch(() => undefined);
+            }
+          }
+        } catch {
+          // Non-fatal: skip transient Bold API timeout
+        }
+      })
+    );
+  };
+
   // PUBLIC: Exact-cedula approved Bold webhook lookup (so citizen immediately sees confirmed payments)
   app.get('/api/public/bold-status/:cedula', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -2617,6 +2784,81 @@ async function startServer() {
     if (!CEDULA_REGEX.test(cleanCedula)) {
       res.status(400).json({ error: 'Cédula inválida.' });
       return;
+    }
+
+    // Reconcile up to 3 recent PENDING Bold sessions for this exact cedula directly with Bold API
+    const pendingForCedula: {
+      paymentLinkId: string;
+      invoiceId: string;
+      cedula: string;
+      reference: string;
+      amountCop: number;
+      createdAt?: string;
+    }[] = [];
+    const seenPending = new Set<string>();
+    const addPending = (entry: {
+      paymentLinkId: string;
+      invoiceId: string;
+      cedula: string;
+      reference: string;
+      amountCop: number;
+      createdAt?: string;
+    }) => {
+      if (!entry.paymentLinkId || seenPending.has(entry.paymentLinkId)) return;
+      seenPending.add(entry.paymentLinkId);
+      pendingForCedula.push(entry);
+    };
+
+    for (const item of ensureFallbackLedgerLoaded()) {
+      if (item.cedula === cleanCedula && item.status === 'PENDING' && item.paymentLinkId) {
+        addPending({
+          paymentLinkId: item.paymentLinkId,
+          invoiceId: item.invoiceId,
+          cedula: item.cedula,
+          reference: item.reference,
+          amountCop: item.amountCop,
+          createdAt: item.createdAt,
+        });
+      }
+    }
+
+    const sb = getServerSupabaseConfig();
+    if (sb) {
+      try {
+        const pendingRes = await fetch(
+          `${sb.url}/rest/v1/bold_payments?select=payment_link_id,invoice_id,cedula,reference,amount_cop,created_at&cedula=eq.${encodeURIComponent(
+            cleanCedula
+          )}&status=eq.PENDING&order=created_at.desc&limit=3`,
+          {
+            headers: {
+              apikey: sb.serviceKey,
+              Authorization: `Bearer ${sb.serviceKey}`,
+            },
+            signal: AbortSignal.timeout(4000),
+          }
+        );
+        if (pendingRes.ok) {
+          const pRows = (await pendingRes.json().catch(() => [])) as Record<string, unknown>[];
+          if (Array.isArray(pRows)) {
+            for (const row of pRows) {
+              addPending({
+                paymentLinkId: String(row.payment_link_id ?? ''),
+                invoiceId: String(row.invoice_id ?? ''),
+                cedula: String(row.cedula ?? cleanCedula),
+                reference: String(row.reference ?? ''),
+                amountCop: Number(row.amount_cop) || 0,
+                createdAt: String(row.created_at ?? ''),
+              });
+            }
+          }
+        }
+      } catch {
+        // Continue with already collected sessions
+      }
+    }
+
+    if (pendingForCedula.length > 0) {
+      await reconcilePendingBoldSessions(pendingForCedula, 3);
     }
 
     const merged: {
@@ -2662,7 +2904,6 @@ async function startServer() {
     }
 
     // 2. Supabase bold_payments rows (if Supabase service credentials configured)
-    const sb = getServerSupabaseConfig();
     if (sb) {
       try {
         const sbRes = await fetch(
@@ -2734,7 +2975,22 @@ async function startServer() {
 
     try {
       if (isSqlConfigured) {
-        const rows = await listAllBoldPayments(300);
+        const initialRows = await listAllBoldPayments(300);
+        const pendingSql = initialRows
+          .filter((r) => r.status === 'PENDING' && r.paymentLinkId)
+          .slice(0, 5)
+          .map((r) => ({
+            paymentLinkId: r.paymentLinkId,
+            invoiceId: r.invoiceId,
+            cedula: r.cedula,
+            reference: r.reference,
+            amountCop: Number(r.amountCop) || 0,
+            createdAt: r.createdAt.toISOString(),
+          }));
+        if (pendingSql.length > 0) {
+          await reconcilePendingBoldSessions(pendingSql, 5);
+        }
+        const rows = pendingSql.length > 0 ? await listAllBoldPayments(300) : initialRows;
         res.json({
           items: rows.map(serializeBoldPayment),
           config,
@@ -2744,19 +3000,42 @@ async function startServer() {
 
       const sb = getServerSupabaseConfig();
       if (sb) {
-        const sbRes = await fetch(
-          `${sb.url}/rest/v1/bold_payments?select=*&order=updated_at.desc&limit=300`,
-          {
-            headers: {
-              apikey: sb.serviceKey,
-              Authorization: `Bearer ${sb.serviceKey}`,
-            },
-            signal: AbortSignal.timeout(6000),
+        const fetchSbRows = async () => {
+          const sbRes = await fetch(
+            `${sb.url}/rest/v1/bold_payments?select=*&order=updated_at.desc&limit=300`,
+            {
+              headers: {
+                apikey: sb.serviceKey,
+                Authorization: `Bearer ${sb.serviceKey}`,
+              },
+              signal: AbortSignal.timeout(6000),
+            }
+          );
+          if (!sbRes.ok) return null;
+          const rows = (await sbRes.json().catch(() => [])) as Record<string, unknown>[];
+          return Array.isArray(rows) ? rows : [];
+        };
+
+        let sbRows = await fetchSbRows();
+        if (sbRows) {
+          const pendingSb = sbRows
+            .filter((r) => String(r.status ?? '') === 'PENDING' && String(r.payment_link_id ?? ''))
+            .slice(0, 5)
+            .map((r) => ({
+              paymentLinkId: String(r.payment_link_id ?? ''),
+              invoiceId: String(r.invoice_id ?? ''),
+              cedula: String(r.cedula ?? ''),
+              reference: String(r.reference ?? ''),
+              amountCop: Number(r.amount_cop) || 0,
+              createdAt: String(r.created_at ?? ''),
+            }));
+          if (pendingSb.length > 0) {
+            await reconcilePendingBoldSessions(pendingSb, 5);
+            const refreshed = await fetchSbRows();
+            if (refreshed) sbRows = refreshed;
           }
-        );
-        if (sbRes.ok) {
-          const sbRows = (await sbRes.json().catch(() => [])) as Record<string, unknown>[];
-          const mapped = (Array.isArray(sbRows) ? sbRows : []).map((row) => ({
+
+          const mapped = sbRows.map((row) => ({
             id: Number(row.id) || 0,
             paymentLinkId: String(row.payment_link_id ?? ''),
             checkoutUrl: String(row.checkout_url ?? ''),
@@ -2783,6 +3062,21 @@ async function startServer() {
           res.json({ items: mapped, config });
           return;
         }
+      }
+
+      const pendingFallback = ensureFallbackLedgerLoaded()
+        .filter((i) => i.status === 'PENDING' && i.paymentLinkId)
+        .slice(0, 5)
+        .map((i) => ({
+          paymentLinkId: i.paymentLinkId,
+          invoiceId: i.invoiceId,
+          cedula: i.cedula,
+          reference: i.reference,
+          amountCop: i.amountCop,
+          createdAt: i.createdAt,
+        }));
+      if (pendingFallback.length > 0) {
+        await reconcilePendingBoldSessions(pendingFallback, 5);
       }
 
       res.json({

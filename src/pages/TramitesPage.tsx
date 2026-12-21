@@ -285,64 +285,107 @@ function PublicConsultaPagosPanel({
     applyStatusBanner(txStatus);
     window.history.replaceState(null, '', `${window.location.pathname}#consulta-pagos`);
 
-    const reconcileAndLookup = async () => {
-      let verifiedEntry: BoldApprovedRecord | null = null;
-      if (boldOrderId && /^[A-Za-z0-9_-]{4,120}$/.test(boldOrderId)) {
-        try {
-          const res = await fetch(
-            resolveApiUrl(`/api/bold/transactions/${encodeURIComponent(boldOrderId)}`),
-            { cache: 'no-store' }
-          );
-          if (res.ok) {
-            const ct = res.headers.get('content-type') || '';
-            if (ct.toLowerCase().includes('application/json')) {
-              const json = (await res.json()) as {
-                found?: boolean;
-                status?: string;
-                invoiceId?: string;
-                cedula?: string;
-                reference?: string;
-                amountCop?: number;
-                paymentMethod?: string;
-                transactionDate?: string;
-              };
-              if (json.cedula && CEDULA_REGEX.test(json.cedula)) {
-                resolvedCedula = json.cedula;
-              }
-              if (json.reference) {
-                resolvedRef = json.reference;
-              }
-              if (json.found && json.status) {
-                const lowerStatus = json.status.toLowerCase();
-                applyStatusBanner(lowerStatus);
-                if (lowerStatus === 'approved' || lowerStatus === 'paid') {
-                  verifiedEntry = {
-                    invoiceId: json.invoiceId || '',
-                    reference: json.reference || resolvedRef,
-                    paymentLinkId: boldOrderId,
-                    paymentMethod: json.paymentMethod || 'Bold',
-                    amountDisplay:
-                      json.amountCop && json.amountCop > 0
-                        ? `$${Math.round(json.amountCop).toLocaleString('es-CO')}`
-                        : '',
-                    transactionDate: json.transactionDate || new Date().toISOString(),
-                  };
-                }
-              }
-            }
-          }
-        } catch {
-          // Keep redirect status banner when running on static hosting without backend
-        }
+    let cancelled = false;
+
+    const queryTransactionOnce = async (): Promise<{
+      terminal: boolean;
+      verifiedEntry: BoldApprovedRecord | null;
+    }> => {
+      if (!boldOrderId || !/^[A-Za-z0-9_-]{4,120}$/.test(boldOrderId)) {
+        return { terminal: true, verifiedEntry: null };
       }
+      try {
+        const res = await fetch(
+          resolveApiUrl(`/api/bold/transactions/${encodeURIComponent(boldOrderId)}`),
+          { cache: 'no-store' }
+        );
+        if (!res.ok) return { terminal: false, verifiedEntry: null };
+        const ct = res.headers.get('content-type') || '';
+        if (!ct.toLowerCase().includes('application/json')) {
+          return { terminal: true, verifiedEntry: null };
+        }
+        const json = (await res.json()) as {
+          found?: boolean;
+          status?: string;
+          invoiceId?: string;
+          cedula?: string;
+          reference?: string;
+          amountCop?: number;
+          paymentMethod?: string;
+          transactionDate?: string;
+        };
+        if (json.cedula && CEDULA_REGEX.test(json.cedula)) {
+          resolvedCedula = json.cedula;
+        }
+        if (json.reference) {
+          resolvedRef = json.reference;
+        }
+        if (json.found && json.status) {
+          const lowerStatus = json.status.toLowerCase();
+          if (!cancelled) applyStatusBanner(lowerStatus);
+          if (lowerStatus === 'approved' || lowerStatus === 'paid') {
+            return {
+              terminal: true,
+              verifiedEntry: {
+                invoiceId: json.invoiceId || '',
+                reference: json.reference || resolvedRef,
+                paymentLinkId: boldOrderId,
+                paymentMethod: json.paymentMethod || 'Bold',
+                amountDisplay:
+                  json.amountCop && json.amountCop > 0
+                    ? `$${Math.round(json.amountCop).toLocaleString('es-CO')}`
+                    : '',
+                transactionDate: json.transactionDate || new Date().toISOString(),
+              },
+            };
+          }
+          if (
+            lowerStatus === 'rejected' ||
+            lowerStatus === 'failed' ||
+            lowerStatus === 'voided' ||
+            lowerStatus === 'expired'
+          ) {
+            return { terminal: true, verifiedEntry: null };
+          }
+        }
+      } catch {
+        // Keep redirect status banner when running on static hosting without backend
+      }
+      return { terminal: false, verifiedEntry: null };
+    };
+
+    const reconcileAndLookup = async () => {
+      const first = await queryTransactionOnce();
+      if (cancelled) return;
 
       if (CEDULA_REGEX.test(resolvedCedula)) {
         setCedulaInput(resolvedCedula);
-        await runLookup(resolvedCedula, resolvedRef, verifiedEntry);
+        await runLookup(resolvedCedula, resolvedRef, first.verifiedEntry);
+      }
+
+      // Bold's payment-voucher API and webhook can take a few seconds to propagate after redirect
+      if (!first.terminal && boldOrderId) {
+        const retryDelaysMs = [3500, 6000, 10000, 15000];
+        for (const delay of retryDelaysMs) {
+          await new Promise((r) => window.setTimeout(r, delay));
+          if (cancelled) return;
+          const retry = await queryTransactionOnce();
+          if (cancelled) return;
+          if (retry.verifiedEntry && CEDULA_REGEX.test(resolvedCedula)) {
+            setCedulaInput(resolvedCedula);
+            await runLookup(resolvedCedula, resolvedRef, retry.verifiedEntry);
+            return;
+          }
+          if (retry.terminal) return;
+        }
       }
     };
 
     void reconcileAndLookup();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const handleDownloadInvoice = async (invoice: PaymentRecord, effectiveIsPaid: boolean) => {
