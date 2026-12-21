@@ -424,21 +424,37 @@ function PublicConsultaPagosPanel({
     await runLookup(cleanCedula);
   };
 
+  const buildBarcodeBars = (seed: string): string[] => {
+    const clean = seed.trim() || 'ULEP-0000';
+    const widths = ['w-[1.5px]', 'w-[2.5px]', 'w-[4px]', 'w-[2px]'];
+    const bars: string[] = [];
+    for (let i = 0; i < 36; i += 1) {
+      const code = clean.charCodeAt(i % clean.length);
+      const val = (code * (i + 7) + i * 13) % widths.length;
+      bars.push(widths[val]);
+    }
+    return bars;
+  };
+
   return (
     <div className="w-full max-w-3xl mx-auto space-y-7">
       <div className="space-y-1.5 text-center">
         <h2 className="text-xl sm:text-2xl font-bold text-ink">Consulta de Pagos</h2>
         <p className="text-sm sm:text-base text-ink-muted">
-          Ingresa tu número de cédula para ver tus facturas.
+          Ingresa tu número de cédula para ver y desplegar tus tickets de pago.
         </p>
       </div>
 
+      {/* Floating Bubble Search Bar */}
       <form
         onSubmit={handleLookup}
-        className="rounded-xl border border-border-subtle bg-surface-secondary p-5 sm:p-7 space-y-3.5"
+        className="rounded-[30px] border border-border-subtle bg-surface shadow-sm p-4 sm:p-6 space-y-3"
         noValidate
       >
-        <label htmlFor="consulta-cedula" className="block text-sm font-semibold text-ink">
+        <label
+          htmlFor="consulta-cedula"
+          className="block text-sm font-semibold text-ink px-2"
+        >
           Número de cédula
         </label>
         <div className="flex flex-col sm:flex-row gap-3">
@@ -448,6 +464,7 @@ function PublicConsultaPagosPanel({
             inputMode="numeric"
             pattern="[0-9]*"
             autoComplete="off"
+            placeholder="Ingresa tu cédula sin puntos"
             value={cedulaInput}
             onKeyDown={(e) => {
               if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -467,12 +484,12 @@ function PublicConsultaPagosPanel({
               }
             }}
             onChange={(e) => setCedulaInput(e.target.value.replace(/\D/g, '').slice(0, 15))}
-            className="flex-1 min-h-[50px] px-4 py-3 rounded-lg bg-surface border border-border-subtle text-base text-ink placeholder:text-ink-muted tabular-nums focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
+            className="flex-1 min-h-[52px] px-5 py-3 rounded-full bg-surface-secondary/75 border border-border-subtle text-base text-ink placeholder:text-ink-muted tabular-nums transition-all duration-200 focus:bg-surface focus:outline-none focus:border-brand focus:ring-4 focus:ring-brand/15"
           />
           <button
             type="submit"
             disabled={loading}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-[50px] px-6 py-3 rounded-lg bg-brand hover:bg-brand-hover disabled:opacity-60 text-on-brand text-sm sm:text-base font-semibold transition-colors cursor-pointer whitespace-nowrap"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-[52px] px-7 py-3 rounded-full bg-brand hover:bg-brand-hover disabled:opacity-60 text-on-brand text-sm sm:text-base font-semibold shadow-xs transition-all duration-200 active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0"
           >
             <Search className="w-4 h-4 text-on-brand" />
             <span>{loading ? 'Consultando...' : 'Consultar pago'}</span>
@@ -480,7 +497,10 @@ function PublicConsultaPagosPanel({
         </div>
 
         {errorMsg && (
-          <p role="alert" className="text-xs font-medium text-red-700 flex items-center gap-1.5">
+          <p
+            role="alert"
+            className="text-xs font-medium text-red-700 flex items-center gap-1.5 px-2"
+          >
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{errorMsg}</span>
           </p>
@@ -490,7 +510,7 @@ function PublicConsultaPagosPanel({
       {boldReturnNotice && (
         <div
           role="status"
-          className={`rounded-xl border px-4 py-3 text-xs sm:text-sm flex items-start gap-2.5 ${
+          className={`rounded-[24px] border px-5 py-3.5 text-xs sm:text-sm flex items-start gap-2.5 shadow-xs ${
             boldReturnNotice.tone === 'ok'
               ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
               : boldReturnNotice.tone === 'warn'
@@ -515,11 +535,11 @@ function PublicConsultaPagosPanel({
             <div className="space-y-4">
               <p className="text-xs sm:text-sm font-medium text-ink-muted text-center tabular-nums">
                 {results.length}{' '}
-                {results.length === 1 ? 'factura disponible' : 'facturas disponibles'} · Selecciona
-                una para ver los detalles
+                {results.length === 1 ? 'ticket disponible' : 'tickets disponibles'} · Toca una
+                burbuja para desplegar tu ticket
               </p>
 
-              <div className="space-y-3">
+              <div className="space-y-3.5">
                 {results.map((item) => {
                   const isSelected = selectedInvoiceId === item.id;
                   const boldMatch = findBoldConfirmation(item);
@@ -542,17 +562,18 @@ function PublicConsultaPagosPanel({
                     ...item,
                     amount: breakdown.totalDisplay !== '—' ? breakdown.totalDisplay : item.amount,
                   };
+                  const barcodeBars = buildBarcodeBars(item.reference || item.id);
 
                   return (
                     <div
                       key={item.id}
-                      className={`rounded-2xl border transition-all overflow-hidden ${
+                      className={`rounded-[28px] border transition-all duration-200 overflow-hidden ${
                         isSelected
-                          ? 'border-brand/70 bg-surface shadow-md ring-1 ring-brand/15'
-                          : 'border-border-subtle bg-surface hover:border-brand/45 hover:shadow-sm'
+                          ? 'border-brand/60 bg-surface-secondary shadow-md ring-1 ring-brand/15'
+                          : 'border-border-subtle bg-surface shadow-xs hover:border-brand/45 hover:shadow-md hover:-translate-y-0.5'
                       }`}
                     >
-                      {/* Clean, Minimalist Expandable Invoice Button */}
+                      {/* Floating Bubble Summary Trigger */}
                       <button
                         type="button"
                         aria-expanded={isSelected}
@@ -561,41 +582,57 @@ function PublicConsultaPagosPanel({
                         }
                         className={`w-full text-left px-5 sm:px-6 py-4 sm:py-5 transition-colors cursor-pointer flex items-center justify-between gap-4 ${
                           isSelected
-                            ? 'bg-surface-secondary/70 border-b border-border-subtle'
-                            : 'bg-surface hover:bg-surface-secondary/50'
+                            ? 'bg-surface border-b border-border-subtle'
+                            : 'bg-surface hover:bg-surface-secondary/40'
                         }`}
                       >
                         <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
                           <span
                             aria-hidden="true"
-                            className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                            className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 transition-colors ${
                               effectiveIsPaid
-                                ? 'bg-emerald-500'
+                                ? 'bg-emerald-50 text-emerald-700'
                                 : overdue
-                                  ? 'bg-red-500'
-                                  : 'bg-amber-500'
+                                  ? 'bg-red-50 text-red-700'
+                                  : 'bg-amber-50 text-amber-700'
                             }`}
-                          />
+                          >
+                            {effectiveIsPaid ? (
+                              <CheckCircle2 className="w-5 h-5" />
+                            ) : overdue ? (
+                              <AlertCircle className="w-5 h-5" />
+                            ) : (
+                              <ReceiptText className="w-5 h-5" />
+                            )}
+                          </span>
 
                           <div className="min-w-0">
                             <p className="text-sm sm:text-base font-bold text-ink truncate">
                               {item.concept || `Factura N.º ${item.reference}`}
                             </p>
-                            <p
-                              className={`text-xs font-semibold mt-0.5 ${
-                                effectiveIsPaid
-                                  ? 'text-emerald-700'
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 text-xs">
+                              <span
+                                className={`font-semibold ${
+                                  effectiveIsPaid
+                                    ? 'text-emerald-700'
+                                    : overdue
+                                      ? 'text-red-700'
+                                      : 'text-amber-700'
+                                }`}
+                              >
+                                {effectiveIsPaid
+                                  ? 'Pagado'
                                   : overdue
-                                    ? 'text-red-700'
-                                    : 'text-amber-700'
-                              }`}
-                            >
-                              {effectiveIsPaid
-                                ? 'Pagado'
-                                : overdue
-                                  ? 'En mora'
-                                  : 'Pendiente'}
-                            </p>
+                                    ? 'En mora'
+                                    : 'Pendiente'}
+                              </span>
+                              <span aria-hidden="true" className="text-ink-muted">
+                                ·
+                              </span>
+                              <span className="text-ink-muted tabular-nums">
+                                Ref. {item.reference}
+                              </span>
+                            </div>
                           </div>
                         </div>
 
@@ -608,7 +645,7 @@ function PublicConsultaPagosPanel({
 
                           <span
                             aria-hidden="true"
-                            className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
+                            className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors ${
                               isSelected
                                 ? 'bg-brand text-on-brand'
                                 : 'bg-surface-secondary text-ink-muted'
@@ -623,16 +660,16 @@ function PublicConsultaPagosPanel({
                         </div>
                       </button>
 
-                      {/* Expanded Simple Receipt View */}
+                      {/* Expanded Bubble & Perforated Ticket View */}
                       {isSelected && (
-                        <div className="bg-surface-secondary/45 px-4 sm:px-6 py-6 sm:py-8">
-                          <div className="relative max-w-md mx-auto rounded-xl border border-border-subtle bg-surface shadow-xs overflow-hidden">
+                        <div className="bg-surface-secondary px-4 sm:px-6 py-6 sm:py-8">
+                          <div className="relative max-w-md mx-auto rounded-[28px] border border-border-subtle bg-surface shadow-lg overflow-hidden">
                             {!effectiveIsPaid && (
                               <div
                                 aria-hidden="true"
                                 className="pointer-events-none select-none absolute inset-0 z-10 flex items-center justify-center overflow-hidden"
                               >
-                                <div className="-rotate-[22deg] border-4 border-red-600/20 rounded-xl px-6 py-1.5">
+                                <div className="-rotate-[22deg] border-4 border-red-600/20 rounded-2xl px-6 py-1.5">
                                   <span className="block text-3xl sm:text-4xl font-black uppercase tracking-[0.22em] text-red-600/[0.14] whitespace-nowrap">
                                     NO PAGO
                                   </span>
@@ -640,15 +677,15 @@ function PublicConsultaPagosPanel({
                               </div>
                             )}
 
-                            {/* Subtle top receipt bar */}
-                            <div aria-hidden="true" className="h-1 w-full bg-brand-gradient" />
+                            {/* Ticket Top Institutional Band */}
+                            <div aria-hidden="true" className="h-1.5 w-full bg-brand-gradient" />
 
-                            {/* Company Header */}
-                            <div className="px-6 pt-6 pb-5 text-center space-y-1 border-b border-dashed border-border-subtle">
+                            {/* Ticket Header Stub */}
+                            <div className="px-6 pt-6 pb-5 text-center space-y-1">
                               <img
                                 src={logoUrl}
                                 alt="Fundación ULEP"
-                                className="h-12 w-auto mx-auto object-contain mb-2.5"
+                                className="h-11 w-auto mx-auto object-contain mb-2"
                               />
                               <p className="text-base font-extrabold text-ink tracking-tight">
                                 Fundación ULEP
@@ -662,44 +699,52 @@ function PublicConsultaPagosPanel({
                               </p>
                             </div>
 
-                            {/* Receipt Title & Status */}
-                            <div className="px-6 py-4 text-center space-y-1.5 border-b border-dashed border-border-subtle bg-surface-secondary/30">
-                              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-ink-muted">
-                                Recibo de pago
+                            {/* Ticket Perforation Cutout #1 */}
+                            <div
+                              aria-hidden="true"
+                              className="relative flex items-center my-0.5"
+                            >
+                              <span className="w-6 h-6 rounded-full bg-surface-secondary border border-border-subtle -ml-[13px] shrink-0" />
+                              <div className="flex-1 border-t-2 border-dashed border-border-subtle mx-2" />
+                              <span className="w-6 h-6 rounded-full bg-surface-secondary border border-border-subtle -mr-[13px] shrink-0" />
+                            </div>
+
+                            {/* Ticket Identity & Status */}
+                            <div className="px-6 py-4 text-center space-y-1.5">
+                              <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-ink-muted">
+                                Ticket de pago
                               </p>
-                              <p className="text-sm font-bold text-ink tabular-nums">
+                              <p className="text-base font-extrabold text-ink font-mono tabular-nums">
                                 N.º {item.reference}
                               </p>
-                              <div className="pt-0.5">
+                              <div className="inline-flex items-center justify-center gap-1.5 pt-0.5 text-xs font-bold">
+                                {effectiveIsPaid ? (
+                                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                                ) : overdue ? (
+                                  <AlertCircle className="w-4 h-4 text-red-700 shrink-0" />
+                                ) : (
+                                  <Clock className="w-4 h-4 text-amber-700 shrink-0" />
+                                )}
                                 <span
-                                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border text-[11px] font-bold uppercase tracking-wider ${
+                                  className={
                                     effectiveIsPaid
-                                      ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                                      ? 'text-emerald-700'
                                       : overdue
-                                        ? 'border-red-300 bg-red-50 text-red-700'
-                                        : 'border-amber-300 bg-amber-50 text-amber-700'
-                                  }`}
+                                        ? 'text-red-700'
+                                        : 'text-amber-700'
+                                  }
                                 >
-                                  {effectiveIsPaid ? (
-                                    <CheckCircle2 className="w-3.5 h-3.5" />
-                                  ) : overdue ? (
-                                    <AlertCircle className="w-3.5 h-3.5" />
-                                  ) : (
-                                    <Clock className="w-3.5 h-3.5" />
-                                  )}
-                                  <span>
-                                    {effectiveIsPaid
-                                      ? 'Pagado'
-                                      : overdue
-                                        ? 'En mora'
-                                        : 'Pendiente'}
-                                  </span>
+                                  {effectiveIsPaid
+                                    ? 'Pagado'
+                                    : overdue
+                                      ? 'En mora'
+                                      : 'Pendiente de pago'}
                                 </span>
                               </div>
                             </div>
 
-                            {/* Simple Key-Value Receipt Details */}
-                            <div className="px-6 py-4 space-y-2.5 text-sm border-b border-dashed border-border-subtle">
+                            {/* Ticket Details */}
+                            <div className="px-6 py-4 space-y-2.5 text-sm border-t border-border-subtle/70">
                               <div className="flex items-baseline justify-between gap-4">
                                 <span className="text-xs text-ink-muted shrink-0">Fecha y hora</span>
                                 <span className="font-medium text-ink tabular-nums text-right">
@@ -750,8 +795,18 @@ function PublicConsultaPagosPanel({
                               )}
                             </div>
 
-                            {/* Receipt Charges Breakdown (Unpaid with active taxes/Bold fees) & Total */}
-                            <div className="px-6 py-4 space-y-2">
+                            {/* Ticket Perforation Cutout #2 */}
+                            <div
+                              aria-hidden="true"
+                              className="relative flex items-center my-0.5"
+                            >
+                              <span className="w-6 h-6 rounded-full bg-surface-secondary border border-border-subtle -ml-[13px] shrink-0" />
+                              <div className="flex-1 border-t-2 border-dashed border-border-subtle mx-2" />
+                              <span className="w-6 h-6 rounded-full bg-surface-secondary border border-border-subtle -mr-[13px] shrink-0" />
+                            </div>
+
+                            {/* Ticket Total & Breakdown Stub */}
+                            <div className="px-6 py-4 space-y-2.5">
                               {!effectiveIsPaid && breakdown.hasChargesApplied && (
                                 <div className="space-y-1.5 pb-2.5 border-b border-dashed border-border-subtle text-xs">
                                   <div className="flex items-baseline justify-between gap-4 text-ink-muted">
@@ -793,13 +848,31 @@ function PublicConsultaPagosPanel({
                                 <span className="text-xs font-bold uppercase tracking-wider text-ink-muted">
                                   {effectiveIsPaid ? 'Total pagado' : 'Total a pagar'}
                                 </span>
-                                <span className="text-xl sm:text-2xl font-extrabold text-brand tabular-nums">
+                                <span className="text-2xl font-extrabold text-brand tabular-nums">
                                   {breakdown.totalDisplay}
+                                </span>
+                              </div>
+
+                              {/* Minimal Ticket Barcode Strip */}
+                              <div className="pt-2 flex flex-col items-center gap-1.5">
+                                <div
+                                  aria-hidden="true"
+                                  className="flex items-stretch justify-center gap-[2px] h-9 w-full max-w-[240px] opacity-75 overflow-hidden"
+                                >
+                                  {barcodeBars.map((widthClass, idx) => (
+                                    <span
+                                      key={idx}
+                                      className={`bg-ink rounded-[1px] shrink-0 ${widthClass}`}
+                                    />
+                                  ))}
+                                </div>
+                                <span className="text-[10px] font-mono tracking-[0.22em] text-ink-muted tabular-nums">
+                                  {item.reference}
                                 </span>
                               </div>
                             </div>
 
-                            {/* Receipt Actions */}
+                            {/* Ticket Actions Bubble Stub */}
                             <div className="relative z-20 px-6 py-4 bg-surface-secondary/50 border-t border-dashed border-border-subtle space-y-3">
                               <div className="flex flex-wrap items-center justify-center gap-2.5">
                                 {!effectiveIsPaid && (
@@ -834,20 +907,21 @@ function PublicConsultaPagosPanel({
                                     void handleDownloadInvoice(effectiveInvoice, effectiveIsPaid)
                                   }
                                   disabled={isDownloading}
-                                  aria-label="Descargar recibo"
-                                  title="Descargar recibo"
-                                  className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-brand hover:bg-brand-hover disabled:opacity-60 text-on-brand transition-colors cursor-pointer shrink-0"
+                                  aria-label="Descargar ticket"
+                                  title="Descargar ticket"
+                                  className="inline-flex items-center justify-center gap-2 min-h-[40px] px-4 py-2 rounded-full bg-brand hover:bg-brand-hover disabled:opacity-60 text-on-brand text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
                                 >
                                   <Download
                                     className={`w-4 h-4 text-on-brand ${
                                       isDownloading ? 'animate-pulse' : ''
                                     }`}
                                   />
+                                  <span>{isDownloading ? 'Generando...' : 'Descargar PDF'}</span>
                                 </button>
                               </div>
 
                               {readyCheckoutUrl && !effectiveIsPaid && (
-                                <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900">
+                                <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900">
                                   <span>Enlace de pago generado en Bold:</span>
                                   <a
                                     href={readyCheckoutUrl}
@@ -864,7 +938,7 @@ function PublicConsultaPagosPanel({
                               {payError && (
                                 <p
                                   role="alert"
-                                  className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800 flex items-start gap-2"
+                                  className="rounded-2xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800 flex items-start gap-2"
                                 >
                                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
                                   <span>{payError}</span>
@@ -880,7 +954,7 @@ function PublicConsultaPagosPanel({
               </div>
             </div>
           ) : (
-            <div className="rounded-xl border border-border-subtle bg-surface-secondary p-6 text-center space-y-2">
+            <div className="rounded-[28px] border border-border-subtle bg-surface-secondary p-6 text-center space-y-2">
               <p className="text-sm font-bold text-ink">
                 No se encontraron facturas registradas para la cédula {searchedCedula}.
               </p>
