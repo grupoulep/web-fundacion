@@ -51,7 +51,7 @@ export default defineConfig(({ command }) => {
             "img-src 'self' https: data:",
             "font-src 'self' https: data: https://fonts.gstatic.com",
             "media-src 'self'",
-            `connect-src 'self'${extraApiOrigin}${extraSupabaseOrigins} https://web-fundacion-jyc4.onrender.com https://*.supabase.co wss://*.supabase.co ${chatFlowOrigin} https://checkout.bold.co https://*.bold.co https://formsubmit.co https://*.googleapis.com https://apis.google.com https://accounts.google.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com`,
+            `connect-src 'self'${extraApiOrigin}${extraSupabaseOrigins} https://*.supabase.co wss://*.supabase.co ${chatFlowOrigin} https://checkout.bold.co https://*.bold.co https://formsubmit.co https://*.googleapis.com https://apis.google.com https://accounts.google.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com`,
             `frame-src 'self' ${chatFlowOrigin} https://checkout.bold.co https://*.bold.co https://fluted-graph-72ts5.firebaseapp.com https://accounts.google.com https://apis.google.com`,
             "form-action 'self' https://checkout.bold.co https://*.bold.co https://formsubmit.co",
             "base-uri 'self'",

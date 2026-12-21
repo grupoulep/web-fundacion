@@ -708,15 +708,10 @@ function isAllowedBoldCheckoutUrl(rawUrl: string): boolean {
 const DEFAULT_ALLOWED_FRONTEND_ORIGINS = [
   'https://fundacionulep.fun',
   'https://www.fundacionulep.fun',
-  'https://web-fundacion-jyc4.onrender.com',
 ];
 
 function getAllowedCorsOrigins(): Set<string> {
   const allowed = new Set<string>(DEFAULT_ALLOWED_FRONTEND_ORIGINS);
-  const renderExternal = process.env.RENDER_EXTERNAL_URL?.trim().replace(/\/+$/, '') || '';
-  if (/^https:\/\/[a-zA-Z0-9.-]+(?::\d+)?$/.test(renderExternal)) {
-    allowed.add(renderExternal.toLowerCase());
-  }
   const rawExtra = process.env.CORS_ALLOWED_ORIGINS?.trim() || '';
   if (rawExtra) {
     for (const entry of rawExtra.split(',')) {
@@ -743,7 +738,7 @@ function resolvePublicOrigin(req: Request): string {
   if (trustedOrigin) {
     return trustedOrigin;
   }
-  const envUrl = (process.env.APP_URL || process.env.RENDER_EXTERNAL_URL || '').trim();
+  const envUrl = (process.env.APP_URL || '').trim();
   if (envUrl && /^https:\/\/[a-zA-Z0-9.-]+(?::\d+)?(?:\/.*)?$/.test(envUrl)) {
     return envUrl.replace(/\/+$/, '');
   }
@@ -1491,7 +1486,7 @@ async function startServer() {
     next();
   });
 
-  // Healthcheck endpoint for Render and uptime monitors
+  // Healthcheck endpoint for uptime monitors
   app.get('/api/health', (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     res.status(200).json({ ok: true });
@@ -1813,7 +1808,7 @@ async function startServer() {
       res.status(503).json({
         code: 'BOLD_NOT_CONFIGURED',
         error:
-          'El botón de pagos Bold aún no está activado. El administrador debe configurar BOLD_API_KEY y BOLD_SECRET_KEY en las variables de entorno del servidor (Render → Environment).',
+          'El botón de pagos Bold aún no está activado. El administrador debe configurar BOLD_API_KEY y BOLD_SECRET_KEY en las variables de entorno del servidor.',
       });
       return;
     }
@@ -2115,7 +2110,7 @@ async function startServer() {
       res.status(503).json({
         code: 'BOLD_NOT_CONFIGURED',
         error:
-          'El botón de donaciones Bold aún no está activado. El administrador debe configurar BOLD_API_KEY y BOLD_SECRET_KEY en las variables de entorno del servidor (Render → Environment).',
+          'El botón de donaciones Bold aún no está activado. El administrador debe configurar BOLD_API_KEY y BOLD_SECRET_KEY en las variables de entorno del servidor.',
       });
       return;
     }
@@ -2938,7 +2933,7 @@ async function startServer() {
       }
     }
 
-    // 3. Server-side fallback ledger (works on Render even without DATABASE_URL / SUPABASE_SERVICE_ROLE_KEY)
+    // 3. Server-side fallback ledger (works even without DATABASE_URL / SUPABASE_SERVICE_ROLE_KEY)
     for (const item of ensureFallbackLedgerLoaded()) {
       if (item.cedula === cleanCedula && item.status === 'APPROVED') {
         pushUnique({
