@@ -163,12 +163,14 @@ export default function BoldPayButton({
         }
 
         const amountNote = invoice.amount ? ` · Total: ${invoice.amount}` : '';
-        const description = `Factura ${invoice.reference}${amountNote}${
+        const description = `Factura ${invoice.reference} CC ${invoice.cedula}${amountNote}${
           invoice.concept ? ` - ${invoice.concept}` : ''
         }`.slice(0, 100);
         const redirectionUrl =
           window.location.protocol === 'https:'
-            ? `${window.location.origin}/tramites.html`
+            ? `${window.location.origin}/tramites.html?bold_return=1&cedula=${encodeURIComponent(
+                invoice.cedula
+              )}&ref=${encodeURIComponent(invoice.reference)}#consulta-pagos`
             : undefined;
 
         try {

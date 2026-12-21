@@ -663,3 +663,22 @@ export async function markBoldPaymentSyncedInSupabase(id: number): Promise<void>
   await client.from('bold_payments').update({ firestore_synced: true }).eq('id', id);
 }
 
+export function subscribeAdminBoldPaymentsSupabase(
+  onChange: () => void
+): () => void {
+  const client = getSupabaseClient();
+  if (!client) return () => undefined;
+
+  const channel = client
+    .channel(`admin-bold-payments-${Date.now()}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'bold_payments' }, () => {
+      onChange();
+    })
+    .subscribe();
+
+  return () => {
+    void client.removeChannel(channel);
+  };
+}
+
+

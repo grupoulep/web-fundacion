@@ -30,6 +30,7 @@ import {
 import {
   listAdminBoldPaymentsFromSupabase,
   markBoldPaymentSyncedInSupabase,
+  subscribeAdminBoldPaymentsSupabase,
 } from '../security/supabaseTramites';
 import type { User as SupabaseUser } from '@supabase/supabase-js';
 import {
@@ -675,14 +676,29 @@ export default function AdminPortalOverlay({
       try {
         const refLower = boldItem.reference.trim().toLowerCase();
         const refSlug = boldItem.reference.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
-        const matchedInvoice = payments.find(
+        const linkLower = (boldItem.paymentLinkId || '').toLowerCase();
+        let matchedInvoice = payments.find(
           (inv) =>
             (boldItem.invoiceId && inv.id === boldItem.invoiceId) ||
             (inv.cedula === boldItem.cedula &&
               (inv.reference.trim().toLowerCase() === refLower ||
                 (refSlug &&
-                  inv.reference.replace(/[^A-Za-z0-9]/g, '').toLowerCase() === refSlug)))
+                  inv.reference.replace(/[^A-Za-z0-9]/g, '').toLowerCase() === refSlug) ||
+                (linkLower &&
+                  inv.reference.replace(/[^A-Za-z0-9]/g, '').toLowerCase().length >= 3 &&
+                  linkLower.includes(
+                    `-${inv.reference.replace(/[^A-Za-z0-9]/g, '').toLowerCase()}-`
+                  ))))
         );
+        if (!matchedInvoice && (refLower || refSlug.length >= 4)) {
+          const refOnlyMatches = payments.filter(
+            (inv) =>
+              inv.reference.trim().toLowerCase() === refLower ||
+              (refSlug.length >= 4 &&
+                inv.reference.replace(/[^A-Za-z0-9]/g, '').toLowerCase() === refSlug)
+          );
+          if (refOnlyMatches.length === 1) matchedInvoice = refOnlyMatches[0];
+        }
 
         if (matchedInvoice && !matchedInvoice.isPaid && isFirebaseAdmin) {
           await togglePaymentPaidInFirestore(matchedInvoice, true);
@@ -857,13 +873,35 @@ export default function AdminPortalOverlay({
     };
   }, [isOpen, authToken, dataAuthReady, isFirebaseAdmin]);
 
-  // Fetch Bold webhook transactions whenever admin opens Pagos
+  // Fetch Bold webhook transactions whenever admin opens Pagos,
+  // subscribe to Supabase Realtime on bold_payments, and refresh on tab focus
   useEffect(() => {
     if (!isOpen || !authToken || activeSection !== 'pagos') return;
     void loadBoldPayments();
-  }, [isOpen, authToken, activeSection, loadBoldPayments]);
 
-  // Auto-sync any approved Bold webhook payment to its matching unpaid Firestore invoice
+    const unsubBold =
+      isSupabaseConfigured && isSupabaseAdminUser(supabaseUser)
+        ? subscribeAdminBoldPaymentsSupabase(() => {
+            void loadBoldPayments();
+          })
+        : () => undefined;
+
+    const handleResume = () => {
+      if (document.visibilityState === 'visible') {
+        void loadBoldPayments();
+      }
+    };
+    window.addEventListener('focus', handleResume);
+    document.addEventListener('visibilitychange', handleResume);
+
+    return () => {
+      unsubBold();
+      window.removeEventListener('focus', handleResume);
+      document.removeEventListener('visibilitychange', handleResume);
+    };
+  }, [isOpen, authToken, activeSection, loadBoldPayments, supabaseUser]);
+
+  // Auto-sync any approved Bold webhook payment to its matching unpaid Firestore/Supabase invoice
   useEffect(() => {
     if (!isOpen || !authToken || !isFirebaseAdmin || payments.length === 0 || boldPayments.length === 0) {
       return;
@@ -872,14 +910,31 @@ export default function AdminPortalOverlay({
     const findMatchedInvoice = (boldRow: BoldPaymentItem) => {
       const refLower = boldRow.reference.trim().toLowerCase();
       const refSlug = boldRow.reference.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
-      return payments.find(
+      const linkLower = (boldRow.paymentLinkId || '').toLowerCase();
+      const direct = payments.find(
         (inv) =>
           (boldRow.invoiceId && inv.id === boldRow.invoiceId) ||
           (inv.cedula === boldRow.cedula &&
             (inv.reference.trim().toLowerCase() === refLower ||
               (refSlug &&
-                inv.reference.replace(/[^A-Za-z0-9]/g, '').toLowerCase() === refSlug)))
+                inv.reference.replace(/[^A-Za-z0-9]/g, '').toLowerCase() === refSlug) ||
+              (linkLower &&
+                inv.reference.replace(/[^A-Za-z0-9]/g, '').toLowerCase().length >= 3 &&
+                linkLower.includes(
+                  `-${inv.reference.replace(/[^A-Za-z0-9]/g, '').toLowerCase()}-`
+                ))))
       );
+      if (direct) return direct;
+      if (refLower || refSlug.length >= 4) {
+        const refOnly = payments.filter(
+          (inv) =>
+            inv.reference.trim().toLowerCase() === refLower ||
+            (refSlug.length >= 4 &&
+              inv.reference.replace(/[^A-Za-z0-9]/g, '').toLowerCase() === refSlug)
+        );
+        if (refOnly.length === 1) return refOnly[0];
+      }
+      return undefined;
     };
 
     const pendingSync = boldPayments.filter((row) => {

@@ -57,6 +57,21 @@ async function verifyBoldSignature(
   return timingSafeEqualStr(cleanSig, sigFromRaw);
 }
 
+function parseCopAmount(raw: string): number {
+  const digits = raw.replace(/[^0-9]/g, '');
+  const n = Number(digits);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+}
+
+function extractFromDescription(description: string): { ref: string; cedula: string } {
+  const refMatch = /Factura\s+([A-Za-z0-9._-]{2,60})/i.exec(description);
+  const ccMatch = /(?:C\.?C\.?|CC)\s*([0-9]{5,15})/i.exec(description);
+  return {
+    ref: refMatch?.[1]?.trim() || '',
+    cedula: ccMatch?.[1]?.trim() || '',
+  };
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method !== 'POST') {
     return new Response(JSON.stringify({ error: 'Method Not Allowed' }), {
@@ -67,9 +82,15 @@ Deno.serve(async (req: Request) => {
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
   const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
-  const webhookSecret =
-    (Deno.env.get('BOLD_WEBHOOK_SECRET') ?? '').trim() ||
-    (Deno.env.get('BOLD_SECRET_KEY') ?? '').trim();
+  const secretCandidates = Array.from(
+    new Set(
+      [
+        (Deno.env.get('BOLD_WEBHOOK_SECRET') ?? '').trim(),
+        (Deno.env.get('BOLD_SECRET_KEY') ?? '').trim(),
+        (Deno.env.get('BOLD_API_KEY') ?? '').trim(),
+      ].filter((s) => Boolean(s) && !/^https?:\/\//i.test(s))
+    )
+  );
   const sandboxMode = (Deno.env.get('BOLD_SANDBOX_MODE') ?? '').trim().toLowerCase() === 'true';
 
   if (!supabaseUrl || !serviceRoleKey) {
@@ -82,21 +103,27 @@ Deno.serve(async (req: Request) => {
   const rawBuffer = new Uint8Array(await req.arrayBuffer());
   const signatureHeader = req.headers.get('x-bold-signature') ?? '';
 
-  if (!webhookSecret && !sandboxMode) {
+  if (secretCandidates.length === 0 && !sandboxMode) {
     return new Response(JSON.stringify({ error: 'BOLD_WEBHOOK_SECRET is not configured.' }), {
       status: 503,
       headers: { 'Content-Type': 'application/json' },
     });
   }
 
-  if (webhookSecret) {
+  if (secretCandidates.length > 0) {
     if (!signatureHeader) {
       return new Response(JSON.stringify({ error: 'Missing x-bold-signature header.' }), {
         status: 401,
         headers: { 'Content-Type': 'application/json' },
       });
     }
-    const valid = await verifyBoldSignature(rawBuffer, signatureHeader, webhookSecret);
+    let valid = false;
+    for (const secret of secretCandidates) {
+      if (await verifyBoldSignature(rawBuffer, signatureHeader, secret)) {
+        valid = true;
+        break;
+      }
+    }
     if (!valid) {
       return new Response(JSON.stringify({ error: 'Invalid Bold webhook signature.' }), {
         status: 401,
@@ -120,18 +147,31 @@ Deno.serve(async (req: Request) => {
   const boldSubject = String(event.subject ?? '').trim().slice(0, 80);
   const dataObj =
     event.data && typeof event.data === 'object' ? (event.data as Record<string, unknown>) : {};
-  const metadataObj =
+  const topMetadataObj =
+    event.metadata && typeof event.metadata === 'object'
+      ? (event.metadata as Record<string, unknown>)
+      : {};
+  const nestedMetadataObj =
     dataObj.metadata && typeof dataObj.metadata === 'object'
       ? (dataObj.metadata as Record<string, unknown>)
       : {};
-  const amountObj =
+  const metadataObj = { ...topMetadataObj, ...nestedMetadataObj };
+  const topAmountObj =
+    event.amount && typeof event.amount === 'object'
+      ? (event.amount as Record<string, unknown>)
+      : {};
+  const nestedAmountObj =
     dataObj.amount && typeof dataObj.amount === 'object'
       ? (dataObj.amount as Record<string, unknown>)
       : {};
-  const cardObj =
+  const amountObj = { ...topAmountObj, ...nestedAmountObj };
+  const topCardObj =
+    event.card && typeof event.card === 'object' ? (event.card as Record<string, unknown>) : {};
+  const nestedCardObj =
     dataObj.card && typeof dataObj.card === 'object'
       ? (dataObj.card as Record<string, unknown>)
       : {};
+  const cardObj = { ...topCardObj, ...nestedCardObj };
 
   let mappedStatus: 'APPROVED' | 'REJECTED' | 'VOIDED' | 'PENDING' = 'PENDING';
   if (eventType === 'SALE_APPROVED' || eventType === 'APPROVED' || eventType === 'PAID') {
@@ -142,49 +182,67 @@ Deno.serve(async (req: Request) => {
     mappedStatus = 'VOIDED';
   }
 
-  const metadataReference = String(metadataObj.reference ?? dataObj.reference ?? boldSubject)
+  const descriptionText = String(dataObj.description ?? event.description ?? '').trim();
+  const descExtracted = extractFromDescription(descriptionText);
+
+  const boldPaymentId = String(dataObj.payment_id ?? event.payment_id ?? '').trim().slice(0, 120);
+  const paymentMethod = String(dataObj.payment_method ?? event.payment_method ?? '')
     .trim()
-    .slice(0, 120);
-  const boldPaymentId = String(dataObj.payment_id ?? '').trim().slice(0, 120);
-  const paymentMethod = String(dataObj.payment_method ?? '').trim().slice(0, 60);
-  const cardBrand = String(cardObj.brand ?? '').trim().slice(0, 60);
-  const rawTotal = Number(amountObj.total ?? dataObj.total ?? 0);
+    .slice(0, 60);
+  const cardBrand = String(cardObj.franchise ?? cardObj.brand ?? '').trim().slice(0, 60);
+  const rawTotal = Number(
+    amountObj.total ?? amountObj.total_amount ?? dataObj.total ?? event.total ?? 0
+  );
   const amountCop = Number.isFinite(rawTotal) && rawTotal > 0 ? Math.round(rawTotal) : 0;
   const currency = String(amountObj.currency ?? 'COP').trim().toUpperCase() || 'COP';
-  const transactionDate = String(dataObj.transaction_date ?? '').trim().slice(0, 80);
+  const transactionDate = String(dataObj.transaction_date ?? event.transaction_date ?? '')
+    .trim()
+    .slice(0, 80);
   const formattedCop = amountCop > 0 ? `$${amountCop.toLocaleString('es-CO')}` : '';
-
-  const supabase = createClient(supabaseUrl, serviceRoleKey);
-
-  // Idempotency check
-  if (webhookEventId) {
-    const { data: existing } = await supabase
-      .from('bold_payments')
-      .select('id, status')
-      .eq('webhook_event_id', webhookEventId)
-      .maybeSingle();
-    if (existing) {
-      return new Response(
-        JSON.stringify({ received: true, status: existing.status, duplicate: true }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } }
-      );
-    }
-  }
-
-  const normalizeRefKey = (raw: string) => raw.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
-  const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
   const candidateRefs = Array.from(
     new Set(
       [
-        metadataReference,
-        String(dataObj.order_id ?? '').trim(),
-        String(dataObj.payment_link ?? '').trim(),
+        String(metadataObj.reference ?? '').trim(),
+        String(dataObj.order_id ?? event.order_id ?? '').trim(),
+        String(dataObj.payment_link ?? event.payment_link ?? '').trim(),
+        String(dataObj.reference ?? event.reference ?? '').trim(),
+        descExtracted.ref,
         boldSubject,
         boldPaymentId,
       ].filter(Boolean)
     )
   );
+  const metadataReference = (candidateRefs[0] || boldSubject).slice(0, 120);
+
+  const supabase = createClient(supabaseUrl, serviceRoleKey);
+
+  // Idempotency check (self-heal if already stored as APPROVED but invoice wasn't synced yet)
+  let existingDuplicateId: number | null = null;
+  if (webhookEventId) {
+    const { data: existing } = await supabase
+      .from('bold_payments')
+      .select('id, status, firestore_synced')
+      .eq('webhook_event_id', webhookEventId)
+      .maybeSingle();
+    if (existing) {
+      if (existing.firestore_synced || mappedStatus !== 'APPROVED') {
+        return new Response(
+          JSON.stringify({
+            received: true,
+            status: existing.status,
+            invoicePaid: Boolean(existing.firestore_synced),
+            duplicate: true,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      existingDuplicateId = Number(existing.id);
+    }
+  }
+
+  const normalizeRefKey = (raw: string) => raw.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+  const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
   // Locate existing pending session in bold_payments first
   let existingPending: {
@@ -195,8 +253,8 @@ Deno.serve(async (req: Request) => {
   } | null = null;
   if (candidateRefs.length > 0) {
     const orClauses = candidateRefs
-      .slice(0, 4)
-      .flatMap((c) => [`payment_link_id.eq.${c}`, `reference.eq.${c}`])
+      .slice(0, 5)
+      .flatMap((c) => [`payment_link_id.eq.${c}`, `reference.eq.${c}`, `bold_payment_id.eq.${c}`])
       .join(',');
     const { data: pendingRows } = await supabase
       .from('bold_payments')
@@ -214,21 +272,22 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  // Try matching an invoice in public.payments by UUID, exact reference, or ULEP-<cedula>-<refSlug>-<suffix>
   let matchedInvoiceId = existingPending?.invoice_id || '';
-  let matchedCedula = existingPending?.cedula || '';
-  let matchedRef = existingPending?.reference || metadataReference;
+  let matchedCedula = existingPending?.cedula || descExtracted.cedula || '';
+  let matchedRef = existingPending?.reference || descExtracted.ref || metadataReference;
 
-  const orderMatch = /^ULEP-([0-9]{5,15})-([A-Za-z0-9_]+?)-[A-Za-z0-9]{4,}$/i.exec(
-    metadataReference
-  );
-  if (orderMatch) {
-    if (!matchedCedula) matchedCedula = orderMatch[1];
-    if (!existingPending?.reference) matchedRef = orderMatch[2];
+  for (const candidate of candidateRefs) {
+    const orderMatch = /^ULEP-([0-9]{5,15})-([A-Za-z0-9_]+?)-[A-Za-z0-9]{4,}$/i.exec(candidate);
+    if (orderMatch) {
+      if (!matchedCedula) matchedCedula = orderMatch[1];
+      if (!existingPending?.reference && !descExtracted.ref) matchedRef = orderMatch[2];
+      break;
+    }
   }
 
   let paymentMarkedPaid = false;
   if (mappedStatus === 'APPROVED') {
+    // 1. Direct UUID match
     if (UUID_REGEX.test(matchedInvoiceId)) {
       const { data: updatedRows } = await supabase
         .from('payments')
@@ -242,10 +301,11 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    // 2. Match by cedula + reference / slug / exact amount / single unpaid invoice
     if (!paymentMarkedPaid && matchedCedula) {
       const { data: cedulaPayments } = await supabase
         .from('payments')
-        .select('id, cedula, reference, is_paid')
+        .select('id, cedula, reference, amount, is_paid')
         .eq('cedula', matchedCedula)
         .order('updated_at', { ascending: false })
         .limit(50);
@@ -254,6 +314,7 @@ Deno.serve(async (req: Request) => {
         id: string;
         cedula: string;
         reference: string;
+        amount: string;
         is_paid: boolean;
       }[];
       const targetLower = matchedRef.trim().toLowerCase();
@@ -263,8 +324,16 @@ Deno.serve(async (req: Request) => {
         rows.find((r) => r.reference.trim().toLowerCase() === targetLower) ||
         rows.find((r) => {
           const rSlug = normalizeRefKey(r.reference);
-          return Boolean(targetSlug && rSlug && (rSlug === targetSlug || rSlug.startsWith(targetSlug)));
+          return Boolean(
+            targetSlug && rSlug && (rSlug === targetSlug || rSlug.startsWith(targetSlug))
+          );
         });
+      if (!matchedPayment && amountCop >= 1000) {
+        const unpaidByAmount = rows.filter(
+          (r) => !r.is_paid && parseCopAmount(String(r.amount ?? '')) === amountCop
+        );
+        if (unpaidByAmount.length === 1) matchedPayment = unpaidByAmount[0];
+      }
       if (!matchedPayment) {
         const unpaidOnly = rows.filter((r) => !r.is_paid);
         if (unpaidOnly.length === 1) matchedPayment = unpaidOnly[0];
@@ -285,41 +354,82 @@ Deno.serve(async (req: Request) => {
         }
       }
     }
+
+    // 3. Reference-only fallback across public.payments when cedula wasn't in the webhook
+    if (!paymentMarkedPaid && matchedRef) {
+      const targetLower = matchedRef.trim().toLowerCase();
+      const targetSlug = normalizeRefKey(matchedRef);
+      const { data: allUnpaid } = await supabase
+        .from('payments')
+        .select('id, cedula, reference, is_paid')
+        .eq('is_paid', false)
+        .order('updated_at', { ascending: false })
+        .limit(200);
+
+      const unpaidRows = (allUnpaid ?? []) as {
+        id: string;
+        cedula: string;
+        reference: string;
+        is_paid: boolean;
+      }[];
+
+      const exactMatches = unpaidRows.filter(
+        (r) => r.reference.trim().toLowerCase() === targetLower
+      );
+      const slugMatches =
+        exactMatches.length > 0
+          ? exactMatches
+          : targetSlug.length >= 4
+            ? unpaidRows.filter((r) => normalizeRefKey(r.reference) === targetSlug)
+            : [];
+
+      if (slugMatches.length === 1) {
+        const chosen = slugMatches[0];
+        matchedInvoiceId = String(chosen.id);
+        matchedCedula = String(chosen.cedula);
+        matchedRef = String(chosen.reference);
+        const { error: updErr } = await supabase
+          .from('payments')
+          .update({ is_paid: true, updated_by: 'bold-webhook' })
+          .eq('id', chosen.id);
+        if (!updErr) paymentMarkedPaid = true;
+      }
+    }
   }
 
+  const targetRowId = existingDuplicateId ?? existingPending?.id ?? null;
   let dbErr: unknown = null;
-  if (existingPending) {
+  if (targetRowId !== null) {
     const { error } = await supabase
       .from('bold_payments')
       .update({
-        invoice_id: matchedInvoiceId || existingPending.invoice_id,
-        cedula: matchedCedula || existingPending.cedula,
-        reference: matchedRef || existingPending.reference,
+        invoice_id: matchedInvoiceId || existingPending?.invoice_id || undefined,
+        cedula: matchedCedula || existingPending?.cedula || undefined,
+        reference: matchedRef || existingPending?.reference || undefined,
         amount_display: formattedCop || undefined,
         amount_cop: amountCop > 0 ? String(amountCop) : undefined,
         currency,
         status: mappedStatus,
         event_type: eventType || 'UNKNOWN',
-        bold_payment_id: boldPaymentId,
-        bold_subject: boldSubject,
-        payment_method: paymentMethod,
-        card_brand: cardBrand,
-        webhook_event_id: webhookEventId,
+        bold_payment_id: boldPaymentId || undefined,
+        bold_subject: boldSubject || undefined,
+        payment_method: paymentMethod || undefined,
+        card_brand: cardBrand || undefined,
+        webhook_event_id: webhookEventId || undefined,
         transaction_date: transactionDate || new Date().toISOString(),
         firestore_synced: paymentMarkedPaid,
       })
-      .eq('id', existingPending.id);
+      .eq('id', targetRowId);
     dbErr = error;
   } else {
+    const primaryLinkId =
+      candidateRefs.find((c) => c.startsWith('ULEP-') || c.startsWith('LNK_')) || '';
     const { error } = await supabase.from('bold_payments').insert({
-      payment_link_id:
-        metadataReference.startsWith('LNK_') || metadataReference.startsWith('ULEP-')
-          ? metadataReference
-          : '',
+      payment_link_id: primaryLinkId.slice(0, 120),
       invoice_id: matchedInvoiceId,
       cedula: matchedCedula,
       reference: matchedRef || boldSubject || boldPaymentId,
-      concept: 'Pago recibido vía Webhook Bold',
+      concept: descriptionText.slice(0, 160) || 'Pago recibido vía Webhook Bold',
       amount_display: formattedCop,
       amount_cop: String(amountCop),
       currency,
@@ -345,7 +455,14 @@ Deno.serve(async (req: Request) => {
   }
 
   return new Response(
-    JSON.stringify({ received: true, status: mappedStatus, duplicate: false }),
+    JSON.stringify({
+      received: true,
+      status: mappedStatus,
+      invoicePaid: paymentMarkedPaid,
+      invoiceId: matchedInvoiceId,
+      reference: matchedRef,
+      duplicate: existingDuplicateId !== null,
+    }),
     { status: 200, headers: { 'Content-Type': 'application/json' } }
   );
 });

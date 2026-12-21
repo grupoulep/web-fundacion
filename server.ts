@@ -1121,17 +1121,25 @@ async function markInvoicePaidInSupabase(params: {
   reference: string;
   amountCop: number;
   updatedBy: string;
-}): Promise<{ updated: boolean; matchedInvoiceId: string; matchedReference: string }> {
+}): Promise<{
+  updated: boolean;
+  matchedInvoiceId: string;
+  matchedCedula: string;
+  matchedReference: string;
+}> {
   const sb = getServerSupabaseConfig();
   if (!sb) {
     return {
       updated: false,
       matchedInvoiceId: params.invoiceId,
+      matchedCedula: params.cedula,
       matchedReference: params.reference,
     };
   }
 
-  const patchById = async (uuid: string): Promise<{ updated: boolean; reference?: string }> => {
+  const patchById = async (
+    uuid: string
+  ): Promise<{ updated: boolean; cedula?: string; reference?: string }> => {
     const res = await fetch(
       `${sb.url}/rest/v1/payments?id=eq.${encodeURIComponent(uuid)}`,
       {
@@ -1147,9 +1155,17 @@ async function markInvoicePaidInSupabase(params: {
       }
     );
     if (!res.ok) return { updated: false };
-    const rows = (await res.json().catch(() => [])) as { id?: string; reference?: string }[];
+    const rows = (await res.json().catch(() => [])) as {
+      id?: string;
+      cedula?: string;
+      reference?: string;
+    }[];
     if (Array.isArray(rows) && rows.length > 0) {
-      return { updated: true, reference: String(rows[0].reference ?? '') };
+      return {
+        updated: true,
+        cedula: String(rows[0].cedula ?? ''),
+        reference: String(rows[0].reference ?? ''),
+      };
     }
     return { updated: false };
   };
@@ -1162,15 +1178,16 @@ async function markInvoicePaidInSupabase(params: {
         return {
           updated: true,
           matchedInvoiceId: params.invoiceId,
+          matchedCedula: direct.cedula || params.cedula,
           matchedReference: direct.reference || params.reference,
         };
       }
     }
 
-    // 2. Match by cedula + reference (exact, slug-normalized, or exact amount if unambiguous)
+    // 2. Match by cedula + reference (exact, slug-normalized, exact amount, or single unpaid)
     if (params.cedula && CEDULA_REGEX.test(params.cedula)) {
       const listRes = await fetch(
-        `${sb.url}/rest/v1/payments?select=id,reference,amount,is_paid&cedula=eq.${encodeURIComponent(
+        `${sb.url}/rest/v1/payments?select=id,cedula,reference,amount,is_paid&cedula=eq.${encodeURIComponent(
           params.cedula
         )}&order=updated_at.desc&limit=50`,
         {
@@ -1184,6 +1201,7 @@ async function markInvoicePaidInSupabase(params: {
       if (listRes.ok) {
         const rows = (await listRes.json().catch(() => [])) as {
           id?: string;
+          cedula?: string;
           reference?: string;
           amount?: string;
           is_paid?: boolean;
@@ -1230,6 +1248,7 @@ async function markInvoicePaidInSupabase(params: {
             return {
               updated: true,
               matchedInvoiceId: match.id,
+              matchedCedula: String(match.cedula ?? params.cedula),
               matchedReference: String(match.reference ?? params.reference),
             };
           }
@@ -1238,7 +1257,63 @@ async function markInvoicePaidInSupabase(params: {
             return {
               updated: true,
               matchedInvoiceId: match.id,
-              matchedReference: String(match.reference ?? params.reference),
+              matchedCedula: patched.cedula || String(match.cedula ?? params.cedula),
+              matchedReference: patched.reference || String(match.reference ?? params.reference),
+            };
+          }
+        }
+      }
+    }
+
+    // 3. Reference-only fallback across unpaid invoices when cedula was absent from the webhook
+    const targetLower = params.reference.trim().toLowerCase();
+    const targetSlug = normalizeRefKey(params.reference);
+    if (targetLower || targetSlug.length >= 4) {
+      const unpaidRes = await fetch(
+        `${sb.url}/rest/v1/payments?select=id,cedula,reference,is_paid&is_paid=eq.false&order=updated_at.desc&limit=200`,
+        {
+          headers: {
+            apikey: sb.serviceKey,
+            Authorization: `Bearer ${sb.serviceKey}`,
+          },
+          signal: AbortSignal.timeout(6000),
+        }
+      );
+      if (unpaidRes.ok) {
+        const unpaidRows = (await unpaidRes.json().catch(() => [])) as {
+          id?: string;
+          cedula?: string;
+          reference?: string;
+          is_paid?: boolean;
+        }[];
+        const exactMatches = unpaidRows.filter(
+          (r) =>
+            typeof r.id === 'string' &&
+            r.reference &&
+            r.reference.trim().toLowerCase() === targetLower
+        );
+        const matchedList =
+          exactMatches.length > 0
+            ? exactMatches
+            : targetSlug.length >= 4
+              ? unpaidRows.filter(
+                  (r) =>
+                    typeof r.id === 'string' &&
+                    r.reference &&
+                    normalizeRefKey(r.reference) === targetSlug
+                )
+              : [];
+
+        const chosen = matchedList.length === 1 ? matchedList[0] : undefined;
+        const chosenId = chosen?.id;
+        if (chosen && chosenId) {
+          const patched = await patchById(chosenId);
+          if (patched.updated) {
+            return {
+              updated: true,
+              matchedInvoiceId: chosenId,
+              matchedCedula: patched.cedula || String(chosen.cedula ?? params.cedula),
+              matchedReference: patched.reference || String(chosen.reference ?? params.reference),
             };
           }
         }
@@ -1251,6 +1326,7 @@ async function markInvoicePaidInSupabase(params: {
   return {
     updated: false,
     matchedInvoiceId: params.invoiceId,
+    matchedCedula: params.cedula,
     matchedReference: params.reference,
   };
 }
@@ -1316,6 +1392,7 @@ async function mirrorConfirmedBoldToSupabase(params: {
       });
       supabasePaymentUpdated = paidResult.updated;
       if (paidResult.matchedInvoiceId) resolvedInvoiceId = paidResult.matchedInvoiceId;
+      if (paidResult.matchedCedula) resolvedCedula = paidResult.matchedCedula;
       if (paidResult.matchedReference) resolvedReference = paidResult.matchedReference;
     }
 
@@ -1619,6 +1696,12 @@ async function startServer() {
         mappedStatus = 'VOIDED';
       }
 
+      const descriptionText = String(dataObj.description || event.description || '').trim();
+      const descRefMatch = /Factura\s+([A-Za-z0-9._-]{2,60})/i.exec(descriptionText);
+      const descCedulaMatch = /(?:C\.?C\.?|CC)\s*([0-9]{5,15})/i.exec(descriptionText);
+      const descRef = descRefMatch?.[1]?.trim() || '';
+      const descCedula = descCedulaMatch?.[1]?.trim() || '';
+
       const candidateRefs = Array.from(
         new Set(
           [
@@ -1626,6 +1709,7 @@ async function startServer() {
             String(dataObj.order_id || event.order_id || '').trim(),
             String(dataObj.payment_link || event.payment_link || '').trim(),
             String(dataObj.reference || event.reference || '').trim(),
+            descRef,
             boldSubject,
             String(dataObj.payment_id || event.payment_id || '').trim(),
           ].filter(Boolean)
@@ -1650,9 +1734,13 @@ async function startServer() {
         const sbResult = await mirrorConfirmedBoldToSupabase({
           candidates: candidateRefs,
           invoiceId: fallbackSession?.invoiceId || '',
-          cedula: fallbackSession?.cedula || parsedOrder?.cedula || '',
+          cedula: fallbackSession?.cedula || parsedOrder?.cedula || descCedula || '',
           reference:
-            fallbackSession?.reference || parsedOrder?.refSlug || metadataReference || boldSubject,
+            fallbackSession?.reference ||
+            descRef ||
+            parsedOrder?.refSlug ||
+            metadataReference ||
+            boldSubject,
           status: mappedStatus,
           eventType: eventType || 'UNKNOWN',
           boldPaymentId,
@@ -1669,10 +1757,12 @@ async function startServer() {
         const { duplicate } = upsertFallbackBoldConfirmation({
           candidates: candidateRefs,
           invoiceId: sbResult.invoiceId || fallbackSession?.invoiceId || '',
-          cedula: sbResult.cedula || fallbackSession?.cedula || parsedOrder?.cedula || '',
+          cedula:
+            sbResult.cedula || fallbackSession?.cedula || parsedOrder?.cedula || descCedula || '',
           reference:
             sbResult.reference ||
             fallbackSession?.reference ||
+            descRef ||
             parsedOrder?.refSlug ||
             metadataReference,
           status: mappedStatus,
@@ -1691,11 +1781,18 @@ async function startServer() {
         console.log(
           `[Bold Webhook] Evento verificado (${eventType || 'UNKNOWN'}): ref=${
             sbResult.reference || metadataReference || 'N/A'
-          } cedula=${sbResult.cedula || 'N/A'} estado=${mappedStatus} supabasePaid=${
+          } cedula=${sbResult.cedula || 'N/A'} estado=${mappedStatus} invoicePaid=${
             sbResult.supabasePaymentUpdated
           }`
         );
-        res.status(200).json({ received: true, status: mappedStatus, duplicate });
+        res.status(200).json({
+          received: true,
+          status: mappedStatus,
+          invoicePaid: sbResult.supabasePaymentUpdated,
+          invoiceId: sbResult.invoiceId || fallbackSession?.invoiceId || '',
+          reference: sbResult.reference || fallbackSession?.reference || descRef || metadataReference,
+          duplicate,
+        });
         return;
       }
 
@@ -1714,10 +1811,11 @@ async function startServer() {
           transactionDate,
         });
 
-        const resolvedCedula = row.cedula || parsedOrder?.cedula || '';
-        const resolvedRef = row.reference || parsedOrder?.refSlug || metadataReference;
+        const resolvedCedula = row.cedula || parsedOrder?.cedula || descCedula || '';
+        const resolvedRef = row.reference || descRef || parsedOrder?.refSlug || metadataReference;
+        let invoiceMarkedPaid = Boolean(row.firestoreSynced);
 
-        if (!duplicate) {
+        if (!duplicate || (mappedStatus === 'APPROVED' && !row.firestoreSynced)) {
           const sbResult = await mirrorConfirmedBoldToSupabase({
             candidates: candidateRefs,
             invoiceId: row.invoiceId,
@@ -1735,6 +1833,9 @@ async function startServer() {
             transactionDate,
             updatedBy: 'bold-webhook',
           });
+          if (sbResult.supabasePaymentUpdated) {
+            invoiceMarkedPaid = true;
+          }
           upsertFallbackBoldConfirmation({
             candidates: candidateRefs,
             invoiceId: sbResult.invoiceId || row.invoiceId,
@@ -1754,30 +1855,40 @@ async function startServer() {
           });
         }
 
-        if (!duplicate && mappedStatus === 'APPROVED') {
+        if (mappedStatus === 'APPROVED') {
           if (resolvedCedula && CEDULA_REGEX.test(resolvedCedula)) {
             await getPaymentByCedula(resolvedCedula)
               .then(async (existing) => {
                 if (existing && !existing.isPaid) {
                   await togglePaymentPaid(resolvedCedula, 'bold-webhook');
+                  invoiceMarkedPaid = true;
+                } else if (existing?.isPaid) {
+                  invoiceMarkedPaid = true;
                 }
               })
               .catch(() => undefined);
           }
-          await recordAuditLog({
-            action: 'CAMBIAR_ESTADO',
-            module: 'PAGOS',
-            targetKey: resolvedCedula || resolvedRef || row.paymentLinkId || 'Bold',
-            actor: 'webhook-bold',
-            summary: `Pago confirmado vía Webhook Bold (${resolvedRef || row.paymentLinkId})`,
-            details: `Estado: ${eventType} · Método: ${paymentMethod || 'Bold'}${
-              amountCop > 0 ? ` · Valor: $${amountCop.toLocaleString('es-CO')} ${currency}` : ''
-            } · ID Bold: ${boldPaymentId || boldSubject || 'N/A'}`,
-            ...extractAuditContext(req),
-          });
+          if (!duplicate) {
+            await recordAuditLog({
+              action: 'CAMBIAR_ESTADO',
+              module: 'PAGOS',
+              targetKey: resolvedCedula || resolvedRef || row.paymentLinkId || 'Bold',
+              actor: 'webhook-bold',
+              summary: `Pago confirmado vía Webhook Bold (${resolvedRef || row.paymentLinkId})`,
+              details: `Estado: ${eventType} · Método: ${paymentMethod || 'Bold'}${
+                amountCop > 0 ? ` · Valor: $${amountCop.toLocaleString('es-CO')} ${currency}` : ''
+              } · ID Bold: ${boldPaymentId || boldSubject || 'N/A'}`,
+              ...extractAuditContext(req),
+            });
+          }
         }
 
-        res.status(200).json({ received: true, status: row.status, duplicate });
+        res.status(200).json({
+          received: true,
+          status: row.status,
+          invoicePaid: invoiceMarkedPaid,
+          duplicate,
+        });
       } catch (error) {
         console.error('Bold webhook persistence error:', error);
         res.status(500).json({ error: 'Error interno procesando el webhook de Bold.' });
