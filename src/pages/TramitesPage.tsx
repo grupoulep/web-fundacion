@@ -111,7 +111,26 @@ interface BoldReturnNoticeState {
 }
 
 const BOLD_IN_PROCESS_STORAGE_KEY = 'ulep_bold_in_process_v1';
-const BOLD_IN_PROCESS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const BOLD_IN_PROCESS_TTL_MS = 24 * 60 * 60 * 1000;
+
+function parseTimestampMs(raw?: string): number | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const direct = Date.parse(trimmed);
+  if (!Number.isNaN(direct)) return direct;
+  const normalized = trimmed
+    .replace(' ', 'T')
+    .replace(/([+-]\d{2})$/, '$1:00');
+  const parsed = Date.parse(normalized);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+function isWithin24Hours(rawDate?: string, nowMs = Date.now()): boolean {
+  const ts = parseTimestampMs(rawDate);
+  if (ts === null) return false;
+  return nowMs - ts < BOLD_IN_PROCESS_TTL_MS;
+}
 
 interface LocalInProcessEntry {
   invoiceId: string;
@@ -120,23 +139,26 @@ interface LocalInProcessEntry {
   startedAt: number;
 }
 
-function readLocalInProcessEntries(): LocalInProcessEntry[] {
+function readLocalInProcessEntries(nowMs = Date.now()): LocalInProcessEntry[] {
   if (typeof window === 'undefined') return [];
   try {
     const raw = window.localStorage.getItem(BOLD_IN_PROCESS_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    const now = Date.now();
-    return parsed.filter(
+    const active = parsed.filter(
       (item): item is LocalInProcessEntry =>
         Boolean(item) &&
         typeof item === 'object' &&
         typeof item.startedAt === 'number' &&
-        now - item.startedAt < BOLD_IN_PROCESS_TTL_MS &&
+        nowMs - item.startedAt < BOLD_IN_PROCESS_TTL_MS &&
         typeof item.cedula === 'string' &&
         typeof item.reference === 'string'
     );
+    if (active.length !== parsed.length) {
+      writeLocalInProcessEntries(active);
+    }
+    return active;
   } catch {
     return [];
   }
@@ -181,8 +203,18 @@ function PublicConsultaPagosPanel({
   const [payErrorByInvoice, setPayErrorByInvoice] = useState<Record<string, string>>({});
   const [readyCheckoutLinks, setReadyCheckoutLinks] = useState<Record<string, string>>({});
   const [boldReturnNotice, setBoldReturnNotice] = useState<BoldReturnNoticeState | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const todayStamp = getLocalTodayStamp();
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      const currentNow = Date.now();
+      setNowMs(currentNow);
+      setLocalInProcess(readLocalInProcessEntries(currentNow));
+    }, 60_000);
+    return () => window.clearInterval(interval);
+  }, []);
 
   const normalizeRefSlug = (raw: string) => raw.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
 
@@ -259,6 +291,7 @@ function PublicConsultaPagosPanel({
     const refLower = invoice.reference.trim().toLowerCase();
     const refSlug = normalizeRefSlug(invoice.reference);
     return boldInProcessList.find((entry) => {
+      if (!isWithin24Hours(entry.transactionDate, nowMs)) return false;
       if (entry.invoiceId && entry.invoiceId === invoice.id) return true;
       const entryRefLower = entry.reference.trim().toLowerCase();
       if (entryRefLower && entryRefLower === refLower) return true;
@@ -278,6 +311,7 @@ function PublicConsultaPagosPanel({
     const refLower = invoice.reference.trim().toLowerCase();
     const refSlug = normalizeRefSlug(invoice.reference);
     return localInProcess.some((entry) => {
+      if (nowMs - entry.startedAt >= BOLD_IN_PROCESS_TTL_MS) return false;
       if (entry.invoiceId && entry.invoiceId === invoice.id) return true;
       if (entry.cedula !== invoice.cedula) return false;
       if (entry.reference.trim().toLowerCase() === refLower) return true;

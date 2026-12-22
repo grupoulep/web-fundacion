@@ -1,7 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
-  GraduationCap,
   ChevronDown,
   Menu,
   X,
@@ -23,149 +22,309 @@ interface SiteLayoutProps {
   subHeader?: React.ReactNode;
 }
 
+interface SectionHighlight {
+  label: string;
+  href: string;
+}
+
 interface SubItem {
   label: string;
-  href?: string;
+  title: string;
+  description: string;
+  href: string;
+  highlights: SectionHighlight[];
+  showRedirects?: boolean;
   targetId?: string;
 }
 
-interface MenuItem {
+interface NavGroup {
+  id: 'personas' | 'empresas';
   title: string;
-  href?: string;
+  subtitle: string;
   subitems: SubItem[];
 }
 
-const menuItems: MenuItem[] = [
+const navGroups: NavGroup[] = [
   {
-    title: 'ULEP',
-    href: '/',
-    subitems: []
+    id: 'personas',
+    title: 'Personas',
+    subtitle: 'Formación continua, trámites en línea y apoyo social',
+    subitems: [
+      {
+        label: 'Inicio',
+        title: 'Fundación ULEP',
+        description:
+          'Conoce la Fundación ULEP, nuestra misión educativa, nuestra trayectoria institucional y el impacto social que impulsamos desde Popayán para estudiantes, emprendedores y comunidades de toda Colombia.',
+        href: '/',
+        highlights: []
+      },
+      {
+        label: 'Cursos',
+        title: 'Cursos y Formación Práctica',
+        description:
+          'Explora nuestra oferta de programas virtuales prácticos en negocios, emprendimiento y desarrollo productivo, diseñados para fortalecer habilidades reales y acompañar tu crecimiento paso a paso.',
+        href: '/estudiantes.html',
+        highlights: []
+      },
+      {
+        label: 'Trámites',
+        title: 'Trámites en Línea',
+        description:
+          'Gestiona en línea tus consultas de pagos, certificados y solicitudes institucionales con tu número de cédula.',
+        href: '/tramites.html',
+        showRedirects: true,
+        highlights: [
+          { label: 'Consulta de Pagos y tickets', href: '/tramites.html#consulta-pagos' },
+          { label: 'Solicitud de Paz y Salvo', href: '/tramites.html#paz-y-salvo' },
+          { label: 'Radicación de PQRS', href: '/tramites.html#pqrs' },
+          { label: 'Preguntas Frecuentes', href: '/tramites.html#preguntas-frecuentes' }
+        ]
+      },
+      {
+        label: 'Donaciones',
+        title: 'Donaciones y Apoyo Social',
+        description:
+          'Descubre cómo tu aporte voluntario apoya becas, programas de formación y oportunidades educativas para emprendedores y estudiantes en distintas regiones de Colombia.',
+        href: '/tramites.html#donaciones',
+        highlights: []
+      }
+    ]
   },
   {
-    title: 'CURSOS',
-    href: '/estudiantes.html',
-    subitems: []
-  },
-  {
-    title: 'EMPRESA',
-    href: '/empresa.html',
-    subitems: []
-  },
-  {
-    title: 'TRÁMITES',
-    href: '/tramites.html',
-    subitems: []
-  },
-  {
-    title: 'TRANSPARENCIA',
-    href: '/transparencia.html',
-    subitems: []
+    id: 'empresas',
+    title: 'Empresas',
+    subtitle: 'Convenios institucionales, proyectos y transparencia',
+    subitems: [
+      {
+        label: 'Convenios',
+        title: 'Convenios Empresariales',
+        description:
+          'Conoce los convenios empresariales de la Fundación ULEP, con programas de formación corporativa, respaldo institucional y beneficios pensados para fortalecer a tus equipos de trabajo.',
+        href: '/empresa.html',
+        highlights: []
+      },
+      {
+        label: 'Proyectos',
+        title: 'Proyectos de Impacto',
+        description:
+          'Explora nuestras iniciativas de impacto social, fortalecimiento a comercios y pymes, empleabilidad y desarrollo regional sostenible ejecutadas junto a aliados estratégicos.',
+        href: '/empresa.html#proyectos',
+        highlights: []
+      },
+      {
+        label: 'Alianzas',
+        title: 'Solicitar Alianza Estratégica',
+        description:
+          'Postula tu empresa u organización para formalizar alianzas estratégicas, convenios marco o procesos de capacitación a la medida con acompañamiento directo de nuestro equipo.',
+        href: '/empresa.html#formulario-empresa',
+        highlights: []
+      },
+      {
+        label: 'Transparencia',
+        title: 'Transparencia y Control',
+        description:
+          'Consulta nuestra información institucional abierta, incluyendo identidad jurídica, principios de gestión, documentos públicos, política de protección de datos y canales de control.',
+        href: '/transparencia.html',
+        highlights: []
+      }
+    ]
   }
 ];
 
 export default function SiteLayout({ children, subHeader }: SiteLayoutProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [openSubmenuIndex, setOpenSubmenuIndex] = useState<number | null>(null);
+  const [openMobileGroup, setOpenMobileGroup] = useState<NavGroup['id'] | null>('personas');
+  const [activeDesktopGroup, setActiveDesktopGroup] = useState<NavGroup['id'] | null>(null);
+  const [hoveredSubLabel, setHoveredSubLabel] = useState<string | null>(null);
+  const [isScrolled, setIsScrolled] = useState(false);
+  const hoverOpenedAtRef = useRef<number>(0);
+  const closeTimeoutRef = useRef<number | null>(null);
   const org = getOrgData();
   const media = getMediaData();
 
+  const clearCloseTimeout = () => {
+    if (closeTimeoutRef.current !== null) {
+      window.clearTimeout(closeTimeoutRef.current);
+      closeTimeoutRef.current = null;
+    }
+  };
+
+  const scheduleCloseDesktopMenu = () => {
+    clearCloseTimeout();
+    closeTimeoutRef.current = window.setTimeout(() => {
+      setActiveDesktopGroup(null);
+      setHoveredSubLabel(null);
+      closeTimeoutRef.current = null;
+    }, 120);
+  };
+
+  useEffect(() => {
+    return () => {
+      clearCloseTimeout();
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleScroll = () => {
+      setIsScrolled(window.scrollY > 12);
+    };
+    handleScroll();
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
+
+  useEffect(() => {
+    if (!activeDesktopGroup) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        clearCloseTimeout();
+        setActiveDesktopGroup(null);
+        setHoveredSubLabel(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [activeDesktopGroup]);
+
   const handleSubitemClick = (e: React.MouseEvent<HTMLAnchorElement>, sub: SubItem) => {
+    clearCloseTimeout();
     if (sub.targetId) {
       const targetEl = document.getElementById(sub.targetId);
       if (targetEl) {
         e.preventDefault();
         targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
         setMobileMenuOpen(false);
-        setOpenSubmenuIndex(null);
+        setActiveDesktopGroup(null);
+        setHoveredSubLabel(null);
         return;
       }
     }
-    if (!sub.href) {
-      e.preventDefault();
-    }
+    setMobileMenuOpen(false);
+    setActiveDesktopGroup(null);
+    setHoveredSubLabel(null);
   };
+
+  const handleHoverOpenGroup = (groupId: NavGroup['id']) => {
+    clearCloseTimeout();
+    setActiveDesktopGroup((prev) => {
+      if (prev !== groupId) {
+        hoverOpenedAtRef.current = Date.now();
+        setHoveredSubLabel(null);
+      }
+      return groupId;
+    });
+  };
+
+  const handleClickToggleGroup = (groupId: NavGroup['id']) => {
+    clearCloseTimeout();
+    setActiveDesktopGroup((prev) => {
+      if (prev === groupId) {
+        if (Date.now() - hoverOpenedAtRef.current < 220) {
+          return prev;
+        }
+        setHoveredSubLabel(null);
+        return null;
+      }
+      setHoveredSubLabel(null);
+      return groupId;
+    });
+  };
+
+  const activeGroupData = navGroups.find((group) => group.id === activeDesktopGroup) ?? null;
+  const activeSubData =
+    activeGroupData?.subitems.find((sub) => sub.label === hoveredSubLabel) ?? null;
 
   return (
     <div className="min-h-screen bg-surface text-ink flex flex-col">
-      {/* Sticky Navigation Header */}
-      <header className="w-full bg-surface border-b border-border-subtle sticky top-0 z-50">
+      {/* Sticky Navigation Header: White at Top, Transparent Gradient on Scroll, Unified Frosted White When Expanded */}
+      <header
+        onMouseEnter={clearCloseTimeout}
+        onMouseLeave={scheduleCloseDesktopMenu}
+        className={`w-full sticky top-0 z-50 transition-all duration-300 ease-out ${
+          activeGroupData
+            ? 'bg-white/95 backdrop-blur-[48px] text-brand-dark'
+            : isScrolled
+              ? 'bg-gradient-to-b from-white/90 via-white/65 to-transparent backdrop-blur-md'
+              : 'bg-white'
+        }`}
+      >
         <div className="w-full max-w-6xl mx-auto px-4 sm:px-6">
-          <div className="w-full flex items-center justify-between lg:grid lg:grid-cols-[1fr_auto_1fr] gap-2 sm:gap-4 py-2 sm:py-2.5">
+          <div className="w-full h-[93px] flex items-center justify-between gap-3 sm:gap-5 py-3.5 sm:py-4 lg:py-5">
             {/* Brand Logo on Left */}
             <a
               href={withBase('/')}
               aria-label="Ir al inicio de Fundación ULEP"
-              className="shrink-0 flex items-center justify-self-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand rounded-md"
+              className="shrink-0 flex items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand rounded-full"
             >
               <img
                 src={withBase(media.logoPrimary)}
                 alt="Fundación ULEP Logo"
-                className="w-[80px] h-[66px] object-contain"
+                className="w-[88px] sm:w-[100px] lg:w-[108px] h-[72px] sm:h-[82px] lg:h-[88px] object-contain"
               />
             </a>
 
-            {/* Desktop Navigation Menu */}
-            <nav className="hidden md:flex items-center justify-center justify-self-center">
-              <ul className="flex flex-wrap justify-center items-center gap-0.5 lg:gap-3">
-                {menuItems.map((item, index) => {
-                  const hasSubitems = item.subitems.length > 0;
+            {/* Desktop Navigation: Single Unified Pill Split Down the Middle (Personas | Empresas) */}
+            <nav
+              aria-label="Navegación principal"
+              className="hidden md:flex items-center justify-center flex-1 min-w-0"
+            >
+              <div className="relative inline-grid grid-cols-2 items-center rounded-full p-1 transition-all duration-300 ease-out bg-white border border-border-subtle shadow-[0_2px_10px_-3px_rgba(23,37,84,0.10)]">
+                {/* Center Half Divider */}
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-px h-6 z-10 bg-border-subtle transition-colors duration-200"
+                />
+                {navGroups.map((group) => {
+                  const isOpen = activeDesktopGroup === group.id;
                   return (
-                    <li key={index} className="relative group py-1">
-                      <a
-                        href={item.href ? withBase(item.href) : '#'}
-                        onClick={item.href ? undefined : (e) => e.preventDefault()}
-                        className="relative flex items-center gap-1 px-2.5 lg:px-3 py-1.5 text-xs lg:text-[15px] font-medium tracking-wide text-brand-dark hover:text-brand rounded-md hover:bg-sky-50/70 transition-all duration-200 ease-out hover:-translate-y-0.5 active:translate-y-0 after:content-[''] after:absolute after:left-2.5 after:right-2.5 after:bottom-0 after:h-[2px] after:rounded-full after:bg-gradient-to-r after:from-sky-400 after:to-blue-600 after:scale-x-0 after:origin-center after:transition-transform after:duration-300 after:ease-out hover:after:scale-x-100 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                    <div
+                      key={group.id}
+                      onMouseEnter={() => handleHoverOpenGroup(group.id)}
+                      className="flex items-center"
+                    >
+                      <button
+                        type="button"
+                        aria-expanded={isOpen}
+                        onClick={() => handleClickToggleGroup(group.id)}
+                        className={`group/navbtn w-full inline-flex items-center justify-center gap-2 min-h-[44px] lg:min-h-[48px] px-5 lg:px-7 py-2 rounded-full text-sm lg:text-[15px] font-semibold tracking-tight transition-all duration-200 ease-out cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-1 ${
+                          isOpen
+                            ? 'bg-brand text-white shadow-xs'
+                            : 'bg-transparent hover:bg-sky-50 text-brand-dark hover:text-brand'
+                        }`}
                       >
-                        {item.title}
-                        {hasSubitems && (
-                          <ChevronDown className="w-4 h-4 text-brand transition-transform duration-200 group-hover:rotate-180" />
-                        )}
-                      </a>
-
-                      {/* Dropdown List */}
-                      {hasSubitems && (
-                        <div className="absolute left-1/2 -translate-x-1/2 top-full pt-2 w-56 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 z-50">
-                          <div className="bg-surface rounded-lg shadow-sm border border-border-subtle overflow-hidden py-1">
-                            {item.subitems.map((sub, subIdx) => (
-                              <a
-                                key={subIdx}
-                                href={sub.href ? withBase(sub.href) : '#'}
-                                onClick={(e) => handleSubitemClick(e, sub)}
-                                className="block px-4 py-2.5 text-sm text-ink hover:bg-brand hover:text-on-brand transition-colors"
-                              >
-                                {sub.label}
-                              </a>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </li>
+                        <span>{group.title}</span>
+                        <ChevronDown
+                          aria-hidden="true"
+                          className={`w-4 h-4 shrink-0 transition-transform duration-300 ease-out ${
+                            isOpen
+                              ? '[transform:rotateX(180deg)] text-white'
+                              : '[transform:rotateX(0deg)] group-hover/navbtn:[transform:rotateX(180deg)] text-brand-dark/70'
+                          }`}
+                        />
+                      </button>
+                    </div>
                   );
                 })}
-              </ul>
+              </div>
             </nav>
 
-            {/* Right Slot: Animated Campus CTA Button + Mobile Menu Toggle */}
-            <div className="flex items-center justify-self-end gap-2">
+            {/* Right Slot: Rounded Pill Campus CTA Button + Rounded Mobile Menu Toggle */}
+            <div className="flex items-center gap-2 shrink-0">
               <a
                 href="https://campus.fundacionulep.fun/"
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="Ingresar al Campus Virtual"
-                className="group relative overflow-hidden inline-flex items-center justify-center gap-2 min-h-[40px] md:min-h-[42px] pl-3 pr-3 md:pl-3.5 md:pr-2 py-1.5 rounded-xl bg-brand-dark hover:bg-brand text-on-brand text-xs md:text-sm font-bold tracking-tight border border-brand-dark hover:border-brand shadow-[0_2px_10px_-2px_rgba(23,37,84,0.32)] hover:shadow-[0_8px_20px_-6px_rgba(29,78,216,0.48)] transition-all duration-200 ease-out hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
+                className="group relative overflow-hidden inline-flex items-center justify-center gap-2 min-h-[44px] md:min-h-[48px] pl-4 pr-4 md:pl-5 md:pr-3 py-2 rounded-full text-xs md:text-sm font-bold tracking-tight transition-all duration-200 ease-out hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 bg-brand-dark hover:bg-brand text-on-brand border border-brand-dark hover:border-brand shadow-[0_2px_10px_-2px_rgba(23,37,84,0.32)] hover:shadow-[0_8px_20px_-6px_rgba(29,78,216,0.48)]"
               >
                 <span
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-0 -translate-x-full group-hover:translate-x-full transition-transform duration-700 ease-out bg-gradient-to-r from-transparent via-white/15 to-transparent"
                 />
-                <GraduationCap
-                  aria-hidden="true"
-                  className="relative z-10 w-4 h-4 text-accent group-hover:text-white transition-colors duration-200 shrink-0"
-                />
                 <span className="relative z-10">Campus</span>
                 <span
                   aria-hidden="true"
-                  className="relative z-10 hidden md:inline-flex w-6 h-6 rounded-lg bg-white/10 group-hover:bg-white/20 items-center justify-center transition-colors duration-200 shrink-0"
+                  className="relative z-10 hidden md:inline-flex w-6 h-6 rounded-full bg-white/10 group-hover:bg-white/20 items-center justify-center transition-colors duration-200 shrink-0"
                 >
                   <ArrowUpRight className="w-3.5 h-3.5 text-accent group-hover:text-white transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
                 </span>
@@ -174,75 +333,135 @@ export default function SiteLayout({ children, subHeader }: SiteLayoutProps) {
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-                className="md:hidden min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-brand-dark hover:bg-surface-secondary hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand transition-colors cursor-pointer"
+                className="md:hidden min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full border border-border-subtle bg-white/90 text-brand-dark hover:bg-sky-50 hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand transition-colors cursor-pointer"
                 aria-label="Menú principal"
                 aria-expanded={mobileMenuOpen}
               >
-                {mobileMenuOpen ? <X className="w-6 h-6 text-brand" /> : <Menu className="w-6 h-6" />}
+                {mobileMenuOpen ? <X className="w-5 h-5 text-brand" /> : <Menu className="w-5 h-5" />}
               </button>
             </div>
           </div>
         </div>
 
+        {/* Unified Full-Width White Frosted Panel with Blue Typography (Left Names -> Center-Left Section Preview on Hover) */}
+        <div
+          aria-hidden={!activeGroupData}
+          className={`hidden md:block absolute left-0 right-0 top-full w-full z-50 transition-all duration-300 ease-out ${
+            activeGroupData
+              ? 'opacity-100 translate-y-0 visible pointer-events-auto'
+              : 'opacity-0 -translate-y-2 invisible pointer-events-none'
+          }`}
+        >
+          {activeGroupData && (
+            <div className="w-full bg-gradient-to-b from-white/95 via-white/92 to-white/88 backdrop-blur-[48px] shadow-[0_24px_60px_-20px_rgba(23,37,84,0.16)] text-brand-dark">
+              <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 py-7 lg:py-9">
+                <div className="flex items-stretch gap-8 lg:gap-12 min-h-[300px] lg:min-h-[340px] max-h-[58vh]">
+                  {/* Left Column: Pure Text Section Names (Scale Slightly Larger on Hover) */}
+                  <div className="w-52 lg:w-60 shrink-0 border-r border-brand/15 pr-6 flex flex-col justify-center gap-3.5">
+                    {activeGroupData.subitems.map((sub) => {
+                      const isSubHovered = hoveredSubLabel === sub.label;
+                      return (
+                        <a
+                          key={sub.label}
+                          href={withBase(sub.href)}
+                          onMouseEnter={() => setHoveredSubLabel(sub.label)}
+                          onFocus={() => setHoveredSubLabel(sub.label)}
+                          onClick={(e) => handleSubitemClick(e, sub)}
+                          className={`inline-block w-fit py-1 text-lg lg:text-xl tracking-tight origin-left transition-all duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand rounded ${
+                            isSubHovered
+                              ? 'scale-110 font-bold text-brand'
+                              : 'scale-100 font-semibold text-brand-dark hover:scale-110 hover:text-brand'
+                          }`}
+                        >
+                          {sub.label}
+                        </a>
+                      );
+                    })}
+                  </div>
+
+                  {/* Center-Left Area: Pure Paragraph Description for Hovered Section (Redirects Only for Trámites) */}
+                  <div className="flex-1 max-w-xl flex items-center text-left">
+                    {activeSubData && (
+                      <div className="w-full space-y-4 transition-all duration-200">
+                        <p className="text-[15px] lg:text-base leading-relaxed font-medium text-brand-dark/85">
+                          {activeSubData.description}
+                        </p>
+
+                        {activeSubData.showRedirects && activeSubData.highlights.length > 0 && (
+                          <div className="flex flex-col items-start gap-2 pt-3 border-t border-brand/15">
+                            {activeSubData.highlights.map((hl) => (
+                              <a
+                                key={hl.label}
+                                href={withBase(hl.href)}
+                                onClick={() => {
+                                  setMobileMenuOpen(false);
+                                  setActiveDesktopGroup(null);
+                                  setHoveredSubLabel(null);
+                                }}
+                                className="inline-block text-sm font-medium text-brand-dark/90 hover:text-brand origin-left hover:scale-105 transition-all duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand rounded"
+                              >
+                                {hl.label}
+                              </a>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
         {/* Mobile Dropdown Navigation Menu */}
         {mobileMenuOpen && (
-          <div className="md:hidden bg-surface border-t border-border-subtle px-4 py-2.5 shadow-sm">
-            <ul className="flex flex-col divide-y divide-border-subtle">
-              {menuItems.map((item, index) => {
-                const hasSubitems = item.subitems.length > 0;
+          <div className="md:hidden bg-white/95 backdrop-blur-md border-t border-border-subtle px-4 py-3.5 shadow-sm">
+            <div className="space-y-2.5">
+              {navGroups.map((group) => {
+                const isOpen = openMobileGroup === group.id;
                 return (
-                  <li key={index} className="py-0.5">
-                    {hasSubitems ? (
-                      <>
-                        <div
-                          onClick={() => setOpenSubmenuIndex(openSubmenuIndex === index ? null : index)}
-                          className="flex items-center justify-between min-h-[44px] px-2 text-[15px] font-semibold text-ink cursor-pointer rounded-lg hover:bg-surface-secondary"
-                        >
-                          {item.href ? (
-                            <a
-                              href={withBase(item.href)}
-                              onClick={(e) => e.stopPropagation()}
-                              className="hover:text-brand transition-colors"
-                            >
-                              {item.title}
-                            </a>
-                          ) : (
-                            <span>{item.title}</span>
-                          )}
-                          <ChevronDown
-                            className={`w-4 h-4 text-brand transition-transform duration-200 ${
-                              openSubmenuIndex === index ? 'rotate-180' : ''
-                            }`}
-                          />
-                        </div>
-                        {openSubmenuIndex === index && (
-                          <ul className="pl-4 py-1.5 space-y-1 bg-surface-secondary rounded-md mb-1">
-                            {item.subitems.map((sub, subIdx) => (
-                              <li key={subIdx}>
-                                <a
-                                  href={sub.href ? withBase(sub.href) : '#'}
-                                  onClick={(e) => handleSubitemClick(e, sub)}
-                                  className="flex items-center min-h-[40px] px-2 text-sm text-ink-muted hover:text-brand"
-                                >
-                                  {sub.label}
-                                </a>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </>
-                    ) : (
-                      <a
-                        href={item.href ? withBase(item.href) : '#'}
-                        className="flex items-center min-h-[44px] px-2.5 text-[15px] font-bold text-ink hover:text-brand hover:bg-surface-secondary rounded-lg transition-colors"
-                      >
-                        {item.title}
-                      </a>
+                  <div key={group.id} className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpenMobileGroup((prev) => (prev === group.id ? null : group.id))
+                      }
+                      aria-expanded={isOpen}
+                      className={`w-full flex items-center justify-between min-h-[44px] px-5 py-2 rounded-full text-sm font-semibold border transition-all duration-200 cursor-pointer ${
+                        isOpen
+                          ? 'bg-brand text-on-brand border-brand shadow-xs'
+                          : 'bg-surface-secondary text-brand-dark border-border-subtle hover:border-brand/40'
+                      }`}
+                    >
+                      <span>{group.title}</span>
+                      <ChevronDown
+                        className={`w-4 h-4 transition-transform duration-300 ease-out ${
+                          isOpen
+                            ? '[transform:rotateX(180deg)] text-on-brand'
+                            : '[transform:rotateX(0deg)] text-brand'
+                        }`}
+                      />
+                    </button>
+
+                    {isOpen && (
+                      <div className="flex flex-wrap gap-2 px-1 pt-0.5 pb-1">
+                        {group.subitems.map((sub) => (
+                          <a
+                            key={sub.label}
+                            href={withBase(sub.href)}
+                            onClick={(e) => handleSubitemClick(e, sub)}
+                            className="inline-flex items-center justify-center min-h-[38px] px-4 py-1.5 rounded-full text-xs font-semibold text-brand-dark bg-white hover:bg-brand hover:text-on-brand border border-border-subtle hover:border-brand transition-colors"
+                          >
+                            {sub.label}
+                          </a>
+                        ))}
+                      </div>
                     )}
-                  </li>
+                  </div>
                 );
               })}
-            </ul>
+            </div>
           </div>
         )}
         {/* Optional Page-Specific Secondary Header Bar */}

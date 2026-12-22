@@ -231,6 +231,14 @@ export default function AdminPagosSection({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const todayStamp = getTodayDateStamp();
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  React.useEffect(() => {
+    const interval = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 60_000);
+    return () => window.clearInterval(interval);
+  }, []);
 
   const boldCounts = useMemo(() => {
     let approved = 0;
@@ -261,11 +269,19 @@ export default function AdminPagosSection({
   }, [boldPayments]);
 
   const inProcessBoldLookup = useMemo(() => {
+    const WINDOW_MS = 24 * 60 * 60 * 1000;
     const byInvoiceId = new Set<string>();
     const byCedulaRef = new Set<string>();
     const byCedulaSlug = new Set<string>();
     for (const row of boldPayments) {
       if (row.status !== 'PENDING' && row.status !== 'APPROVED') continue;
+      const rawTs = (row.updatedAt || row.transactionDate || row.createdAt || '').trim();
+      const parsedTs =
+        Date.parse(rawTs) ||
+        Date.parse(rawTs.replace(' ', 'T').replace(/([+-]\d{2})$/, '$1:00'));
+      if (!parsedTs || Number.isNaN(parsedTs) || nowMs - parsedTs >= WINDOW_MS) {
+        continue;
+      }
       if (row.invoiceId) byInvoiceId.add(row.invoiceId);
       if (row.cedula && row.reference) {
         byCedulaRef.add(`${row.cedula}::${row.reference.trim().toLowerCase()}`);
@@ -274,7 +290,7 @@ export default function AdminPagosSection({
       }
     }
     return { byInvoiceId, byCedulaRef, byCedulaSlug };
-  }, [boldPayments]);
+  }, [boldPayments, nowMs]);
 
   const isInvoiceBoldApproved = (item: PaymentRecord): boolean => {
     if (approvedBoldLookup.byInvoiceId.has(item.id)) return true;

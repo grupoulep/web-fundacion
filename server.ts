@@ -2949,11 +2949,27 @@ async function startServer() {
       merged.push(entry);
     };
 
-    // 1. SQL rows (if Cloud SQL configured)
+    const BOLD_IN_PROCESS_WINDOW_MS = 24 * 60 * 60 * 1000;
+    const cutoffMs = Date.now() - BOLD_IN_PROCESS_WINDOW_MS;
+    const cutoffIso = new Date(cutoffMs).toISOString();
+    const isFreshWithin24h = (raw?: string | Date | null): boolean => {
+      if (!raw) return false;
+      if (raw instanceof Date) return !Number.isNaN(raw.getTime()) && raw.getTime() >= cutoffMs;
+      const trimmed = String(raw).trim();
+      if (!trimmed) return false;
+      const parsed =
+        Date.parse(trimmed) ||
+        Date.parse(trimmed.replace(' ', 'T').replace(/([+-]\d{2})$/, '$1:00'));
+      return Boolean(parsed) && !Number.isNaN(parsed) && parsed >= cutoffMs;
+    };
+
+    // 1. SQL rows (if Cloud SQL configured) — only within last 24 hours
     if (isSqlConfigured) {
       try {
         const rows = await listApprovedBoldPaymentsByCedula(cleanCedula);
         for (const row of rows) {
+          const ts = row.updatedAt || row.transactionDate;
+          if (!isFreshWithin24h(ts)) continue;
           pushUnique({
             invoiceId: row.invoiceId,
             reference: row.reference,
@@ -2968,13 +2984,15 @@ async function startServer() {
       }
     }
 
-    // 2. Supabase bold_payments rows (PENDING or APPROVED sessions for this cedula)
+    // 2. Supabase bold_payments rows (PENDING or APPROVED sessions within last 24 hours)
     if (sb) {
       try {
         const sbRes = await fetch(
           `${sb.url}/rest/v1/bold_payments?select=invoice_id,reference,payment_link_id,payment_method,amount_display,transaction_date,updated_at,status&cedula=eq.${encodeURIComponent(
             cleanCedula
-          )}&status=in.(PENDING,APPROVED)&order=updated_at.desc`,
+          )}&status=in.(PENDING,APPROVED)&updated_at=gte.${encodeURIComponent(
+            cutoffIso
+          )}&order=updated_at.desc`,
           {
             headers: {
               apikey: sb.serviceKey,
@@ -2987,13 +3005,15 @@ async function startServer() {
           const sbRows = (await sbRes.json().catch(() => [])) as Record<string, unknown>[];
           if (Array.isArray(sbRows)) {
             for (const row of sbRows) {
+              const effectiveTs = String(row.updated_at || row.transaction_date || '');
+              if (!isFreshWithin24h(effectiveTs)) continue;
               pushUnique({
                 invoiceId: String(row.invoice_id ?? ''),
                 reference: String(row.reference ?? ''),
                 paymentLinkId: String(row.payment_link_id ?? ''),
                 paymentMethod: String(row.payment_method ?? ''),
                 amountDisplay: String(row.amount_display ?? ''),
-                transactionDate: String(row.transaction_date || row.updated_at || ''),
+                transactionDate: String(row.updated_at || row.transaction_date || ''),
               });
             }
           }
@@ -3003,11 +3023,12 @@ async function startServer() {
       }
     }
 
-    // 3. Server-side fallback ledger (PENDING or APPROVED sessions for this cedula)
+    // 3. Server-side fallback ledger (PENDING or APPROVED sessions within last 24 hours)
     for (const item of ensureFallbackLedgerLoaded()) {
       if (
         item.cedula === cleanCedula &&
-        (item.status === 'PENDING' || item.status === 'APPROVED')
+        (item.status === 'PENDING' || item.status === 'APPROVED') &&
+        isFreshWithin24h(item.updatedAt || item.transactionDate || item.createdAt)
       ) {
         pushUnique({
           invoiceId: item.invoiceId,
@@ -3015,7 +3036,7 @@ async function startServer() {
           paymentLinkId: item.paymentLinkId,
           paymentMethod: item.paymentMethod,
           amountDisplay: item.amountDisplay,
-          transactionDate: item.transactionDate || item.updatedAt,
+          transactionDate: item.updatedAt || item.transactionDate || item.createdAt,
         });
       }
     }

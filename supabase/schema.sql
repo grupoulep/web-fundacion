@@ -390,10 +390,11 @@ begin
       bp.payment_link_id,
       bp.payment_method,
       bp.amount_display,
-      coalesce(nullif(bp.transaction_date, ''), bp.updated_at::text) as transaction_date
+      bp.updated_at::text as transaction_date
     from public.bold_payments bp
     where bp.cedula = v_clean
       and bp.status in ('PENDING', 'APPROVED')
+      and bp.updated_at >= (now() - interval '24 hours')
     order by bp.updated_at desc;
 end;
 $$;

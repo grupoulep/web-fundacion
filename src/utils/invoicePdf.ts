@@ -11,7 +11,7 @@ export interface InvoicePdfOptions {
   logoUrl: string;
 }
 
-const FONT_STACK = 'Inter, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+const FONT_STACK = '"Montserrat", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 
 interface LoadedTrimmedImage {
   canvas: HTMLCanvasElement;

@@ -18,6 +18,8 @@ interface CourseItem {
   name: string;
   category: string;
   image: string;
+  summary: string;
+  learnings: string[];
 }
 
 export default function EstudiantesPage() {
@@ -30,31 +32,66 @@ export default function EstudiantesPage() {
       id: 'construye-tu-negocio',
       name: 'Construye tu Negocio',
       category: 'Emprendimiento',
-      image: withBase('/assets/aistudio/Gemini_Generated_Image_a36yv5a36yv5a36y_df32dc59.jpeg')
+      image: withBase('/assets/aistudio/Gemini_Generated_Image_a36yv5a36yv5a36y_df32dc59.jpeg'),
+      summary:
+        'Programa práctico que te acompaña paso a paso para estructurar tu emprendimiento, definir tu propuesta de valor y llevar tu negocio al mercado con bases sólidas.',
+      learnings: [
+        'Identificar oportunidades de negocio y validar a tu cliente ideal.',
+        'Definir costos básicos, precios y una propuesta de valor diferenciadora.',
+        'Organizar un plan de acción práctico para iniciar y sostener tus primeras ventas.'
+      ]
     },
     {
       id: 'escuela-de-negocios-desde-cero',
       name: 'Escuela de Negocios desde Cero',
       category: 'Administrativos',
-      image: withBase('/assets/aistudio/Gemini_Generated_Image_so5qapso5qapso5q_3ace9032.jpeg')
+      image: withBase('/assets/aistudio/Gemini_Generated_Image_so5qapso5qapso5q_3ace9032.jpeg'),
+      summary:
+        'Formación fundamental en administración y gestión comercial diseñada para quienes desean comprender cómo funciona un negocio desde sus bases operativas y financieras.',
+      learnings: [
+        'Principios esenciales de organización, planeación y control administrativo.',
+        'Manejo ordenado de ingresos, gastos, presupuestos y flujo de caja.',
+        'Herramientas prácticas de ventas, atención al cliente y toma de decisiones.'
+      ]
     },
     {
       id: 'laboratorio-de-empresa-local',
       name: 'Laboratorio de Empresa Local',
       category: 'Emprendimiento',
-      image: withBase('/assets/aistudio/Gemini_Generated_Image_ca9aeeca9aeeca9a_0f6dffb5.jpeg')
+      image: withBase('/assets/aistudio/Gemini_Generated_Image_ca9aeeca9aeeca9a_0f6dffb5.jpeg'),
+      summary:
+        'Espacio formativo enfocado en fortalecer comercios y pequeños negocios locales mediante diagnóstico práctico, mejora operativa y estrategias de crecimiento cercano.',
+      learnings: [
+        'Diagnosticar fortalezas y oportunidades de mejora en un negocio local.',
+        'Optimizar procesos diarios, atención y experiencia de compra.',
+        'Aplicar estrategias de posicionamiento local y fidelización de clientes.'
+      ]
     },
     {
       id: 'ruta-emprendedora-360',
       name: 'Ruta Emprendedora 360',
       category: 'Emprendimiento',
-      image: withBase('/assets/aistudio/Gemini_Generated_Image_3jed523jed523jed_091990e8.jpeg')
+      image: withBase('/assets/aistudio/Gemini_Generated_Image_3jed523jed523jed_091990e8.jpeg'),
+      summary:
+        'Recorrido integral por las áreas clave del emprendimiento actual, combinando modelo de negocio, mercadeo práctico y gestión orientada a la sostenibilidad.',
+      learnings: [
+        'Diseñar un modelo de negocio claro y adaptable a las necesidades del mercado.',
+        'Promocionar tus productos o servicios en canales presenciales y digitales.',
+        'Gestionar el crecimiento de tu proyecto con metas claras y visión sostenible.'
+      ]
     },
     {
       id: 'de-la-idea-a-la-practica',
       name: 'De la Idea a la Práctica',
       category: 'Estudiantiles',
-      image: withBase('/assets/aistudio/Gemini_Generated_Image_hybvoshybvoshybv_ccc10575.jpeg')
+      image: withBase('/assets/aistudio/Gemini_Generated_Image_hybvoshybvoshybv_ccc10575.jpeg'),
+      summary:
+        'Curso práctico orientado a estudiantes y personas con iniciativa que buscan transformar una idea inicial en un proyecto tangible, organizado y listo para ejecutarse.',
+      learnings: [
+        'Convertir una idea inicial en un proyecto estructurado con objetivos concretos.',
+        'Crear pruebas sencillas para validar tu solución con usuarios reales.',
+        'Presentar tu iniciativa con claridad y dar los primeros pasos de ejecución.'
+      ]
     }
   ];
 
@@ -64,6 +101,9 @@ export default function EstudiantesPage() {
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [filterOpen, setFilterOpen] = useState(false);
   const filterMenuRef = useRef<HTMLDivElement>(null);
+
+  // Course detail preview modal state
+  const [viewingCourse, setViewingCourse] = useState<CourseItem | null>(null);
 
   // Enrollment modal state
   const [enrollingCourse, setEnrollingCourse] = useState<CourseItem | null>(null);
@@ -84,6 +124,22 @@ export default function EstudiantesPage() {
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
+
+  // Close open course detail or enrollment modal on Escape
+  useEffect(() => {
+    if (!viewingCourse && !enrollingCourse) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        if (enrollingCourse) {
+          closeEnrollModal();
+        } else {
+          setViewingCourse(null);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [viewingCourse, enrollingCourse]);
 
   const toggleCategory = (category: string) => {
     setSelectedCategories((prev) =>
@@ -361,8 +417,20 @@ export default function EstudiantesPage() {
                     key={course.id}
                     className="bg-surface rounded-xl border border-border-subtle overflow-hidden flex flex-col justify-between transition-colors hover:border-brand"
                   >
-                    {/* 3:4 Portrait Course Cover */}
-                    <div className="w-full aspect-[3/4] bg-surface-secondary overflow-hidden">
+                    {/* 3:4 Portrait Course Cover (Clickable to view course summary & learnings) */}
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setViewingCourse(course)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setViewingCourse(course);
+                        }
+                      }}
+                      aria-label={`Ver información del curso ${course.name}`}
+                      className="w-full aspect-[3/4] bg-surface-secondary overflow-hidden cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
+                    >
                       {failedCourseImages[course.id] ? (
                         <div className="w-full h-full flex flex-col items-center justify-center p-4 sm:p-6 text-center">
                           <BookOpen className="w-7 h-7 sm:w-8 sm:h-8 text-brand mb-2" />
@@ -402,6 +470,96 @@ export default function EstudiantesPage() {
             )}
           </div>
         </section>
+
+        {/* Course Information Modal (Triggered by Clicking Course Cover Image) */}
+        {viewingCourse && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="course-detail-title"
+            className="fixed inset-0 z-50 bg-brand-dark/60 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => setViewingCourse(null)}
+          >
+            <div
+              className="bg-surface rounded-2xl border border-border-subtle max-w-lg w-full p-5 sm:p-7 shadow-xl max-h-[90vh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-4 pb-4 border-b border-border-subtle">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-brand">
+                    {viewingCourse.category}
+                  </p>
+                  <h3
+                    id="course-detail-title"
+                    className="mt-1 text-xl sm:text-2xl font-extrabold text-ink tracking-tight leading-snug"
+                  >
+                    {viewingCourse.name}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setViewingCourse(null)}
+                  aria-label="Cerrar información del curso"
+                  className="min-w-[40px] min-h-[40px] shrink-0 flex items-center justify-center rounded-lg text-ink-muted hover:bg-surface-secondary hover:text-ink cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="py-5 space-y-5">
+                <div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-ink mb-2">
+                    ¿Qué es este curso?
+                  </h4>
+                  <p className="text-sm sm:text-[15px] text-ink-muted leading-relaxed">
+                    {viewingCourse.summary}
+                  </p>
+                </div>
+
+                <div className="pt-4 border-t border-border-subtle">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-ink mb-3">
+                    ¿Qué aprenderás?
+                  </h4>
+                  <ul className="space-y-2.5">
+                    {viewingCourse.learnings.map((item) => (
+                      <li
+                        key={item}
+                        className="flex items-start gap-2.5 text-sm text-ink-muted leading-relaxed"
+                      >
+                        <CheckCircle2
+                          aria-hidden="true"
+                          className="w-4 h-4 text-brand mt-0.5 shrink-0"
+                        />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-border-subtle flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setViewingCourse(null)}
+                  className="min-h-[44px] px-4 py-2.5 rounded-lg border border-border-subtle bg-surface hover:bg-surface-secondary text-ink text-sm font-semibold transition-colors cursor-pointer"
+                >
+                  Cerrar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const selected = viewingCourse;
+                    setViewingCourse(null);
+                    openEnrollModal(selected);
+                  }}
+                  className="min-h-[44px] px-5 py-2.5 rounded-lg bg-brand hover:bg-brand-hover text-on-brand text-sm font-semibold transition-colors cursor-pointer"
+                >
+                  Inscribirme
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Course Pre-Registration Modal */}
         {enrollingCourse && (

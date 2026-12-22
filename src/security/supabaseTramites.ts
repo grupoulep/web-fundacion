@@ -609,14 +609,23 @@ export async function getPublicApprovedBoldPaymentsByCedulaFromSupabase(
     p_cedula: cleanCedula,
   });
   if (error || !Array.isArray(data)) return [];
-  return data.map((row: Record<string, unknown>) => ({
-    invoiceId: String(row.invoice_id ?? ''),
-    reference: String(row.reference ?? ''),
-    paymentLinkId: String(row.payment_link_id ?? ''),
-    paymentMethod: String(row.payment_method ?? ''),
-    amountDisplay: String(row.amount_display ?? ''),
-    transactionDate: String(row.transaction_date ?? ''),
-  }));
+  const cutoffMs = Date.now() - 24 * 60 * 60 * 1000;
+  return data
+    .map((row: Record<string, unknown>) => ({
+      invoiceId: String(row.invoice_id ?? ''),
+      reference: String(row.reference ?? ''),
+      paymentLinkId: String(row.payment_link_id ?? ''),
+      paymentMethod: String(row.payment_method ?? ''),
+      amountDisplay: String(row.amount_display ?? ''),
+      transactionDate: String(row.transaction_date ?? ''),
+    }))
+    .filter((entry) => {
+      const raw = entry.transactionDate.trim();
+      if (!raw) return false;
+      const parsed =
+        Date.parse(raw) || Date.parse(raw.replace(' ', 'T').replace(/([+-]\d{2})$/, '$1:00'));
+      return Boolean(parsed) && !Number.isNaN(parsed) && parsed >= cutoffMs;
+    });
 }
 
 export async function listAdminBoldPaymentsFromSupabase(): Promise<
