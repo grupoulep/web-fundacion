@@ -106,8 +106,49 @@ interface BoldApprovedRecord {
 }
 
 interface BoldReturnNoticeState {
-  tone: 'ok' | 'warn' | 'err';
+  tone: 'ok' | 'info' | 'warn' | 'err';
   text: string;
+}
+
+const BOLD_IN_PROCESS_STORAGE_KEY = 'ulep_bold_in_process_v1';
+const BOLD_IN_PROCESS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+interface LocalInProcessEntry {
+  invoiceId: string;
+  cedula: string;
+  reference: string;
+  startedAt: number;
+}
+
+function readLocalInProcessEntries(): LocalInProcessEntry[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(BOLD_IN_PROCESS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const now = Date.now();
+    return parsed.filter(
+      (item): item is LocalInProcessEntry =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof item.startedAt === 'number' &&
+        now - item.startedAt < BOLD_IN_PROCESS_TTL_MS &&
+        typeof item.cedula === 'string' &&
+        typeof item.reference === 'string'
+    );
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalInProcessEntries(entries: LocalInProcessEntry[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(BOLD_IN_PROCESS_STORAGE_KEY, JSON.stringify(entries.slice(0, 60)));
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 function PublicConsultaPagosPanel({
@@ -128,7 +169,10 @@ function PublicConsultaPagosPanel({
   const [errorMsg, setErrorMsg] = useState('');
   const [searchedCedula, setSearchedCedula] = useState<string | null>(null);
   const [results, setResults] = useState<PaymentRecord[]>([]);
-  const [boldConfirmed, setBoldConfirmed] = useState<BoldApprovedRecord[]>([]);
+  const [boldInProcessList, setBoldInProcessList] = useState<BoldApprovedRecord[]>([]);
+  const [localInProcess, setLocalInProcess] = useState<LocalInProcessEntry[]>(() =>
+    readLocalInProcessEntries()
+  );
   const [billingSettings, setBillingSettings] = useState<BillingSettings>({
     ...DEFAULT_BILLING_SETTINGS,
   });
@@ -142,10 +186,79 @@ function PublicConsultaPagosPanel({
 
   const normalizeRefSlug = (raw: string) => raw.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
 
-  const findBoldConfirmation = (invoice: PaymentRecord): BoldApprovedRecord | undefined => {
+  const saveLocalInProcess = (entry: {
+    invoiceId?: string;
+    cedula: string;
+    reference: string;
+  }) => {
+    const cleanCedula = entry.cedula.replace(/\D/g, '');
+    const cleanRef = entry.reference.trim();
+    if (!cleanCedula && !cleanRef && !entry.invoiceId) return;
+    const refSlug = normalizeRefSlug(cleanRef);
+    const current = readLocalInProcessEntries().filter((item) => {
+      if (entry.invoiceId && item.invoiceId === entry.invoiceId) return false;
+      if (
+        cleanCedula &&
+        cleanRef &&
+        item.cedula === cleanCedula &&
+        normalizeRefSlug(item.reference) === refSlug
+      ) {
+        return false;
+      }
+      return true;
+    });
+    const next: LocalInProcessEntry[] = [
+      {
+        invoiceId: entry.invoiceId || '',
+        cedula: cleanCedula,
+        reference: cleanRef,
+        startedAt: Date.now(),
+      },
+      ...current,
+    ];
+    writeLocalInProcessEntries(next);
+    setLocalInProcess(next);
+  };
+
+  const clearLocalInProcess = (target: {
+    invoiceId?: string;
+    cedula?: string;
+    reference?: string;
+  }) => {
+    const cleanCedula = (target.cedula || '').replace(/\D/g, '');
+    const refSlug = normalizeRefSlug(target.reference || '');
+    const next = readLocalInProcessEntries().filter((item) => {
+      if (target.invoiceId && item.invoiceId === target.invoiceId) return false;
+      if (
+        cleanCedula &&
+        refSlug &&
+        item.cedula === cleanCedula &&
+        normalizeRefSlug(item.reference) === refSlug
+      ) {
+        return false;
+      }
+      return true;
+    });
+    writeLocalInProcessEntries(next);
+    setLocalInProcess(next);
+  };
+
+  const handleBoldCheckoutStarted = (invoice: PaymentRecord) => {
+    saveLocalInProcess({
+      invoiceId: invoice.id,
+      cedula: invoice.cedula,
+      reference: invoice.reference,
+    });
+    setBoldReturnNotice({
+      tone: 'info',
+      text: 'Tu pago está en proceso. Se verá reflejado dentro de 24 horas hábiles.',
+    });
+  };
+
+  const findBoldInProcess = (invoice: PaymentRecord): BoldApprovedRecord | undefined => {
     const refLower = invoice.reference.trim().toLowerCase();
     const refSlug = normalizeRefSlug(invoice.reference);
-    return boldConfirmed.find((entry) => {
+    return boldInProcessList.find((entry) => {
       if (entry.invoiceId && entry.invoiceId === invoice.id) return true;
       const entryRefLower = entry.reference.trim().toLowerCase();
       if (entryRefLower && entryRefLower === refLower) return true;
@@ -161,16 +274,28 @@ function PublicConsultaPagosPanel({
     });
   };
 
+  const isLocalInProcess = (invoice: PaymentRecord): boolean => {
+    const refLower = invoice.reference.trim().toLowerCase();
+    const refSlug = normalizeRefSlug(invoice.reference);
+    return localInProcess.some((entry) => {
+      if (entry.invoiceId && entry.invoiceId === invoice.id) return true;
+      if (entry.cedula !== invoice.cedula) return false;
+      if (entry.reference.trim().toLowerCase() === refLower) return true;
+      const entrySlug = normalizeRefSlug(entry.reference);
+      return Boolean(refSlug && entrySlug && (entrySlug === refSlug || refSlug.startsWith(entrySlug)));
+    });
+  };
+
   const runLookup = async (
     cleanCedula: string,
     autoExpandRef?: string,
-    extraConfirmed?: BoldApprovedRecord | null
+    extraInProcess?: BoldApprovedRecord | null
   ) => {
     setErrorMsg('');
     setLoading(true);
     setSearchedCedula(cleanCedula);
     setResults([]);
-    setBoldConfirmed([]);
+    setBoldInProcessList([]);
     setSelectedInvoiceId(null);
     setPayErrorByInvoice({});
     setReadyCheckoutLinks({});
@@ -185,8 +310,16 @@ function PublicConsultaPagosPanel({
             if (!res.ok) return [] as BoldApprovedRecord[];
             const ct = res.headers.get('content-type') || '';
             if (!ct.toLowerCase().includes('application/json')) return [] as BoldApprovedRecord[];
-            const json = (await res.json()) as { approved?: BoldApprovedRecord[] };
-            return Array.isArray(json.approved) ? json.approved : [];
+            const json = (await res.json()) as {
+              inProcess?: BoldApprovedRecord[];
+              approved?: BoldApprovedRecord[];
+            };
+            const list = Array.isArray(json.inProcess)
+              ? json.inProcess
+              : Array.isArray(json.approved)
+                ? json.approved
+                : [];
+            return list;
           })
           .catch(() => [] as BoldApprovedRecord[]),
         isSupabaseConfigured
@@ -197,22 +330,22 @@ function PublicConsultaPagosPanel({
         getBillingSettingsFromFirestore().catch(() => ({ ...DEFAULT_BILLING_SETTINGS })),
       ]);
 
-      const mergedConfirmed: BoldApprovedRecord[] = [];
+      const mergedInProcess: BoldApprovedRecord[] = [];
       const seenKeys = new Set<string>();
       for (const item of [
         ...boldStatusApi,
         ...boldStatusSupabase,
-        ...(extraConfirmed ? [extraConfirmed] : []),
+        ...(extraInProcess ? [extraInProcess] : []),
       ]) {
         const key = `${item.invoiceId}|${item.reference.toLowerCase()}|${item.paymentLinkId}`;
         if (!seenKeys.has(key)) {
           seenKeys.add(key);
-          mergedConfirmed.push(item);
+          mergedInProcess.push(item);
         }
       }
 
       setResults(payments);
-      setBoldConfirmed(mergedConfirmed);
+      setBoldInProcessList(mergedInProcess);
       setBillingSettings(liveBillingSettings);
 
       if (autoExpandRef) {
@@ -253,31 +386,28 @@ function PublicConsultaPagosPanel({
     let resolvedRef = (params.get('ref') || parsedOrder?.[2] || '').trim();
     const txStatus = (params.get('bold-tx-status') || '').trim().toLowerCase();
 
+    const isRejectedStatus = (normalized: string) =>
+      normalized === 'rejected' ||
+      normalized === 'failed' ||
+      normalized === 'voided' ||
+      normalized === 'expired';
+
     const applyStatusBanner = (normalized: string) => {
-      if (normalized === 'approved' || normalized === 'paid') {
-        setBoldReturnNotice({
-          tone: 'ok',
-          text: 'Tu pago fue aprobado por Bold. La confirmación de tu factura se refleja aquí automáticamente.',
-        });
-      } else if (
-        normalized === 'rejected' ||
-        normalized === 'failed' ||
-        normalized === 'voided' ||
-        normalized === 'expired'
-      ) {
+      if (isRejectedStatus(normalized)) {
+        if (resolvedCedula || resolvedRef) {
+          clearLocalInProcess({ cedula: resolvedCedula, reference: resolvedRef });
+        }
         setBoldReturnNotice({
           tone: 'err',
-          text: 'El pago en Bold fue rechazado o no se pudo completar. Puedes intentarlo nuevamente desde tu factura.',
-        });
-      } else if (normalized === 'pending' || normalized === 'processing') {
-        setBoldReturnNotice({
-          tone: 'warn',
-          text: 'Tu pago en Bold está pendiente de verificación bancaria. Apenas Bold lo confirme, tu factura aparecerá como pagada.',
+          text: 'El pago en Bold fue rechazado o no se pudo completar. Puedes intentarlo nuevamente desde tu ticket.',
         });
       } else {
+        if (resolvedCedula || resolvedRef) {
+          saveLocalInProcess({ cedula: resolvedCedula, reference: resolvedRef });
+        }
         setBoldReturnNotice({
-          tone: 'ok',
-          text: 'Regresaste desde el Botón de Pagos Bold. Si ya completaste el pago, la confirmación aparecerá aquí automáticamente.',
+          tone: 'info',
+          text: 'Tu pago está en proceso. Se verá reflejado dentro de 24 horas hábiles.',
         });
       }
     };
@@ -513,13 +643,17 @@ function PublicConsultaPagosPanel({
           className={`rounded-[24px] border px-5 py-3.5 text-xs sm:text-sm flex items-start gap-2.5 shadow-xs ${
             boldReturnNotice.tone === 'ok'
               ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-              : boldReturnNotice.tone === 'warn'
-                ? 'border-amber-200 bg-amber-50 text-amber-900'
-                : 'border-red-200 bg-red-50 text-red-900'
+              : boldReturnNotice.tone === 'info'
+                ? 'border-sky-200 bg-sky-50 text-sky-900'
+                : boldReturnNotice.tone === 'warn'
+                  ? 'border-amber-200 bg-amber-50 text-amber-900'
+                  : 'border-red-200 bg-red-50 text-red-900'
           }`}
         >
           {boldReturnNotice.tone === 'ok' ? (
             <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+          ) : boldReturnNotice.tone === 'info' ? (
+            <Clock className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
           ) : boldReturnNotice.tone === 'warn' ? (
             <Clock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
           ) : (
@@ -542,10 +676,13 @@ function PublicConsultaPagosPanel({
               <div className="space-y-3.5">
                 {results.map((item) => {
                   const isSelected = selectedInvoiceId === item.id;
-                  const boldMatch = findBoldConfirmation(item);
-                  const effectiveIsPaid = item.isPaid || Boolean(boldMatch);
+                  const boldMatch = findBoldInProcess(item);
+                  const effectiveIsPaid = item.isPaid;
+                  const isInProcess =
+                    !effectiveIsPaid && (Boolean(boldMatch) || isLocalInProcess(item));
                   const overdue =
                     !effectiveIsPaid &&
+                    !isInProcess &&
                     item.hasDueDate &&
                     DATE_REGEX.test(item.dueDate) &&
                     item.dueDate < todayStamp;
@@ -556,7 +693,7 @@ function PublicConsultaPagosPanel({
                     item.amount,
                     effectiveIsPaid,
                     billingSettings,
-                    boldMatch?.amountDisplay
+                    effectiveIsPaid ? boldMatch?.amountDisplay : undefined
                   );
                   const effectiveInvoice: PaymentRecord = {
                     ...item,
@@ -592,13 +729,17 @@ function PublicConsultaPagosPanel({
                             className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 transition-colors ${
                               effectiveIsPaid
                                 ? 'bg-emerald-50 text-emerald-700'
-                                : overdue
-                                  ? 'bg-red-50 text-red-700'
-                                  : 'bg-amber-50 text-amber-700'
+                                : isInProcess
+                                  ? 'bg-sky-50 text-sky-700'
+                                  : overdue
+                                    ? 'bg-red-50 text-red-700'
+                                    : 'bg-amber-50 text-amber-700'
                             }`}
                           >
                             {effectiveIsPaid ? (
                               <CheckCircle2 className="w-5 h-5" />
+                            ) : isInProcess ? (
+                              <Clock className="w-5 h-5" />
                             ) : overdue ? (
                               <AlertCircle className="w-5 h-5" />
                             ) : (
@@ -615,16 +756,20 @@ function PublicConsultaPagosPanel({
                                 className={`font-semibold ${
                                   effectiveIsPaid
                                     ? 'text-emerald-700'
-                                    : overdue
-                                      ? 'text-red-700'
-                                      : 'text-amber-700'
+                                    : isInProcess
+                                      ? 'text-sky-700'
+                                      : overdue
+                                        ? 'text-red-700'
+                                        : 'text-amber-700'
                                 }`}
                               >
                                 {effectiveIsPaid
                                   ? 'Pagado'
-                                  : overdue
-                                    ? 'En mora'
-                                    : 'Pendiente'}
+                                  : isInProcess
+                                    ? 'En proceso (24 horas hábiles)'
+                                    : overdue
+                                      ? 'En mora'
+                                      : 'Pendiente'}
                               </span>
                               <span aria-hidden="true" className="text-ink-muted">
                                 ·
@@ -669,9 +814,21 @@ function PublicConsultaPagosPanel({
                                 aria-hidden="true"
                                 className="pointer-events-none select-none absolute inset-0 z-10 flex items-center justify-center overflow-hidden"
                               >
-                                <div className="-rotate-[22deg] border-4 border-red-600/20 rounded-2xl px-6 py-1.5">
-                                  <span className="block text-3xl sm:text-4xl font-black uppercase tracking-[0.22em] text-red-600/[0.14] whitespace-nowrap">
-                                    NO PAGO
+                                <div
+                                  className={`-rotate-[22deg] border-4 rounded-2xl px-6 py-1.5 ${
+                                    isInProcess
+                                      ? 'border-sky-600/20'
+                                      : 'border-red-600/20'
+                                  }`}
+                                >
+                                  <span
+                                    className={`block text-3xl sm:text-4xl font-black uppercase tracking-[0.22em] whitespace-nowrap ${
+                                      isInProcess
+                                        ? 'text-sky-600/[0.14]'
+                                        : 'text-red-600/[0.14]'
+                                    }`}
+                                  >
+                                    {isInProcess ? 'EN PROCESO' : 'NO PAGO'}
                                   </span>
                                 </div>
                               </div>
@@ -720,6 +877,8 @@ function PublicConsultaPagosPanel({
                               <div className="inline-flex items-center justify-center gap-1.5 pt-0.5 text-xs font-bold">
                                 {effectiveIsPaid ? (
                                   <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                                ) : isInProcess ? (
+                                  <Clock className="w-4 h-4 text-sky-700 shrink-0" />
                                 ) : overdue ? (
                                   <AlertCircle className="w-4 h-4 text-red-700 shrink-0" />
                                 ) : (
@@ -729,16 +888,20 @@ function PublicConsultaPagosPanel({
                                   className={
                                     effectiveIsPaid
                                       ? 'text-emerald-700'
-                                      : overdue
-                                        ? 'text-red-700'
-                                        : 'text-amber-700'
+                                      : isInProcess
+                                        ? 'text-sky-700'
+                                        : overdue
+                                          ? 'text-red-700'
+                                          : 'text-amber-700'
                                   }
                                 >
                                   {effectiveIsPaid
                                     ? 'Pagado'
-                                    : overdue
-                                      ? 'En mora'
-                                      : 'Pendiente de pago'}
+                                    : isInProcess
+                                      ? 'En proceso'
+                                      : overdue
+                                        ? 'En mora'
+                                        : 'Pendiente de pago'}
                                 </span>
                               </div>
                             </div>
@@ -779,17 +942,12 @@ function PublicConsultaPagosPanel({
                                 </span>
                               </div>
 
-                              {boldMatch && (
+                              {isInProcess && (
                                 <div className="flex items-baseline justify-between gap-4 pt-1">
                                   <span className="text-xs text-ink-muted shrink-0">Pago Bold</span>
-                                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 text-right">
-                                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                                    <span>
-                                      Confirmado
-                                      {boldMatch.paymentMethod
-                                        ? ` (${boldMatch.paymentMethod})`
-                                        : ''}
-                                    </span>
+                                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 text-right">
+                                    <Clock className="w-3.5 h-3.5 shrink-0" />
+                                    <span>En proceso · 24 horas hábiles</span>
                                   </span>
                                 </div>
                               )}
@@ -874,10 +1032,37 @@ function PublicConsultaPagosPanel({
 
                             {/* Ticket Actions Bubble Stub */}
                             <div className="relative z-20 px-6 py-4 bg-surface-secondary/50 border-t border-dashed border-border-subtle space-y-3">
+                              {isInProcess && (
+                                <div className="rounded-2xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-center space-y-1 text-xs text-sky-900">
+                                  <p className="font-bold text-sky-800">Pago en proceso</p>
+                                  <p>
+                                    Tu pago se encuentra en proceso y se verá reflejado dentro de 24
+                                    horas hábiles.
+                                  </p>
+                                  {!boldMatch && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        clearLocalInProcess({
+                                          invoiceId: item.id,
+                                          cedula: item.cedula,
+                                          reference: item.reference,
+                                        });
+                                        setBoldReturnNotice(null);
+                                      }}
+                                      className="inline-block pt-0.5 text-[11px] font-semibold text-sky-700 hover:text-sky-900 underline underline-offset-2 cursor-pointer"
+                                    >
+                                      ¿No completaste el pago? Intentar nuevamente
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+
                               <div className="flex flex-wrap items-center justify-center gap-2.5">
-                                {!effectiveIsPaid && (
+                                {!effectiveIsPaid && !isInProcess && (
                                   <BoldPayButton
                                     invoice={effectiveInvoice}
+                                    onCheckoutStarted={handleBoldCheckoutStarted}
                                     onError={(message) =>
                                       setPayErrorByInvoice((prev) => ({
                                         ...prev,

@@ -285,24 +285,24 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  let paymentMarkedPaid = false;
+  // Resolve matching invoice metadata in public.payments without auto-marking is_paid = true
+  // (admin confirms the final paid status from the admin panel)
+  let paymentAlreadyConfirmed = false;
   if (mappedStatus === 'APPROVED') {
-    // 1. Direct UUID match
     if (UUID_REGEX.test(matchedInvoiceId)) {
-      const { data: updatedRows } = await supabase
+      const { data: foundById } = await supabase
         .from('payments')
-        .update({ is_paid: true, updated_by: 'bold-webhook' })
+        .select('id, cedula, reference, is_paid')
         .eq('id', matchedInvoiceId)
-        .select('id, cedula, reference');
-      if (updatedRows?.[0]) {
-        paymentMarkedPaid = true;
-        matchedCedula = String(updatedRows[0].cedula);
-        matchedRef = String(updatedRows[0].reference);
+        .maybeSingle();
+      if (foundById) {
+        matchedCedula = String(foundById.cedula);
+        matchedRef = String(foundById.reference);
+        paymentAlreadyConfirmed = Boolean(foundById.is_paid);
       }
     }
 
-    // 2. Match by cedula + reference / slug / exact amount / single unpaid invoice
-    if (!paymentMarkedPaid && matchedCedula) {
+    if (!paymentAlreadyConfirmed && matchedCedula) {
       const { data: cedulaPayments } = await supabase
         .from('payments')
         .select('id, cedula, reference, amount, is_paid')
@@ -343,20 +343,11 @@ Deno.serve(async (req: Request) => {
         matchedInvoiceId = String(matchedPayment.id);
         matchedCedula = String(matchedPayment.cedula);
         matchedRef = String(matchedPayment.reference);
-        if (matchedPayment.is_paid) {
-          paymentMarkedPaid = true;
-        } else {
-          const { error: updErr } = await supabase
-            .from('payments')
-            .update({ is_paid: true, updated_by: 'bold-webhook' })
-            .eq('id', matchedPayment.id);
-          if (!updErr) paymentMarkedPaid = true;
-        }
+        paymentAlreadyConfirmed = Boolean(matchedPayment.is_paid);
       }
     }
 
-    // 3. Reference-only fallback across public.payments when cedula wasn't in the webhook
-    if (!paymentMarkedPaid && matchedRef) {
+    if (!matchedInvoiceId && matchedRef) {
       const targetLower = matchedRef.trim().toLowerCase();
       const targetSlug = normalizeRefKey(matchedRef);
       const { data: allUnpaid } = await supabase
@@ -388,11 +379,7 @@ Deno.serve(async (req: Request) => {
         matchedInvoiceId = String(chosen.id);
         matchedCedula = String(chosen.cedula);
         matchedRef = String(chosen.reference);
-        const { error: updErr } = await supabase
-          .from('payments')
-          .update({ is_paid: true, updated_by: 'bold-webhook' })
-          .eq('id', chosen.id);
-        if (!updErr) paymentMarkedPaid = true;
+        paymentAlreadyConfirmed = Boolean(chosen.is_paid);
       }
     }
   }
@@ -417,7 +404,7 @@ Deno.serve(async (req: Request) => {
         card_brand: cardBrand || undefined,
         webhook_event_id: webhookEventId || undefined,
         transaction_date: transactionDate || new Date().toISOString(),
-        firestore_synced: paymentMarkedPaid,
+        firestore_synced: paymentAlreadyConfirmed,
       })
       .eq('id', targetRowId);
     dbErr = error;
@@ -441,7 +428,7 @@ Deno.serve(async (req: Request) => {
       card_brand: cardBrand,
       webhook_event_id: webhookEventId,
       transaction_date: transactionDate || new Date().toISOString(),
-      firestore_synced: paymentMarkedPaid,
+      firestore_synced: paymentAlreadyConfirmed,
     });
     dbErr = error;
   }
@@ -458,7 +445,6 @@ Deno.serve(async (req: Request) => {
     JSON.stringify({
       received: true,
       status: mappedStatus,
-      invoicePaid: paymentMarkedPaid,
       invoiceId: matchedInvoiceId,
       reference: matchedRef,
       duplicate: existingDuplicateId !== null,

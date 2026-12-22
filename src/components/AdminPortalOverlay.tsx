@@ -373,7 +373,6 @@ export default function AdminPortalOverlay({
   const [boldConfig, setBoldConfig] = useState<BoldConfigStatus | null>(null);
   const [loadingBoldPayments, setLoadingBoldPayments] = useState(false);
   const [syncingBoldId, setSyncingBoldId] = useState<number | null>(null);
-  const autoSyncedBoldIdsRef = useRef<Set<number>>(new Set());
 
   // Global billing settings (taxes & Bold fees applied to unpaid invoices only)
   const [billingSettings, setBillingSettings] = useState<BillingSettings>({
@@ -901,119 +900,6 @@ export default function AdminPortalOverlay({
     };
   }, [isOpen, authToken, activeSection, loadBoldPayments, supabaseUser]);
 
-  // Auto-sync any approved Bold webhook payment to its matching unpaid Firestore/Supabase invoice
-  useEffect(() => {
-    if (!isOpen || !authToken || !isFirebaseAdmin || payments.length === 0 || boldPayments.length === 0) {
-      return;
-    }
-
-    const findMatchedInvoice = (boldRow: BoldPaymentItem) => {
-      const refLower = boldRow.reference.trim().toLowerCase();
-      const refSlug = boldRow.reference.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
-      const linkLower = (boldRow.paymentLinkId || '').toLowerCase();
-      const direct = payments.find(
-        (inv) =>
-          (boldRow.invoiceId && inv.id === boldRow.invoiceId) ||
-          (inv.cedula === boldRow.cedula &&
-            (inv.reference.trim().toLowerCase() === refLower ||
-              (refSlug &&
-                inv.reference.replace(/[^A-Za-z0-9]/g, '').toLowerCase() === refSlug) ||
-              (linkLower &&
-                inv.reference.replace(/[^A-Za-z0-9]/g, '').toLowerCase().length >= 3 &&
-                linkLower.includes(
-                  `-${inv.reference.replace(/[^A-Za-z0-9]/g, '').toLowerCase()}-`
-                ))))
-      );
-      if (direct) return direct;
-      if (refLower || refSlug.length >= 4) {
-        const refOnly = payments.filter(
-          (inv) =>
-            inv.reference.trim().toLowerCase() === refLower ||
-            (refSlug.length >= 4 &&
-              inv.reference.replace(/[^A-Za-z0-9]/g, '').toLowerCase() === refSlug)
-        );
-        if (refOnly.length === 1) return refOnly[0];
-      }
-      return undefined;
-    };
-
-    const pendingSync = boldPayments.filter((row) => {
-      if (row.status !== 'APPROVED' || autoSyncedBoldIdsRef.current.has(row.id)) return false;
-      const matched = findMatchedInvoice(row);
-      if (!matched) return false;
-      return !row.firestoreSynced || !matched.isPaid;
-    });
-    if (pendingSync.length === 0) return;
-
-    let cancelled = false;
-    const syncSequentially = async () => {
-      for (const boldRow of pendingSync) {
-        if (cancelled) break;
-        const matched = findMatchedInvoice(boldRow);
-        if (!matched) continue;
-
-        autoSyncedBoldIdsRef.current.add(boldRow.id);
-        try {
-          if (!matched.isPaid) {
-            const frozenAmount = boldRow.amountDisplay?.trim()
-              ? boldRow.amountDisplay.trim()
-              : calculateInvoiceBreakdown(matched.amount, false, billingSettings).totalDisplay;
-            if (frozenAmount && frozenAmount !== matched.amount) {
-              await updatePaymentInFirestore(matched, {
-                cedula: matched.cedula,
-                reference: matched.reference,
-                amount: frozenAmount,
-                concept: matched.concept,
-                isPaid: true,
-                hasDueDate: matched.hasDueDate,
-                dueDate: matched.dueDate,
-              });
-            } else {
-              await togglePaymentPaidInFirestore(matched, true);
-            }
-            onDataChanged?.();
-            void recordFirestoreAuditEvent(authToken, {
-              action: 'CAMBIAR_ESTADO',
-              module: 'PAGOS',
-              targetKey: matched.cedula,
-              summary: `Sincronizó pago Bold de la factura ${matched.reference} (C.C. ${matched.cedula})`,
-              details: `Confirmación automática por Webhook Bold (${boldRow.boldPaymentId || boldRow.paymentLinkId})`,
-              requestMethod: `POST /api/admin/bold-payments/${boldRow.id}/sync`,
-            });
-          }
-          const res = await fetchJsonIfAvailable<{ item?: BoldPaymentItem }>(
-            `/api/admin/bold-payments/${boldRow.id}/sync`,
-            {
-              method: 'POST',
-              headers: buildAuditHeaders(authToken),
-            }
-          );
-          if (!cancelled && res?.item) {
-            setBoldPayments((prev) =>
-              prev.map((item) => (item.id === boldRow.id ? res.item! : item))
-            );
-          }
-        } catch {
-          autoSyncedBoldIdsRef.current.delete(boldRow.id);
-        }
-      }
-    };
-
-    void syncSequentially();
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    isOpen,
-    authToken,
-    isFirebaseAdmin,
-    payments,
-    boldPayments,
-    buildAuditHeaders,
-    onDataChanged,
-    recordFirestoreAuditEvent,
-  ]);
-
   // Lock page scroll while full-screen overlay is open
   useEffect(() => {
     if (!isOpen) return;
@@ -1261,7 +1147,6 @@ export default function AdminPortalOverlay({
     setPayments([]);
     setBoldPayments([]);
     setBoldConfig(null);
-    autoSyncedBoldIdsRef.current.clear();
     setPazYSalvos([]);
     setAuditLogs([]);
     setPqrsSubmissions([]);

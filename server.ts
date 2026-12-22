@@ -1382,19 +1382,8 @@ async function mirrorConfirmedBoldToSupabase(params: {
       }
     }
 
-    if (params.status === 'APPROVED') {
-      const paidResult = await markInvoicePaidInSupabase({
-        invoiceId: resolvedInvoiceId,
-        cedula: resolvedCedula,
-        reference: resolvedReference || parsedFromOrder?.refSlug || '',
-        amountCop: params.amountCop,
-        updatedBy: params.updatedBy,
-      });
-      supabasePaymentUpdated = paidResult.updated;
-      if (paidResult.matchedInvoiceId) resolvedInvoiceId = paidResult.matchedInvoiceId;
-      if (paidResult.matchedCedula) resolvedCedula = paidResult.matchedCedula;
-      if (paidResult.matchedReference) resolvedReference = paidResult.matchedReference;
-    }
+    // Keep public.payments.is_paid unchanged here; admin confirms final paid status from Panel Admin.
+    supabasePaymentUpdated = false;
 
     const formattedCop =
       params.amountCop > 0 ? `$${Math.round(params.amountCop).toLocaleString('es-CO')}` : '';
@@ -1856,18 +1845,6 @@ async function startServer() {
         }
 
         if (mappedStatus === 'APPROVED') {
-          if (resolvedCedula && CEDULA_REGEX.test(resolvedCedula)) {
-            await getPaymentByCedula(resolvedCedula)
-              .then(async (existing) => {
-                if (existing && !existing.isPaid) {
-                  await togglePaymentPaid(resolvedCedula, 'bold-webhook');
-                  invoiceMarkedPaid = true;
-                } else if (existing?.isPaid) {
-                  invoiceMarkedPaid = true;
-                }
-              })
-              .catch(() => undefined);
-          }
           if (!duplicate) {
             await recordAuditLog({
               action: 'CAMBIAR_ESTADO',
@@ -2643,15 +2620,6 @@ async function startServer() {
                   currency,
                   transactionDate,
                 }).catch(() => undefined);
-                if (reconciledCedula && CEDULA_REGEX.test(reconciledCedula)) {
-                  await getPaymentByCedula(reconciledCedula)
-                    .then(async (existing) => {
-                      if (existing && !existing.isPaid) {
-                        await togglePaymentPaid(reconciledCedula, 'bold-api-verify');
-                      }
-                    })
-                    .catch(() => undefined);
-                }
               }
             }
 
@@ -2866,15 +2834,6 @@ async function startServer() {
               currency,
               transactionDate,
             }).catch(() => undefined);
-            if (session.cedula && CEDULA_REGEX.test(session.cedula)) {
-              await getPaymentByCedula(session.cedula)
-                .then(async (existing) => {
-                  if (existing && !existing.isPaid) {
-                    await togglePaymentPaid(session.cedula, 'bold-api-reconcile');
-                  }
-                })
-                .catch(() => undefined);
-            }
           }
         } catch {
           // Non-fatal: skip transient Bold API timeout
@@ -3009,13 +2968,13 @@ async function startServer() {
       }
     }
 
-    // 2. Supabase bold_payments rows (if Supabase service credentials configured)
+    // 2. Supabase bold_payments rows (PENDING or APPROVED sessions for this cedula)
     if (sb) {
       try {
         const sbRes = await fetch(
-          `${sb.url}/rest/v1/bold_payments?select=invoice_id,reference,payment_link_id,payment_method,amount_display,transaction_date,updated_at&cedula=eq.${encodeURIComponent(
+          `${sb.url}/rest/v1/bold_payments?select=invoice_id,reference,payment_link_id,payment_method,amount_display,transaction_date,updated_at,status&cedula=eq.${encodeURIComponent(
             cleanCedula
-          )}&status=eq.APPROVED&order=updated_at.desc`,
+          )}&status=in.(PENDING,APPROVED)&order=updated_at.desc`,
           {
             headers: {
               apikey: sb.serviceKey,
@@ -3044,9 +3003,12 @@ async function startServer() {
       }
     }
 
-    // 3. Server-side fallback ledger (works even without DATABASE_URL / SUPABASE_SERVICE_ROLE_KEY)
+    // 3. Server-side fallback ledger (PENDING or APPROVED sessions for this cedula)
     for (const item of ensureFallbackLedgerLoaded()) {
-      if (item.cedula === cleanCedula && item.status === 'APPROVED') {
+      if (
+        item.cedula === cleanCedula &&
+        (item.status === 'PENDING' || item.status === 'APPROVED')
+      ) {
         pushUnique({
           invoiceId: item.invoiceId,
           reference: item.reference,
@@ -3058,7 +3020,7 @@ async function startServer() {
       }
     }
 
-    res.json({ approved: merged });
+    res.json({ approved: merged, inProcess: merged });
   });
 
   // ADMIN: List all Bold checkout links & webhook confirmations + webhook endpoint metadata

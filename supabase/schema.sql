@@ -201,42 +201,10 @@ begin
   end if;
 
   return query
-    select
-      p.id,
-      p.cedula,
-      p.reference,
-      p.amount,
-      p.concept,
-      (
-        p.is_paid
-        or exists (
-          select 1
-          from public.bold_payments bp
-          where bp.status = 'APPROVED'
-            and (
-              (bp.invoice_id <> '' and bp.invoice_id = p.id::text)
-              or (
-                bp.cedula = p.cedula
-                and (
-                  lower(trim(bp.reference)) = lower(trim(p.reference))
-                  or (
-                    regexp_replace(lower(bp.reference), '[^a-z0-9]', '', 'g') <> ''
-                    and regexp_replace(lower(bp.reference), '[^a-z0-9]', '', 'g')
-                      = regexp_replace(lower(p.reference), '[^a-z0-9]', '', 'g')
-                  )
-                )
-              )
-            )
-        )
-      ) as is_paid,
-      p.has_due_date,
-      p.due_date,
-      p.updated_by,
-      p.created_at,
-      p.updated_at
-    from public.payments p
-    where p.cedula = v_clean
-    order by is_paid asc, p.updated_at desc;
+    select *
+    from public.payments
+    where cedula = v_clean
+    order by is_paid asc, updated_at desc;
 end;
 $$;
 
@@ -391,116 +359,9 @@ create trigger trg_bold_payments_updated_at
   before update on public.bold_payments
   for each row execute function public.set_updated_at();
 
--- Trigger automático: apenas entra un webhook APPROVED en bold_payments,
--- marca la factura correspondiente en public.payments como pagada (is_paid = true).
-create or replace function public.auto_mark_payment_paid_from_bold()
-returns trigger
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  v_matched_id uuid;
-  v_cedula text := regexp_replace(coalesce(new.cedula, ''), '[^0-9]', '', 'g');
-  v_ref text := trim(coalesce(new.reference, ''));
-  v_ref_slug text := '';
-  v_order_parts text[];
-begin
-  if new.status <> 'APPROVED' then
-    return new;
-  end if;
-
-  -- Extraer cédula y slug si vienen embebidos en ULEP-<cedula>-<refSlug>-<suffix>
-  v_order_parts := regexp_match(
-    coalesce(nullif(new.payment_link_id, ''), v_ref),
-    '^ULEP-([0-9]{5,15})-([A-Za-z0-9_]+?)-[A-Za-z0-9]{4,}$',
-    'i'
-  );
-  if v_order_parts is not null then
-    if v_cedula = '' then
-      v_cedula := v_order_parts[1];
-    end if;
-    if v_ref = '' or v_ref ~* '^ULEP-' then
-      v_ref := v_order_parts[2];
-    end if;
-  end if;
-  v_ref_slug := regexp_replace(lower(v_ref), '[^a-z0-9]', '', 'g');
-
-  -- 1. Coincidencia directa por UUID de factura
-  if coalesce(new.invoice_id, '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
-    update public.payments
-    set is_paid = true,
-        updated_by = 'bold-webhook'
-    where id = new.invoice_id::uuid
-      and is_paid = false
-    returning id into v_matched_id;
-
-    if v_matched_id is not null then
-      return new;
-    end if;
-  end if;
-
-  -- 2. Coincidencia por cédula + referencia (exacta o normalizada)
-  if v_cedula ~ '^[0-9]{5,15}$' and v_ref <> '' then
-    select p.id into v_matched_id
-    from public.payments p
-    where p.cedula = v_cedula
-      and (
-        lower(trim(p.reference)) = lower(v_ref)
-        or (
-          v_ref_slug <> ''
-          and (
-            regexp_replace(lower(p.reference), '[^a-z0-9]', '', 'g') = v_ref_slug
-            or regexp_replace(lower(p.reference), '[^a-z0-9]', '', 'g') like v_ref_slug || '%'
-          )
-        )
-      )
-    order by p.is_paid asc, p.updated_at desc
-    limit 1;
-  end if;
-
-  -- 3. Coincidencia única por referencia exacta cuando el webhook no trajo cédula
-  if v_matched_id is null and v_ref <> '' then
-    select p.id into v_matched_id
-    from public.payments p
-    where lower(trim(p.reference)) = lower(v_ref)
-       or (
-         v_ref_slug <> ''
-         and char_length(v_ref_slug) >= 4
-         and regexp_replace(lower(p.reference), '[^a-z0-9]', '', 'g') = v_ref_slug
-       )
-    order by p.is_paid asc, p.updated_at desc
-    limit 1;
-  end if;
-
-  -- 4. Si la cédula tiene exactamente una factura pendiente, marcarla como pagada
-  if v_matched_id is null and v_cedula ~ '^[0-9]{5,15}$' then
-    if (select count(*) from public.payments p where p.cedula = v_cedula and p.is_paid = false) = 1 then
-      select p.id into v_matched_id
-      from public.payments p
-      where p.cedula = v_cedula and p.is_paid = false
-      limit 1;
-    end if;
-  end if;
-
-  if v_matched_id is not null then
-    update public.payments
-    set is_paid = true,
-        updated_by = 'bold-webhook'
-    where id = v_matched_id
-      and is_paid = false;
-  end if;
-
-  return new;
-end;
-$$;
-
+-- Eliminar trigger automático previo: la confirmación final de pago se realiza desde el Panel Admin
 drop trigger if exists trg_bold_payments_auto_mark_paid on public.bold_payments;
-create trigger trg_bold_payments_auto_mark_paid
-  after insert or update of status, invoice_id, cedula, reference on public.bold_payments
-  for each row
-  when (new.status = 'APPROVED')
-  execute function public.auto_mark_payment_paid_from_bold();
+drop function if exists public.auto_mark_payment_paid_from_bold();
 
 create or replace function public.lookup_approved_bold_payments_by_cedula(p_cedula text)
 returns table (
@@ -532,7 +393,7 @@ begin
       coalesce(nullif(bp.transaction_date, ''), bp.updated_at::text) as transaction_date
     from public.bold_payments bp
     where bp.cedula = v_clean
-      and bp.status = 'APPROVED'
+      and bp.status in ('PENDING', 'APPROVED')
     order by bp.updated_at desc;
 end;
 $$;
