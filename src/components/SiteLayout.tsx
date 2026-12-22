@@ -133,7 +133,6 @@ const navGroups: NavGroup[] = [
 
 export default function SiteLayout({ children, subHeader }: SiteLayoutProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [openMobileGroup, setOpenMobileGroup] = useState<NavGroup['id'] | null>('personas');
   const [activeDesktopGroup, setActiveDesktopGroup] = useState<NavGroup['id'] | null>(null);
   const [hoveredSubLabel, setHoveredSubLabel] = useState<string | null>(null);
   const [isScrolled, setIsScrolled] = useState(false);
@@ -241,7 +240,7 @@ export default function SiteLayout({ children, subHeader }: SiteLayoutProps) {
         onMouseEnter={clearCloseTimeout}
         onMouseLeave={scheduleCloseDesktopMenu}
         className={`w-full sticky top-0 z-50 transition-all duration-300 ease-out ${
-          activeGroupData
+          activeGroupData || mobileMenuOpen
             ? 'bg-white/95 backdrop-blur-[48px] text-brand-dark'
             : isScrolled
               ? 'bg-gradient-to-b from-white/90 via-white/65 to-transparent backdrop-blur-md'
@@ -416,51 +415,50 @@ export default function SiteLayout({ children, subHeader }: SiteLayoutProps) {
 
         {/* Mobile Dropdown Navigation Menu */}
         {mobileMenuOpen && (
-          <div className="md:hidden bg-white/95 backdrop-blur-md border-t border-border-subtle px-4 py-3.5 shadow-sm">
-            <div className="space-y-2.5">
-              {navGroups.map((group) => {
-                const isOpen = openMobileGroup === group.id;
-                return (
-                  <div key={group.id} className="space-y-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setOpenMobileGroup((prev) => (prev === group.id ? null : group.id))
-                      }
-                      aria-expanded={isOpen}
-                      className={`w-full flex items-center justify-between min-h-[44px] px-5 py-2 rounded-full text-sm font-semibold border transition-all duration-200 cursor-pointer ${
-                        isOpen
-                          ? 'bg-brand text-on-brand border-brand shadow-xs'
-                          : 'bg-surface-secondary text-brand-dark border-border-subtle hover:border-brand/40'
-                      }`}
-                    >
-                      <span>{group.title}</span>
-                      <ChevronDown
-                        className={`w-4 h-4 transition-transform duration-300 ease-out ${
-                          isOpen
-                            ? '[transform:rotateX(180deg)] text-on-brand'
-                            : '[transform:rotateX(0deg)] text-brand'
-                        }`}
-                      />
-                    </button>
-
-                    {isOpen && (
-                      <div className="flex flex-wrap gap-2 px-1 pt-0.5 pb-1">
-                        {group.subitems.map((sub) => (
-                          <a
-                            key={sub.label}
-                            href={withBase(sub.href)}
-                            onClick={(e) => handleSubitemClick(e, sub)}
-                            className="inline-flex items-center justify-center min-h-[38px] px-4 py-1.5 rounded-full text-xs font-semibold text-brand-dark bg-white hover:bg-brand hover:text-on-brand border border-border-subtle hover:border-brand transition-colors"
-                          >
-                            {sub.label}
-                          </a>
-                        ))}
-                      </div>
-                    )}
+          <div className="md:hidden absolute left-0 right-0 top-full w-full z-50 bg-gradient-to-b from-white/96 via-white/94 to-white/90 backdrop-blur-[48px] border-t border-brand/10 shadow-[0_24px_60px_-20px_rgba(23,37,84,0.22)] max-h-[calc(100vh-93px)] overflow-y-auto">
+            <div className="max-w-6xl mx-auto px-6 pt-6 pb-8 space-y-6">
+              {navGroups.map((group, idx) => (
+                <div
+                  key={group.id}
+                  className={idx > 0 ? 'pt-6 border-t border-brand/10' : undefined}
+                >
+                  <div className="flex items-center gap-2.5 mb-3">
+                    <span
+                      aria-hidden="true"
+                      className="w-4 h-[2px] rounded-full bg-brand-gradient shrink-0"
+                    />
+                    <p className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-brand">
+                      {group.title}
+                    </p>
                   </div>
-                );
-              })}
+
+                  <ul className="border-l-2 border-brand/12 pl-4 ml-1.5 space-y-0.5">
+                    {group.subitems.map((sub) => (
+                      <li key={sub.label}>
+                        <a
+                          href={withBase(sub.href)}
+                          onClick={(e) => handleSubitemClick(e, sub)}
+                          className="group/mob min-h-[44px] flex items-center justify-between gap-3 py-1.5 text-[16px] font-semibold tracking-tight text-brand-dark hover:text-brand active:text-brand transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand rounded"
+                        >
+                          <span className="inline-flex items-center gap-3">
+                            <span
+                              aria-hidden="true"
+                              className="w-2.5 h-[1.5px] rounded-full bg-brand/40 group-hover/mob:w-4 group-hover/mob:bg-brand transition-all duration-200 shrink-0"
+                            />
+                            <span className="group-hover/mob:translate-x-0.5 transition-transform duration-200">
+                              {sub.label}
+                            </span>
+                          </span>
+                          <ChevronDown
+                            aria-hidden="true"
+                            className="w-3.5 h-3.5 -rotate-90 text-brand/30 group-hover/mob:text-brand group-hover/mob:translate-x-0.5 transition-all duration-200 shrink-0"
+                          />
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
             </div>
           </div>
         )}
