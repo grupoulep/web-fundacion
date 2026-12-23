@@ -373,6 +373,8 @@ export default function AdminPortalOverlay({
   const [boldConfig, setBoldConfig] = useState<BoldConfigStatus | null>(null);
   const [loadingBoldPayments, setLoadingBoldPayments] = useState(false);
   const [syncingBoldId, setSyncingBoldId] = useState<number | null>(null);
+  const [togglingBoldSandbox, setTogglingBoldSandbox] = useState(false);
+  const autoSyncedBoldIdsRef = useRef<Set<number>>(new Set());
 
   // Global billing settings (taxes & Bold fees applied to unpaid invoices only)
   const [billingSettings, setBillingSettings] = useState<BillingSettings>({
@@ -757,6 +759,86 @@ export default function AdminPortalOverlay({
     },
     [authToken, buildAuditHeaders, isFirebaseAdmin, onDataChanged, payments, recordFirestoreAuditEvent]
   );
+
+  const handleToggleBoldSandbox = useCallback(
+    async (nextSandbox: boolean) => {
+      if (!authToken || togglingBoldSandbox) return;
+      setTogglingBoldSandbox(true);
+      try {
+        const res = await fetch(resolveApiUrl('/api/admin/bold-webhook-settings'), {
+          method: 'POST',
+          headers: {
+            ...buildAuditHeaders(authToken),
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ sandboxMode: nextSandbox }),
+        });
+        if (!res.ok) {
+          setPaymentNotice({
+            type: 'err',
+            text: 'No se pudo cambiar el modo de pruebas del webhook Bold.',
+          });
+          return;
+        }
+        const json = (await res.json()) as { sandboxMode?: boolean };
+        const effective = Boolean(json.sandboxMode);
+        setBoldConfig((prev) =>
+          prev
+            ? {
+                ...prev,
+                sandboxMode: effective,
+                webhookSecretConfigured: prev.webhookSecretConfigured || effective,
+              }
+            : prev
+        );
+        setPaymentNotice({
+          type: 'ok',
+          text: effective
+            ? 'Modo pruebas Bold (Sandbox) activado: el webhook ahora acepta firmas de pruebas Bold.'
+            : 'Modo producción Bold activado: el webhook solo acepta firmas de producción.',
+        });
+      } catch {
+        setPaymentNotice({
+          type: 'err',
+          text: 'Error de conexión al actualizar el modo de pruebas Bold.',
+        });
+      } finally {
+        setTogglingBoldSandbox(false);
+      }
+    },
+    [authToken, buildAuditHeaders, togglingBoldSandbox]
+  );
+
+  // Automatically sync APPROVED Bold webhooks into unpaid Firestore invoices when admin is connected
+  useEffect(() => {
+    if (!isFirebaseAdmin || !authToken || boldPayments.length === 0 || payments.length === 0) return;
+    const pendingSync = boldPayments.filter(
+      (bp) =>
+        bp.status === 'APPROVED' &&
+        !bp.firestoreSynced &&
+        !autoSyncedBoldIdsRef.current.has(bp.id)
+    );
+    if (pendingSync.length === 0) return;
+
+    for (const bp of pendingSync) {
+      const refLower = bp.reference.trim().toLowerCase();
+      const refSlug = bp.reference.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+      const matched = payments.find(
+        (inv) =>
+          !inv.isPaid &&
+          ((bp.invoiceId && inv.id === bp.invoiceId) ||
+            (inv.cedula === bp.cedula &&
+              (inv.reference.trim().toLowerCase() === refLower ||
+                (refSlug.length >= 3 &&
+                  inv.reference.replace(/[^A-Za-z0-9]/g, '').toLowerCase() === refSlug))))
+      );
+      if (matched) {
+        autoSyncedBoldIdsRef.current.add(bp.id);
+        void handleSyncBoldPayment(bp);
+        break;
+      }
+    }
+  }, [authToken, boldPayments, handleSyncBoldPayment, isFirebaseAdmin, payments]);
 
   // Check optional backend admin status when overlay opens (non-blocking on static domains)
   useEffect(() => {
@@ -2382,6 +2464,8 @@ export default function AdminPortalOverlay({
             onDeletePayment={handleDeletePayment}
             onRefreshBoldPayments={() => void loadBoldPayments()}
             onSyncBoldPayment={handleSyncBoldPayment}
+            onToggleBoldSandbox={handleToggleBoldSandbox}
+            togglingBoldSandbox={togglingBoldSandbox}
             formatSpanishDate={formatSpanishDate}
             formatDateTime={formatDateTime}
             getTodayDateStamp={getTodayDateStamp}

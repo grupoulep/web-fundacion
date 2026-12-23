@@ -209,6 +209,19 @@ export async function listApprovedBoldPaymentsByCedula(
     .orderBy(desc(boldPayments.updatedAt));
 }
 
+export async function listBoldPaymentsByCedula(
+  cedula: string,
+  limitCount = 50
+): Promise<BoldPaymentRow[]> {
+  const safeLimit = Math.min(Math.max(1, limitCount), 200);
+  return db
+    .select()
+    .from(boldPayments)
+    .where(eq(boldPayments.cedula, cedula))
+    .orderBy(desc(boldPayments.updatedAt), desc(boldPayments.id))
+    .limit(safeLimit);
+}
+
 export async function markBoldPaymentFirestoreSynced(
   id: number
 ): Promise<BoldPaymentRow | null> {

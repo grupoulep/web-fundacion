@@ -116,6 +116,8 @@ interface AdminPagosSectionProps {
   onDeletePayment: (item: PaymentRecord) => Promise<void>;
   onRefreshBoldPayments: () => void;
   onSyncBoldPayment: (item: BoldPaymentItem) => Promise<void>;
+  onToggleBoldSandbox?: (enabled: boolean) => Promise<void>;
+  togglingBoldSandbox?: boolean;
   formatSpanishDate: (dateStr: string) => string;
   formatDateTime: (isoStr: string) => string;
   getTodayDateStamp: () => string;
@@ -159,6 +161,8 @@ export default function AdminPagosSection({
   onDeletePayment,
   onRefreshBoldPayments,
   onSyncBoldPayment,
+  onToggleBoldSandbox,
+  togglingBoldSandbox = false,
   formatSpanishDate,
   formatDateTime,
   getTodayDateStamp,
@@ -279,7 +283,7 @@ export default function AdminPagosSection({
     const byCedulaRef = new Set<string>();
     const byCedulaSlug = new Set<string>();
     for (const row of boldPayments) {
-      if (row.status !== 'PENDING' && row.status !== 'APPROVED') continue;
+      if (row.status !== 'PENDING') continue;
       const rawTs = (row.updatedAt || row.transactionDate || row.createdAt || '').trim();
       const parsedTs =
         Date.parse(rawTs) ||
@@ -317,7 +321,8 @@ export default function AdminPagosSection({
     return Boolean(slug && inProcessBoldLookup.byCedulaSlug.has(`${item.cedula}::${slug}`));
   };
 
-  const isEffectivelyPaid = (item: PaymentRecord): boolean => item.isPaid;
+  const isEffectivelyPaid = (item: PaymentRecord): boolean =>
+    item.isPaid || isInvoiceBoldApproved(item);
 
   const counts = useMemo(() => {
     let pagado = 0;
@@ -845,9 +850,9 @@ export default function AdminPagosSection({
                   <tbody className="divide-y divide-border-subtle text-xs sm:text-sm">
                     {filteredPayments.map((item) => {
                       const boldApproved = isInvoiceBoldApproved(item);
-                      const boldInProcess = !item.isPaid && isInvoiceBoldInProcess(item);
-                      const effectivePaid = item.isPaid;
-                      const overdue = !effectivePaid && isPaymentOverdue(item, todayStamp);
+                      const effectivePaid = isEffectivelyPaid(item);
+                      const boldInProcess = !effectivePaid && isInvoiceBoldInProcess(item);
+                      const overdue = !effectivePaid && !boldInProcess && isPaymentOverdue(item, todayStamp);
                       const noDate = hasNoExpirationDate(item);
                       const isDeletingConfirm = confirmDeleteId === item.id;
                       const isBusy = togglingId === item.id || deletingId === item.id;
@@ -925,11 +930,11 @@ export default function AdminPagosSection({
                               <div className="space-y-0.5">
                                 <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700">
                                   <CheckCircle2 className="w-4 h-4 shrink-0" />
-                                  <span>Pagado</span>
+                                  <span>Aprobado · Pagado</span>
                                 </span>
                                 {boldApproved && (
                                   <p className="text-[11px] font-semibold text-emerald-600">
-                                    Confirmado vía Bold
+                                    Confirmado por webhook Bold
                                   </p>
                                 )}
                               </div>
@@ -937,12 +942,10 @@ export default function AdminPagosSection({
                               <div className="space-y-0.5">
                                 <span className="inline-flex items-center gap-1.5 text-xs font-bold text-sky-700">
                                   <Clock className="w-4 h-4 shrink-0" />
-                                  <span>En proceso (Bold)</span>
+                                  <span>En espera (Bold)</span>
                                 </span>
                                 <p className="text-[11px] font-semibold text-sky-600">
-                                  {boldApproved
-                                    ? 'Pago recibido en Bold · Por confirmar'
-                                    : 'Pasarela Bold iniciada'}
+                                  Esperando confirmación webhook
                                 </p>
                               </div>
                             ) : overdue ? (
@@ -1045,47 +1048,82 @@ export default function AdminPagosSection({
         <div className="space-y-5">
           {/* Official Bold Webhook Endpoint Card */}
           {boldConfig?.webhookUrl && (
-            <div className="rounded-xl border border-border-subtle bg-surface-secondary/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="min-w-0 space-y-1">
-                <div className="flex items-center gap-2 text-xs font-bold text-brand-dark">
-                  <Link2 className="w-4 h-4 text-brand shrink-0" />
-                  <span>URL Webhook para Panel Bold (POST · firma HMAC-SHA256)</span>
+            <div className="rounded-xl border border-border-subtle bg-surface-secondary/70 p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-2 text-xs font-bold text-brand-dark">
+                    <Link2 className="w-4 h-4 text-brand shrink-0" />
+                    <span>URL Webhook para Panel Bold (POST · firma HMAC-SHA256)</span>
+                  </div>
+                  <p className="text-xs font-mono text-ink bg-surface border border-border-subtle rounded-lg px-2.5 py-1.5 break-all select-all">
+                    {boldConfig.webhookUrl}
+                  </p>
+                  <p className="text-[11px] text-ink-muted">
+                    Registra esta URL en tu panel de Bold → Integraciones → Webhooks para recibir
+                    confirmaciones automáticas (<code>SALE_APPROVED</code>,{' '}
+                    <code>SALE_REJECTED</code>, <code>VOID_APPROVED</code>,{' '}
+                    <code>VOID_REJECTED</code>).
+                  </p>
                 </div>
-                <p className="text-xs font-mono text-ink bg-surface border border-border-subtle rounded-lg px-2.5 py-1.5 break-all select-all">
-                  {boldConfig.webhookUrl}
-                </p>
-                <p className="text-[11px] text-ink-muted">
-                  Registra esta URL en tu panel de Bold → Integraciones → Webhooks para recibir
-                  confirmaciones automáticas (<code>SALE_APPROVED</code>,{' '}
-                  <code>SALE_REJECTED</code>, <code>VOID_APPROVED</code>,{' '}
-                  <code>VOID_REJECTED</code>).
-                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard
+                      ?.writeText(boldConfig.webhookUrl)
+                      .then(() => {
+                        setCopiedWebhookUrl(true);
+                        window.setTimeout(() => setCopiedWebhookUrl(false), 2200);
+                      })
+                      .catch(() => {});
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-border-subtle bg-surface hover:bg-surface-secondary text-xs font-semibold text-ink transition-colors cursor-pointer shrink-0 self-start sm:self-center"
+                >
+                  {copiedWebhookUrl ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-700" />
+                      <span className="text-emerald-700">Copiada</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5 text-brand" />
+                      <span>Copiar URL</span>
+                    </>
+                  )}
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard
-                    ?.writeText(boldConfig.webhookUrl)
-                    .then(() => {
-                      setCopiedWebhookUrl(true);
-                      window.setTimeout(() => setCopiedWebhookUrl(false), 2200);
-                    })
-                    .catch(() => {});
-                }}
-                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-border-subtle bg-surface hover:bg-surface-secondary text-xs font-semibold text-ink transition-colors cursor-pointer shrink-0 self-start sm:self-center"
-              >
-                {copiedWebhookUrl ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-emerald-700" />
-                    <span className="text-emerald-700">Copiada</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5 text-brand" />
-                    <span>Copiar URL</span>
-                  </>
-                )}
-              </button>
+
+              {onToggleBoldSandbox && (
+                <div className="pt-3 border-t border-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="text-[11px] text-ink-muted leading-relaxed">
+                    <p className="font-semibold text-ink">Modo pruebas Bold (Sandbox)</p>
+                    <p>
+                      Actívalo al probar con el ambiente de pruebas de Bold (valida la firma{' '}
+                      <code>x-bold-signature</code> con llave vacía <code>&quot;&quot;</code>).
+                      Desactívalo en producción.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={boldConfig.sandboxMode}
+                    disabled={togglingBoldSandbox}
+                    onClick={() => void onToggleBoldSandbox(!boldConfig.sandboxMode)}
+                    className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer shrink-0 disabled:opacity-60 ${
+                      boldConfig.sandboxMode
+                        ? 'border-amber-500 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                        : 'border-border-subtle bg-surface text-ink hover:bg-surface-secondary'
+                    }`}
+                  >
+                    <span>
+                      {togglingBoldSandbox
+                        ? 'Guardando...'
+                        : boldConfig.sandboxMode
+                          ? 'Pruebas activo'
+                          : 'Modo producción'}
+                    </span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -1256,12 +1294,14 @@ export default function AdminPagosSection({
                             {isApproved ? (
                               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700">
                                 <CheckCircle2 className="w-4 h-4 shrink-0" />
-                                <span>Confirmado</span>
+                                <span>Aprobado</span>
                               </span>
                             ) : isRejected ? (
                               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-red-700">
                                 <AlertTriangle className="w-4 h-4 shrink-0" />
-                                <span>{row.status === 'VOIDED' ? 'Anulado' : 'Rechazado'}</span>
+                                <span>
+                                  {row.status === 'VOIDED' ? 'Anulado' : 'Cancelado / Rechazado'}
+                                </span>
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-700">

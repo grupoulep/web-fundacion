@@ -18,6 +18,7 @@ import {
   listAuditLogs,
   listPayments,
   listPublishedPazYSalvos,
+  markPaymentPaidByCedula,
   recordAuditLog,
   togglePaymentPaid,
   updatePazYSalvo,
@@ -28,6 +29,7 @@ import {
   findBoldPaymentByTransactionId,
   listAllBoldPayments,
   listApprovedBoldPaymentsByCedula,
+  listBoldPaymentsByCedula,
   markBoldPaymentFirestoreSynced,
   recordBoldWebhookEvent,
   type BoldPaymentRow,
@@ -1403,8 +1405,22 @@ async function mirrorConfirmedBoldToSupabase(params: {
       }
     }
 
-    // Keep public.payments.is_paid unchanged here; admin confirms final paid status from Panel Admin.
-    supabasePaymentUpdated = false;
+    // When Bold confirms SALE_APPROVED, automatically mark the matched invoice as paid in public.payments
+    if (params.status === 'APPROVED') {
+      const paidRes = await markInvoicePaidInSupabase({
+        invoiceId: resolvedInvoiceId,
+        cedula: resolvedCedula,
+        reference: resolvedReference,
+        amountCop: params.amountCop,
+        updatedBy: params.updatedBy || 'bold-webhook',
+      });
+      supabasePaymentUpdated = paidRes.updated;
+      if (paidRes.matchedInvoiceId) resolvedInvoiceId = paidRes.matchedInvoiceId;
+      if (paidRes.matchedCedula) resolvedCedula = paidRes.matchedCedula;
+      if (paidRes.matchedReference) resolvedReference = paidRes.matchedReference;
+    } else {
+      supabasePaymentUpdated = false;
+    }
 
     const cleanEventType = (params.eventType || 'UNKNOWN').trim().toUpperCase();
     const formattedCop =
@@ -1539,6 +1555,48 @@ function parseBoldWebhookTimestamp(
   return new Date().toISOString();
 }
 
+const BOLD_WEBHOOK_SETTINGS_PATH = path.join(os.tmpdir(), 'ulep-bold-webhook-settings.json');
+let boldSandboxOverrideCache: boolean | null | undefined = undefined;
+
+function readBoldSandboxOverride(): boolean | null {
+  if (boldSandboxOverrideCache !== undefined) return boldSandboxOverrideCache;
+  try {
+    if (fs.existsSync(BOLD_WEBHOOK_SETTINGS_PATH)) {
+      const raw = JSON.parse(fs.readFileSync(BOLD_WEBHOOK_SETTINGS_PATH, 'utf8')) as {
+        sandboxMode?: unknown;
+      };
+      if (typeof raw?.sandboxMode === 'boolean') {
+        boldSandboxOverrideCache = raw.sandboxMode;
+        return boldSandboxOverrideCache;
+      }
+    }
+  } catch {
+    // Ignore corrupt temp settings
+  }
+  boldSandboxOverrideCache = null;
+  return null;
+}
+
+function isBoldSandboxEnabled(): boolean {
+  const override = readBoldSandboxOverride();
+  if (override !== null) return override;
+  return process.env.BOLD_SANDBOX_MODE?.trim().toLowerCase() === 'true';
+}
+
+function setBoldSandboxMode(enabled: boolean): boolean {
+  boldSandboxOverrideCache = Boolean(enabled);
+  try {
+    fs.writeFileSync(
+      BOLD_WEBHOOK_SETTINGS_PATH,
+      JSON.stringify({ sandboxMode: boldSandboxOverrideCache, updatedAt: new Date().toISOString() }),
+      { mode: 0o600 }
+    );
+  } catch (err) {
+    console.warn('[Bold Webhook] Could not persist sandbox settings file:', err);
+  }
+  return boldSandboxOverrideCache;
+}
+
 function getSyncBoldWebhookSecretCandidates(): string[] {
   const candidates = [
     normalizeBoldSecretValue(process.env.BOLD_WEBHOOK_SECRET),
@@ -1669,7 +1727,7 @@ async function startServer() {
 
       // Read secret keys synchronously from process.env (zero external network probes before verifying)
       const secretCandidates = getSyncBoldWebhookSecretCandidates();
-      const sandboxMode = process.env.BOLD_SANDBOX_MODE?.trim().toLowerCase() === 'true';
+      const sandboxMode = isBoldSandboxEnabled();
 
       if (secretCandidates.length === 0 && !sandboxMode) {
         res.status(503).json({
@@ -1857,6 +1915,7 @@ async function startServer() {
         let duplicate = localUpsert.duplicate;
         let sqlSaved = false;
 
+        let sqlRowId: number | null = null;
         if (isSqlConfigured) {
           try {
             const sqlRes = await recordBoldWebhookEvent({
@@ -1877,6 +1936,7 @@ async function startServer() {
               transactionDate,
             });
             sqlSaved = true;
+            sqlRowId = sqlRes.row.id;
             duplicate = sqlRes.duplicate;
             resolvedStatus = sqlRes.row.status;
             resolvedCedula = sqlRes.row.cedula || resolvedCedula;
@@ -1891,7 +1951,7 @@ async function startServer() {
           }
         }
 
-        if (!duplicate || (mappedStatus === 'APPROVED' && !invoiceMarkedPaid)) {
+        if (!duplicate || (resolvedStatus === 'APPROVED' && !invoiceMarkedPaid)) {
           const sbResult = await mirrorConfirmedBoldToSupabase({
             candidates: candidateRefs,
             invoiceId: resolvedInvoiceId,
@@ -1914,6 +1974,18 @@ async function startServer() {
           if (sbResult.cedula) resolvedCedula = sbResult.cedula;
           if (sbResult.reference) resolvedRef = sbResult.reference;
           if (sbResult.supabasePaymentUpdated) invoiceMarkedPaid = true;
+
+          // Also auto-mark SQL payment_queries row as paid when Bold confirms SALE_APPROVED
+          if (resolvedStatus === 'APPROVED' && isSqlConfigured && resolvedCedula) {
+            const sqlPaidRow = await markPaymentPaidByCedula(resolvedCedula, 'bold-webhook');
+            if (sqlPaidRow?.isPaid) {
+              invoiceMarkedPaid = true;
+            }
+          }
+
+          if (invoiceMarkedPaid && sqlRowId !== null && isSqlConfigured) {
+            await markBoldPaymentFirestoreSynced(sqlRowId).catch(() => {});
+          }
 
           // Keep local ledger enriched with any resolved Supabase metadata
           upsertFallbackBoldConfirmation({
@@ -3064,32 +3136,42 @@ async function startServer() {
       await reconcilePendingBoldSessions(pendingForCedula, 3);
     }
 
-    const merged: {
+    type PublicBoldEntry = {
       invoiceId: string;
       reference: string;
       paymentLinkId: string;
       paymentMethod: string;
       amountDisplay: string;
       transactionDate: string;
-    }[] = [];
-    const seen = new Set<string>();
-    const pushUnique = (entry: {
-      invoiceId: string;
-      reference: string;
-      paymentLinkId: string;
-      paymentMethod: string;
-      amountDisplay: string;
-      transactionDate: string;
-    }) => {
+      status: 'APPROVED' | 'PENDING' | 'REJECTED' | 'VOIDED';
+    };
+
+    const approvedList: PublicBoldEntry[] = [];
+    const inProcessList: PublicBoldEntry[] = [];
+    const cancelledList: PublicBoldEntry[] = [];
+    const seenApproved = new Set<string>();
+    const seenInProcess = new Set<string>();
+    const seenCancelled = new Set<string>();
+
+    const pushCategorized = (entry: PublicBoldEntry) => {
       const key = `${entry.invoiceId}|${entry.reference.toLowerCase()}|${entry.paymentLinkId}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      merged.push(entry);
+      if (entry.status === 'APPROVED') {
+        if (seenApproved.has(key)) return;
+        seenApproved.add(key);
+        approvedList.push(entry);
+      } else if (entry.status === 'PENDING') {
+        if (seenInProcess.has(key)) return;
+        seenInProcess.add(key);
+        inProcessList.push(entry);
+      } else if (entry.status === 'REJECTED' || entry.status === 'VOIDED') {
+        if (seenCancelled.has(key)) return;
+        seenCancelled.add(key);
+        cancelledList.push(entry);
+      }
     };
 
     const BOLD_IN_PROCESS_WINDOW_MS = 24 * 60 * 60 * 1000;
     const cutoffMs = Date.now() - BOLD_IN_PROCESS_WINDOW_MS;
-    const cutoffIso = new Date(cutoffMs).toISOString();
     const isFreshWithin24h = (raw?: string | Date | null): boolean => {
       if (!raw) return false;
       if (raw instanceof Date) return !Number.isNaN(raw.getTime()) && raw.getTime() >= cutoffMs;
@@ -3101,36 +3183,47 @@ async function startServer() {
       return Boolean(parsed) && !Number.isNaN(parsed) && parsed >= cutoffMs;
     };
 
-    // 1. SQL rows (if Cloud SQL configured) — only within last 24 hours
+    // 1. SQL rows (if Cloud SQL configured): APPROVED permanently; PENDING / REJECTED / VOIDED within 24h
     if (isSqlConfigured) {
       try {
-        const rows = await listApprovedBoldPaymentsByCedula(cleanCedula);
+        const rows = await listBoldPaymentsByCedula(cleanCedula, 100);
         for (const row of rows) {
-          const ts = row.updatedAt || row.transactionDate;
-          if (!isFreshWithin24h(ts)) continue;
-          pushUnique({
-            invoiceId: row.invoiceId,
-            reference: row.reference,
-            paymentLinkId: row.paymentLinkId,
-            paymentMethod: row.paymentMethod,
-            amountDisplay: row.amountDisplay,
-            transactionDate: row.transactionDate || row.updatedAt.toISOString(),
-          });
+          const st = String(row.status || 'PENDING').toUpperCase();
+          const ts = row.transactionDate || row.updatedAt.toISOString();
+          if (st === 'APPROVED') {
+            pushCategorized({
+              invoiceId: row.invoiceId,
+              reference: row.reference,
+              paymentLinkId: row.paymentLinkId,
+              paymentMethod: row.paymentMethod,
+              amountDisplay: row.amountDisplay,
+              transactionDate: ts,
+              status: 'APPROVED',
+            });
+          } else if ((st === 'PENDING' || st === 'REJECTED' || st === 'VOIDED') && isFreshWithin24h(row.updatedAt || row.transactionDate)) {
+            pushCategorized({
+              invoiceId: row.invoiceId,
+              reference: row.reference,
+              paymentLinkId: row.paymentLinkId,
+              paymentMethod: row.paymentMethod,
+              amountDisplay: row.amountDisplay,
+              transactionDate: row.updatedAt.toISOString(),
+              status: st as 'PENDING' | 'REJECTED' | 'VOIDED',
+            });
+          }
         }
       } catch (error) {
         console.error('Public Bold SQL status lookup failed:', error);
       }
     }
 
-    // 2. Supabase bold_payments rows (PENDING or APPROVED sessions within last 24 hours)
+    // 2. Supabase bold_payments rows
     if (sb) {
       try {
         const sbRes = await fetch(
           `${sb.url}/rest/v1/bold_payments?select=invoice_id,reference,payment_link_id,payment_method,amount_display,transaction_date,updated_at,status&cedula=eq.${encodeURIComponent(
             cleanCedula
-          )}&status=in.(PENDING,APPROVED)&updated_at=gte.${encodeURIComponent(
-            cutoffIso
-          )}&order=updated_at.desc`,
+          )}&order=updated_at.desc&limit=100`,
           {
             headers: {
               apikey: sb.serviceKey,
@@ -3143,16 +3236,29 @@ async function startServer() {
           const sbRows = (await sbRes.json().catch(() => [])) as Record<string, unknown>[];
           if (Array.isArray(sbRows)) {
             for (const row of sbRows) {
+              const st = String(row.status ?? 'PENDING').toUpperCase();
               const effectiveTs = String(row.updated_at || row.transaction_date || '');
-              if (!isFreshWithin24h(effectiveTs)) continue;
-              pushUnique({
-                invoiceId: String(row.invoice_id ?? ''),
-                reference: String(row.reference ?? ''),
-                paymentLinkId: String(row.payment_link_id ?? ''),
-                paymentMethod: String(row.payment_method ?? ''),
-                amountDisplay: String(row.amount_display ?? ''),
-                transactionDate: String(row.updated_at || row.transaction_date || ''),
-              });
+              if (st === 'APPROVED') {
+                pushCategorized({
+                  invoiceId: String(row.invoice_id ?? ''),
+                  reference: String(row.reference ?? ''),
+                  paymentLinkId: String(row.payment_link_id ?? ''),
+                  paymentMethod: String(row.payment_method ?? ''),
+                  amountDisplay: String(row.amount_display ?? ''),
+                  transactionDate: String(row.transaction_date || row.updated_at || ''),
+                  status: 'APPROVED',
+                });
+              } else if ((st === 'PENDING' || st === 'REJECTED' || st === 'VOIDED') && isFreshWithin24h(effectiveTs)) {
+                pushCategorized({
+                  invoiceId: String(row.invoice_id ?? ''),
+                  reference: String(row.reference ?? ''),
+                  paymentLinkId: String(row.payment_link_id ?? ''),
+                  paymentMethod: String(row.payment_method ?? ''),
+                  amountDisplay: String(row.amount_display ?? ''),
+                  transactionDate: effectiveTs,
+                  status: st as 'PENDING' | 'REJECTED' | 'VOIDED',
+                });
+              }
             }
           }
         }
@@ -3161,32 +3267,58 @@ async function startServer() {
       }
     }
 
-    // 3. Server-side fallback ledger (PENDING or APPROVED sessions within last 24 hours)
+    // 3. Server-side fallback ledger
     for (const item of ensureFallbackLedgerLoaded()) {
-      if (
-        item.cedula === cleanCedula &&
-        (item.status === 'PENDING' || item.status === 'APPROVED') &&
-        isFreshWithin24h(item.updatedAt || item.transactionDate || item.createdAt)
-      ) {
-        pushUnique({
+      if (item.cedula !== cleanCedula) continue;
+      const st = String(item.status || 'PENDING').toUpperCase();
+      const effectiveTs = item.updatedAt || item.transactionDate || item.createdAt;
+      if (st === 'APPROVED') {
+        pushCategorized({
           invoiceId: item.invoiceId,
           reference: item.reference,
           paymentLinkId: item.paymentLinkId,
           paymentMethod: item.paymentMethod,
           amountDisplay: item.amountDisplay,
-          transactionDate: item.updatedAt || item.transactionDate || item.createdAt,
+          transactionDate: item.transactionDate || effectiveTs,
+          status: 'APPROVED',
+        });
+      } else if ((st === 'PENDING' || st === 'REJECTED' || st === 'VOIDED') && isFreshWithin24h(effectiveTs)) {
+        pushCategorized({
+          invoiceId: item.invoiceId,
+          reference: item.reference,
+          paymentLinkId: item.paymentLinkId,
+          paymentMethod: item.paymentMethod,
+          amountDisplay: item.amountDisplay,
+          transactionDate: effectiveTs,
+          status: st as 'PENDING' | 'REJECTED' | 'VOIDED',
         });
       }
     }
 
-    res.json({ approved: merged, inProcess: merged });
+    res.json({ approved: approvedList, inProcess: inProcessList, cancelled: cancelledList });
   });
+
+  // ADMIN: Toggle Bold Sandbox (Pruebas) mode for webhook signature validation (empty "" key per Bold docs)
+  app.post(
+    '/api/admin/bold-webhook-settings',
+    requireAdmin,
+    async (req: AuthRequest, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      if (typeof req.body?.sandboxMode !== 'boolean') {
+        res.status(400).json({ error: 'El campo sandboxMode debe ser booleano.' });
+        return;
+      }
+      const nextSandbox = setBoldSandboxMode(req.body.sandboxMode);
+      res.json({ ok: true, sandboxMode: nextSandbox });
+    }
+  );
 
   // ADMIN: List all Bold checkout links & webhook confirmations + webhook endpoint metadata
   app.get('/api/admin/bold-payments', requireAdmin, async (req: AuthRequest, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const publicOrigin = resolvePublicOrigin(req);
     const webhookUrl = publicOrigin ? `${publicOrigin}/api/bold/webhook` : '/api/bold/webhook';
+    const sandboxMode = isBoldSandboxEnabled();
     const config = {
       apiKeyConfigured: Boolean(
         (process.env.BOLD_API_KEY || process.env.VITE_BOLD_API_KEY)?.trim()
@@ -3194,9 +3326,9 @@ async function startServer() {
       webhookSecretConfigured: Boolean(
         process.env.BOLD_WEBHOOK_SECRET?.trim() ||
           process.env.BOLD_SECRET_KEY?.trim() ||
-          process.env.BOLD_SANDBOX_MODE?.trim().toLowerCase() === 'true'
+          sandboxMode
       ),
-      sandboxMode: process.env.BOLD_SANDBOX_MODE?.trim().toLowerCase() === 'true',
+      sandboxMode,
       webhookUrl,
     };
 

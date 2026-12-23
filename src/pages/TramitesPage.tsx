@@ -191,7 +191,9 @@ function PublicConsultaPagosPanel({
   const [errorMsg, setErrorMsg] = useState('');
   const [searchedCedula, setSearchedCedula] = useState<string | null>(null);
   const [results, setResults] = useState<PaymentRecord[]>([]);
+  const [boldApprovedList, setBoldApprovedList] = useState<BoldApprovedRecord[]>([]);
   const [boldInProcessList, setBoldInProcessList] = useState<BoldApprovedRecord[]>([]);
+  const [boldCancelledList, setBoldCancelledList] = useState<BoldApprovedRecord[]>([]);
   const [localInProcess, setLocalInProcess] = useState<LocalInProcessEntry[]>(() =>
     readLocalInProcessEntries()
   );
@@ -283,29 +285,39 @@ function PublicConsultaPagosPanel({
     });
     setBoldReturnNotice({
       tone: 'info',
-      text: 'Tu pago está en proceso. Se verá reflejado dentro de 24 horas hábiles.',
+      text: 'Tu pago quedó en espera de confirmación de Bold. En cuanto se reciba el webhook pasará automáticamente a aprobado.',
     });
   };
 
-  const findBoldInProcess = (invoice: PaymentRecord): BoldApprovedRecord | undefined => {
+  const matchesBoldEntry = (invoice: PaymentRecord, entry: BoldApprovedRecord): boolean => {
+    if (entry.invoiceId && entry.invoiceId === invoice.id) return true;
     const refLower = invoice.reference.trim().toLowerCase();
+    const entryRefLower = entry.reference.trim().toLowerCase();
+    if (entryRefLower && entryRefLower === refLower) return true;
     const refSlug = normalizeRefSlug(invoice.reference);
-    return boldInProcessList.find((entry) => {
-      if (!isWithin24Hours(entry.transactionDate, nowMs)) return false;
-      if (entry.invoiceId && entry.invoiceId === invoice.id) return true;
-      const entryRefLower = entry.reference.trim().toLowerCase();
-      if (entryRefLower && entryRefLower === refLower) return true;
-      const entryRefSlug = normalizeRefSlug(entry.reference);
-      if (refSlug && entryRefSlug && (entryRefSlug === refSlug || refSlug.startsWith(entryRefSlug))) {
-        return true;
-      }
-      if (refSlug && entry.paymentLinkId) {
-        const linkLower = entry.paymentLinkId.toLowerCase();
-        if (linkLower.includes(`-${refSlug}-`)) return true;
-      }
-      return false;
-    });
+    const entryRefSlug = normalizeRefSlug(entry.reference);
+    if (refSlug && entryRefSlug && (entryRefSlug === refSlug || refSlug.startsWith(entryRefSlug))) {
+      return true;
+    }
+    if (refSlug && entry.paymentLinkId) {
+      const linkLower = entry.paymentLinkId.toLowerCase();
+      if (linkLower.includes(`-${refSlug}-`)) return true;
+    }
+    return false;
   };
+
+  const findBoldApproved = (invoice: PaymentRecord): BoldApprovedRecord | undefined =>
+    boldApprovedList.find((entry) => matchesBoldEntry(invoice, entry));
+
+  const findBoldInProcess = (invoice: PaymentRecord): BoldApprovedRecord | undefined =>
+    boldInProcessList.find(
+      (entry) => isWithin24Hours(entry.transactionDate, nowMs) && matchesBoldEntry(invoice, entry)
+    );
+
+  const findBoldCancelled = (invoice: PaymentRecord): BoldApprovedRecord | undefined =>
+    boldCancelledList.find(
+      (entry) => isWithin24Hours(entry.transactionDate, nowMs) && matchesBoldEntry(invoice, entry)
+    );
 
   const isLocalInProcess = (invoice: PaymentRecord): boolean => {
     const refLower = invoice.reference.trim().toLowerCase();
@@ -320,16 +332,63 @@ function PublicConsultaPagosPanel({
     });
   };
 
+  const fetchPublicBoldStatus = async (
+    cleanCedula: string
+  ): Promise<{
+    approved: BoldApprovedRecord[];
+    inProcess: BoldApprovedRecord[];
+    cancelled: BoldApprovedRecord[];
+  }> => {
+    try {
+      const res = await fetch(
+        resolveApiUrl(`/api/public/bold-status/${encodeURIComponent(cleanCedula)}`),
+        { cache: 'no-store' }
+      );
+      if (!res.ok) return { approved: [], inProcess: [], cancelled: [] };
+      const ct = res.headers.get('content-type') || '';
+      if (!ct.toLowerCase().includes('application/json')) {
+        return { approved: [], inProcess: [], cancelled: [] };
+      }
+      const json = (await res.json()) as {
+        approved?: BoldApprovedRecord[];
+        inProcess?: BoldApprovedRecord[];
+        cancelled?: BoldApprovedRecord[];
+      };
+      return {
+        approved: Array.isArray(json.approved) ? json.approved : [],
+        inProcess: Array.isArray(json.inProcess) ? json.inProcess : [],
+        cancelled: Array.isArray(json.cancelled) ? json.cancelled : [],
+      };
+    } catch {
+      return { approved: [], inProcess: [], cancelled: [] };
+    }
+  };
+
+  const dedupeBoldRecords = (list: BoldApprovedRecord[]): BoldApprovedRecord[] => {
+    const out: BoldApprovedRecord[] = [];
+    const seen = new Set<string>();
+    for (const item of list) {
+      const key = `${item.invoiceId}|${item.reference.toLowerCase()}|${item.paymentLinkId}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(item);
+      }
+    }
+    return out;
+  };
+
   const runLookup = async (
     cleanCedula: string,
     autoExpandRef?: string,
-    extraInProcess?: BoldApprovedRecord | null
+    extraApproved?: BoldApprovedRecord | null
   ) => {
     setErrorMsg('');
     setLoading(true);
     setSearchedCedula(cleanCedula);
     setResults([]);
+    setBoldApprovedList([]);
     setBoldInProcessList([]);
+    setBoldCancelledList([]);
     setSelectedInvoiceId(null);
     setPayErrorByInvoice({});
     setReadyCheckoutLinks({});
@@ -337,25 +396,7 @@ function PublicConsultaPagosPanel({
     try {
       const [payments, boldStatusApi, boldStatusSupabase, liveBillingSettings] = await Promise.all([
         getPublicPaymentsByCedulaFromFirestore(cleanCedula),
-        fetch(resolveApiUrl(`/api/public/bold-status/${encodeURIComponent(cleanCedula)}`), {
-          cache: 'no-store',
-        })
-          .then(async (res) => {
-            if (!res.ok) return [] as BoldApprovedRecord[];
-            const ct = res.headers.get('content-type') || '';
-            if (!ct.toLowerCase().includes('application/json')) return [] as BoldApprovedRecord[];
-            const json = (await res.json()) as {
-              inProcess?: BoldApprovedRecord[];
-              approved?: BoldApprovedRecord[];
-            };
-            const list = Array.isArray(json.inProcess)
-              ? json.inProcess
-              : Array.isArray(json.approved)
-                ? json.approved
-                : [];
-            return list;
-          })
-          .catch(() => [] as BoldApprovedRecord[]),
+        fetchPublicBoldStatus(cleanCedula),
         isSupabaseConfigured
           ? getPublicApprovedBoldPaymentsByCedulaFromSupabase(cleanCedula).catch(
               () => [] as BoldApprovedRecord[]
@@ -364,22 +405,32 @@ function PublicConsultaPagosPanel({
         getBillingSettingsFromFirestore().catch(() => ({ ...DEFAULT_BILLING_SETTINGS })),
       ]);
 
-      const mergedInProcess: BoldApprovedRecord[] = [];
-      const seenKeys = new Set<string>();
-      for (const item of [
-        ...boldStatusApi,
+      const mergedApproved = dedupeBoldRecords([
+        ...boldStatusApi.approved,
         ...boldStatusSupabase,
-        ...(extraInProcess ? [extraInProcess] : []),
-      ]) {
-        const key = `${item.invoiceId}|${item.reference.toLowerCase()}|${item.paymentLinkId}`;
-        if (!seenKeys.has(key)) {
-          seenKeys.add(key);
-          mergedInProcess.push(item);
+        ...(extraApproved ? [extraApproved] : []),
+      ]);
+      const mergedInProcess = dedupeBoldRecords(boldStatusApi.inProcess);
+      const mergedCancelled = dedupeBoldRecords(boldStatusApi.cancelled);
+
+      // Clear stale local "En espera" entries if Bold already confirmed approval or cancellation
+      for (const inv of payments) {
+        const isNowApproved = inv.isPaid || mergedApproved.some((e) => matchesBoldEntry(inv, e));
+        const hasPending = mergedInProcess.some((e) => matchesBoldEntry(inv, e));
+        const hasCancelled = mergedCancelled.some((e) => matchesBoldEntry(inv, e));
+        if (isNowApproved || (hasCancelled && !hasPending)) {
+          clearLocalInProcess({
+            invoiceId: inv.id,
+            cedula: inv.cedula,
+            reference: inv.reference,
+          });
         }
       }
 
       setResults(payments);
+      setBoldApprovedList(mergedApproved);
       setBoldInProcessList(mergedInProcess);
+      setBoldCancelledList(mergedCancelled);
       setBillingSettings(liveBillingSettings);
 
       if (autoExpandRef) {
@@ -403,6 +454,70 @@ function PublicConsultaPagosPanel({
     }
   };
 
+  // Gently poll Bold webhook status while any displayed invoice is waiting ("En espera")
+  const hasAnyWaitingInvoice = results.some((item) => {
+    if (item.isPaid || findBoldApproved(item)) return false;
+    if (findBoldInProcess(item)) return true;
+    return isLocalInProcess(item) && !findBoldCancelled(item);
+  });
+
+  useEffect(() => {
+    if (!searchedCedula || loading || !hasAnyWaitingInvoice) return;
+    let active = true;
+    let ticks = 0;
+    const MAX_TICKS = 36; // ~3 minutes of automatic webhook refresh
+
+    const timer = window.setInterval(async () => {
+      if (!active) return;
+      ticks += 1;
+      if (ticks > MAX_TICKS) {
+        window.clearInterval(timer);
+        return;
+      }
+      const [apiStatus, sbApproved] = await Promise.all([
+        fetchPublicBoldStatus(searchedCedula),
+        isSupabaseConfigured
+          ? getPublicApprovedBoldPaymentsByCedulaFromSupabase(searchedCedula).catch(
+              () => [] as BoldApprovedRecord[]
+            )
+          : Promise.resolve([] as BoldApprovedRecord[]),
+      ]);
+      if (!active) return;
+
+      const nextApproved = dedupeBoldRecords([...apiStatus.approved, ...sbApproved]);
+      const nextInProcess = dedupeBoldRecords(apiStatus.inProcess);
+      const nextCancelled = dedupeBoldRecords(apiStatus.cancelled);
+
+      setBoldApprovedList(nextApproved);
+      setBoldInProcessList(nextInProcess);
+      setBoldCancelledList(nextCancelled);
+
+      for (const inv of results) {
+        const nowApproved = inv.isPaid || nextApproved.some((e) => matchesBoldEntry(inv, e));
+        const nowPending = nextInProcess.some((e) => matchesBoldEntry(inv, e));
+        const nowCancelled = nextCancelled.some((e) => matchesBoldEntry(inv, e));
+        if (nowApproved) {
+          clearLocalInProcess({ invoiceId: inv.id, cedula: inv.cedula, reference: inv.reference });
+          setBoldReturnNotice({
+            tone: 'ok',
+            text: `¡Pago aprobado! La factura ${inv.reference} fue confirmada automáticamente por Bold.`,
+          });
+        } else if (nowCancelled && !nowPending) {
+          clearLocalInProcess({ invoiceId: inv.id, cedula: inv.cedula, reference: inv.reference });
+          setBoldReturnNotice({
+            tone: 'err',
+            text: `El pago en Bold para la factura ${inv.reference} fue cancelado o rechazado. Puedes intentarlo nuevamente.`,
+          });
+        }
+      }
+    }, 5000);
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [searchedCedula, loading, hasAnyWaitingInvoice, results]);
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const boldOrderId = (params.get('bold-order-id') || '').trim();
@@ -424,16 +539,26 @@ function PublicConsultaPagosPanel({
       normalized === 'rejected' ||
       normalized === 'failed' ||
       normalized === 'voided' ||
-      normalized === 'expired';
+      normalized === 'expired' ||
+      normalized === 'cancelled' ||
+      normalized === 'canceled';
 
     const applyStatusBanner = (normalized: string) => {
-      if (isRejectedStatus(normalized)) {
+      if (normalized === 'approved' || normalized === 'paid') {
+        if (resolvedCedula || resolvedRef) {
+          clearLocalInProcess({ cedula: resolvedCedula, reference: resolvedRef });
+        }
+        setBoldReturnNotice({
+          tone: 'ok',
+          text: '¡Pago aprobado! Tu factura fue confirmada exitosamente por Bold.',
+        });
+      } else if (isRejectedStatus(normalized)) {
         if (resolvedCedula || resolvedRef) {
           clearLocalInProcess({ cedula: resolvedCedula, reference: resolvedRef });
         }
         setBoldReturnNotice({
           tone: 'err',
-          text: 'El pago en Bold fue rechazado o no se pudo completar. Puedes intentarlo nuevamente desde tu ticket.',
+          text: 'El pago en Bold fue cancelado o rechazado. Puedes intentarlo nuevamente desde tu ticket.',
         });
       } else {
         if (resolvedCedula || resolvedRef) {
@@ -441,12 +566,13 @@ function PublicConsultaPagosPanel({
         }
         setBoldReturnNotice({
           tone: 'info',
-          text: 'Tu pago está en proceso. Se verá reflejado dentro de 24 horas hábiles.',
+          text: 'Tu pago quedó en espera de confirmación del webhook de Bold. En cuanto se apruebe pasará automáticamente a aprobado.',
         });
       }
     };
 
-    applyStatusBanner(txStatus);
+    // Only treat redirect query param as rejected/waiting initially; approval MUST come from server webhook/API
+    applyStatusBanner(txStatus === 'approved' ? 'processing' : txStatus);
     window.history.replaceState(null, '', `${window.location.pathname}#consulta-pagos`);
 
     let cancelled = false;
@@ -503,12 +629,7 @@ function PublicConsultaPagosPanel({
               },
             };
           }
-          if (
-            lowerStatus === 'rejected' ||
-            lowerStatus === 'failed' ||
-            lowerStatus === 'voided' ||
-            lowerStatus === 'expired'
-          ) {
+          if (isRejectedStatus(lowerStatus)) {
             return { terminal: true, verifiedEntry: null };
           }
         }
@@ -529,7 +650,7 @@ function PublicConsultaPagosPanel({
 
       // Bold's payment-voucher API and webhook can take a few seconds to propagate after redirect
       if (!first.terminal && boldOrderId) {
-        const retryDelaysMs = [3500, 6000, 10000, 15000];
+        const retryDelaysMs = [3000, 5000, 8000, 12000];
         for (const delay of retryDelaysMs) {
           await new Promise((r) => window.setTimeout(r, delay));
           if (cancelled) return;
@@ -710,10 +831,13 @@ function PublicConsultaPagosPanel({
               <div className="space-y-3.5">
                 {results.map((item) => {
                   const isSelected = selectedInvoiceId === item.id;
+                  const boldApprovedMatch = findBoldApproved(item);
                   const boldMatch = findBoldInProcess(item);
-                  const effectiveIsPaid = item.isPaid;
+                  const boldCancelledMatch = findBoldCancelled(item);
+                  const effectiveIsPaid = item.isPaid || Boolean(boldApprovedMatch);
                   const isInProcess =
-                    !effectiveIsPaid && (Boolean(boldMatch) || isLocalInProcess(item));
+                    !effectiveIsPaid &&
+                    (Boolean(boldMatch) || (isLocalInProcess(item) && !boldCancelledMatch));
                   const overdue =
                     !effectiveIsPaid &&
                     !isInProcess &&
@@ -727,7 +851,7 @@ function PublicConsultaPagosPanel({
                     item.amount,
                     effectiveIsPaid,
                     billingSettings,
-                    effectiveIsPaid ? boldMatch?.amountDisplay : undefined
+                    effectiveIsPaid ? boldApprovedMatch?.amountDisplay : undefined
                   );
                   const effectiveInvoice: PaymentRecord = {
                     ...item,
@@ -798,9 +922,9 @@ function PublicConsultaPagosPanel({
                                 }`}
                               >
                                 {effectiveIsPaid
-                                  ? 'Pagado'
+                                  ? 'Aprobado · Pagado'
                                   : isInProcess
-                                    ? 'En proceso (24 horas hábiles)'
+                                    ? 'En espera (confirmación Bold)'
                                     : overdue
                                       ? 'En mora'
                                       : 'Pendiente'}
@@ -862,7 +986,7 @@ function PublicConsultaPagosPanel({
                                         : 'text-red-600/[0.14]'
                                     }`}
                                   >
-                                    {isInProcess ? 'EN PROCESO' : 'NO PAGO'}
+                                    {isInProcess ? 'EN ESPERA' : 'NO PAGO'}
                                   </span>
                                 </div>
                               </div>
@@ -930,9 +1054,9 @@ function PublicConsultaPagosPanel({
                                   }
                                 >
                                   {effectiveIsPaid
-                                    ? 'Pagado'
+                                    ? 'Aprobado · Pagado'
                                     : isInProcess
-                                      ? 'En proceso'
+                                      ? 'En espera'
                                       : overdue
                                         ? 'En mora'
                                         : 'Pendiente de pago'}
@@ -947,7 +1071,9 @@ function PublicConsultaPagosPanel({
                                 <span className="font-medium text-ink tabular-nums text-right">
                                   {formatReceiptDateTime(
                                     effectiveIsPaid
-                                      ? boldMatch?.transactionDate || item.updatedAt || item.createdAt
+                                      ? boldApprovedMatch?.transactionDate ||
+                                          item.updatedAt ||
+                                          item.createdAt
                                       : item.createdAt || item.updatedAt
                                   )}
                                 </span>
@@ -976,12 +1102,27 @@ function PublicConsultaPagosPanel({
                                 </span>
                               </div>
 
+                              {effectiveIsPaid && boldApprovedMatch && (
+                                <div className="flex items-baseline justify-between gap-4 pt-1">
+                                  <span className="text-xs text-ink-muted shrink-0">Pago Bold</span>
+                                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 text-right">
+                                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                    <span>
+                                      Aprobado
+                                      {boldApprovedMatch.paymentMethod
+                                        ? ` · ${boldApprovedMatch.paymentMethod}`
+                                        : ''}
+                                    </span>
+                                  </span>
+                                </div>
+                              )}
+
                               {isInProcess && (
                                 <div className="flex items-baseline justify-between gap-4 pt-1">
                                   <span className="text-xs text-ink-muted shrink-0">Pago Bold</span>
                                   <span className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 text-right">
                                     <Clock className="w-3.5 h-3.5 shrink-0" />
-                                    <span>En proceso · 24 horas hábiles</span>
+                                    <span>En espera · Confirmación Bold</span>
                                   </span>
                                 </div>
                               )}
@@ -1068,10 +1209,10 @@ function PublicConsultaPagosPanel({
                             <div className="relative z-20 px-4 sm:px-6 py-4 bg-surface-secondary/50 border-t border-dashed border-border-subtle space-y-3">
                               {isInProcess && (
                                 <div className="rounded-2xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-center space-y-1 text-xs text-sky-900">
-                                  <p className="font-bold text-sky-800">Pago en proceso</p>
+                                  <p className="font-bold text-sky-800">Pago en espera</p>
                                   <p>
-                                    Tu pago se encuentra en proceso y se verá reflejado dentro de 24
-                                    horas hábiles.
+                                    Esperando confirmación del webhook de Bold. Al aprobarse pasará
+                                    automáticamente a aprobado.
                                   </p>
                                   {!boldMatch && (
                                     <button
@@ -1086,7 +1227,7 @@ function PublicConsultaPagosPanel({
                                       }}
                                       className="inline-block pt-0.5 text-[11px] font-semibold text-sky-700 hover:text-sky-900 underline underline-offset-2 cursor-pointer"
                                     >
-                                      ¿No completaste el pago? Intentar nuevamente
+                                      ¿Cancelaste el pago? Intentar nuevamente
                                     </button>
                                   )}
                                 </div>

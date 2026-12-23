@@ -178,6 +178,28 @@ export async function togglePaymentPaid(cedula: string, updatedBy: string) {
   }
 }
 
+export async function markPaymentPaidByCedula(cedula: string, updatedBy: string) {
+  try {
+    const existing = await getPaymentByCedula(cedula);
+    if (!existing || existing.isPaid) return existing;
+
+    const rows = await db
+      .update(paymentQueries)
+      .set({
+        isPaid: true,
+        updatedBy: (updatedBy || 'bold-webhook').slice(0, 120),
+        updatedAt: new Date(),
+      })
+      .where(eq(paymentQueries.cedula, cedula))
+      .returning();
+
+    return rows[0] ?? existing;
+  } catch (error) {
+    console.error('Database mutation failed (markPaymentPaidByCedula):', error);
+    return null;
+  }
+}
+
 export async function deletePaymentByCedula(cedula: string) {
   try {
     const rows = await db
