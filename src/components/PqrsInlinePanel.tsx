@@ -141,7 +141,7 @@ export default function PqrsInlinePanel() {
                 <strong className="font-semibold text-ink">
                   {submittedRecord.pqrsType}
                 </strong>{' '}
-                al equipo de atención de Fundación ULEP. Recibirás respuesta en el correo{' '}
+                al equipo de atención de La Fundación ULEP. Recibirás respuesta en el correo{' '}
                 <span className="font-medium text-brand">{submittedRecord.email}</span>{' '}
                 dentro de los términos legales vigentes.
               </p>
@@ -360,7 +360,7 @@ export default function PqrsInlinePanel() {
                 >
                   Política de Privacidad y Tratamiento de Datos Personales
                 </a>{' '}
-                de FUNDACIÓN ULEP.
+                de La Fundación ULEP.
               </span>
             </label>
 

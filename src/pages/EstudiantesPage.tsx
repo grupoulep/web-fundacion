@@ -243,15 +243,15 @@ export default function EstudiantesPage() {
     <SiteLayout>
       <main className="w-full flex-1 bg-surface-secondary">
         {/* Courses Intro Header */}
-        <section className="relative overflow-hidden w-full bg-surface border-b border-border-subtle py-10 sm:py-16">
+        <section className="relative overflow-hidden w-full bg-surface border-b border-border-subtle py-9 sm:py-16">
           <img
             src={withBase(media.patternBg)}
             alt=""
             aria-hidden="true"
             className="pointer-events-none select-none hidden sm:block absolute right-0 top-1/2 -translate-y-1/2 h-[120%] w-auto max-w-none object-contain -scale-x-100 opacity-[0.1] mix-blend-multiply"
           />
-          <div className="relative z-10 max-w-4xl mx-auto px-4 sm:px-8 text-center">
-            <h1 className="text-2xl sm:text-4xl lg:text-[2.65rem] font-extrabold text-ink tracking-tight leading-tight text-balance">
+          <div className="relative z-10 max-w-4xl mx-auto px-5 sm:px-8 text-center">
+            <h1 className="text-[1.625rem] leading-[1.18] sm:text-4xl lg:text-[2.65rem] font-extrabold text-ink tracking-tight text-balance">
               Formación práctica para{' '}
               <span className="text-brand underline decoration-brand/30 decoration-[3px] sm:decoration-4 underline-offset-4">
                 impulsar tus ideas
@@ -260,9 +260,9 @@ export default function EstudiantesPage() {
             </h1>
             <div
               aria-hidden="true"
-              className="w-14 sm:w-16 h-1 rounded-full bg-brand-gradient mx-auto mt-3.5 sm:mt-4"
+              className="w-12 sm:w-16 h-1 rounded-full bg-brand-gradient mx-auto mt-3 sm:mt-4"
             />
-            <p className="text-sm sm:text-lg text-ink-muted mt-4 sm:mt-5 leading-relaxed max-w-2xl mx-auto">
+            <p className="text-[15px] sm:text-base lg:text-[1.0625rem] text-ink-muted mt-3.5 sm:mt-5 leading-relaxed max-w-2xl mx-auto">
               Nuestros cursos están diseñados para brindarte herramientas prácticas de
               emprendimiento, gestión y creación de negocio desde cero. Aprende paso a paso,
               convierte tus ideas en proyectos sostenibles y fortalece tus capacidades para crecer
@@ -274,7 +274,7 @@ export default function EstudiantesPage() {
         {/* Courses Panel (2-per-row Cards + Simple Search + Checkbox Filter Dropdown) */}
         <section
           id="cursos"
-          className="scroll-mt-20 sm:scroll-mt-24 relative overflow-hidden w-full bg-surface-secondary py-10 sm:py-16"
+          className="scroll-mt-18 sm:scroll-mt-24 relative overflow-hidden w-full bg-surface-secondary py-9 sm:py-16"
         >
           <img
             src={withBase(media.patternBg)}
@@ -282,11 +282,11 @@ export default function EstudiantesPage() {
             aria-hidden="true"
             className="pointer-events-none select-none hidden md:block absolute left-0 top-0 h-[540px] w-auto max-w-none object-contain opacity-[0.1] mix-blend-multiply"
           />
-          <div className="relative z-10 max-w-4xl mx-auto px-4 sm:px-8">
+          <div className="relative z-10 max-w-4xl mx-auto px-5 sm:px-8">
             {/* Header + Search & Filter Controls */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 sm:gap-5 mb-7 sm:mb-10">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 sm:gap-5 mb-6 sm:mb-10">
               <div className="text-center md:text-left">
-                <h2 className="text-2xl sm:text-4xl font-extrabold text-ink tracking-tight">
+                <h2 className="text-[1.375rem] leading-[1.22] sm:text-3xl lg:text-[2.125rem] font-extrabold text-ink tracking-tight">
                   Cursos{' '}
                   <span className="text-brand underline decoration-brand/30 decoration-[3px] sm:decoration-4 underline-offset-4">
                     Disponibles
@@ -411,7 +411,7 @@ export default function EstudiantesPage() {
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-3 sm:gap-7">
+              <div className="grid grid-cols-2 gap-3.5 sm:gap-7">
                 {filteredCourses.map((course) => (
                   <article
                     key={course.id}
@@ -452,14 +452,14 @@ export default function EstudiantesPage() {
                     </div>
 
                     {/* Course Name + Inscribirme Button */}
-                    <div className="p-3 sm:p-5 flex flex-col flex-1 justify-between gap-3 sm:gap-4">
-                      <h2 className="text-[13px] sm:text-lg font-bold text-ink leading-snug">
+                    <div className="p-3 sm:p-5 flex flex-col flex-1 justify-between gap-2.5 sm:gap-4">
+                      <h3 className="text-[13.5px] sm:text-[17px] font-bold text-ink leading-snug">
                         {course.name}
-                      </h2>
+                      </h3>
                       <button
                         type="button"
                         onClick={() => openEnrollModal(course)}
-                        className="w-full min-h-[40px] sm:min-h-[44px] py-2 sm:py-2.5 px-3 sm:px-4 rounded-lg bg-brand hover:bg-brand-hover text-on-brand text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
+                        className="w-full min-h-[40px] sm:min-h-[44px] py-2 sm:py-2.5 px-3 sm:px-4 rounded-lg bg-brand hover:bg-brand-hover text-on-brand text-[13px] sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
                       >
                         Inscribirme
                       </button>
@@ -622,7 +622,7 @@ export default function EstudiantesPage() {
                   <input
                     type="hidden"
                     name="_subject"
-                    value={`Nueva inscripción al curso: ${enrollingCourse.name} - Fundación ULEP`}
+                    value={`Nueva inscripción al curso: ${enrollingCourse.name} - La Fundación ULEP`}
                   />
                   <input type="hidden" name="_template" value="table" />
                   <input

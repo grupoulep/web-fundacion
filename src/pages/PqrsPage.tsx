@@ -128,19 +128,19 @@ export default function PqrsPage() {
             aria-hidden="true"
             className="pointer-events-none select-none hidden sm:block absolute right-0 top-1/2 -translate-y-1/2 h-[125%] w-auto max-w-none object-contain -scale-x-100 opacity-[0.18] mix-blend-multiply"
           />
-          <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-8 py-10 sm:py-18">
+          <div className="relative z-10 max-w-6xl mx-auto px-5 sm:px-8 py-9 sm:py-16">
             <div className="max-w-3xl">
-              <h1 className="text-[1.75rem] sm:text-5xl font-extrabold text-brand-dark tracking-tight leading-tight text-balance">
+              <h1 className="text-[1.625rem] leading-[1.18] sm:text-4xl lg:text-[2.75rem] font-extrabold text-brand-dark tracking-tight text-balance">
                 Sistema de{' '}
-                <span className="text-brand underline decoration-brand decoration-4 underline-offset-4">
+                <span className="text-brand underline decoration-brand decoration-[3px] sm:decoration-4 underline-offset-4">
                   PQRS
                 </span>
               </h1>
               <div
                 aria-hidden="true"
-                className="w-16 h-1 rounded-full bg-brand-gradient mt-3 sm:mt-4"
+                className="w-12 sm:w-16 h-1 rounded-full bg-brand-gradient mt-3 sm:mt-4"
               />
-              <p className="text-sm sm:text-lg text-ink-muted mt-3.5 sm:mt-4 leading-relaxed max-w-2xl">
+              <p className="text-[15px] sm:text-base lg:text-[1.0625rem] text-ink-muted mt-3.5 sm:mt-4 leading-relaxed max-w-2xl">
                 Radica tus peticiones, quejas, reclamos, sugerencias o felicitaciones de forma
                 formal a través de nuestros canales oficiales.
               </p>
@@ -151,11 +151,11 @@ export default function PqrsPage() {
         {/* Section 1: Radicar Solicitud PQRS Form */}
         <section
           id="radicar-solicitud"
-          className="scroll-mt-24 max-w-6xl mx-auto px-4 sm:px-8 py-10 sm:py-18"
+          className="scroll-mt-18 sm:scroll-mt-24 max-w-6xl mx-auto px-5 sm:px-8 py-9 sm:py-16"
         >
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 lg:gap-10 items-start">
             {/* Main Form Column */}
-            <div className="lg:col-span-8 bg-surface rounded-2xl border border-border-subtle p-4 sm:p-9">
+            <div className="lg:col-span-8 bg-surface rounded-2xl border border-border-subtle p-5 sm:p-9">
               {submittedRecord ? (
                 <div className="py-6 sm:py-8 space-y-5 text-center">
                   <div className="w-12 h-12 rounded-xl bg-surface-secondary border border-border-subtle text-brand flex items-center justify-center mx-auto">
@@ -177,7 +177,7 @@ export default function PqrsPage() {
                       <strong className="font-semibold text-ink">
                         {submittedRecord.pqrsType}
                       </strong>{' '}
-                      al equipo de atención de Fundación ULEP. Recibirás respuesta en el correo{' '}
+                      al equipo de atención de La Fundación ULEP. Recibirás respuesta en el correo{' '}
                       <span className="font-medium text-brand break-all">{submittedRecord.email}</span>{' '}
                       dentro de los términos legales vigentes.
                     </p>
@@ -397,7 +397,7 @@ export default function PqrsPage() {
                       >
                         Política de Privacidad y Tratamiento de Datos Personales
                       </a>{' '}
-                      de FUNDACIÓN ULEP.
+                      de La Fundación ULEP.
                     </span>
                   </label>
 

@@ -32,3 +32,6 @@
 16. **Public PII Scrape on PQRS & Empresa (`pqrs_submissions`, `empresa_submissions`)**: Unauthenticated or non-admin `list`/`get` attempting to read submitted citizen emails/phones or company contacts.
 17. **PQRS State Shortcutting on Create (`pqrs_submissions`)**: Public `create` attempting to submit `status: "HECHO"` or forged `createdAt` timestamp to manipulate the 15-day countdown.
 18. **Cross-Cédula Mismatch on `paz_y_salvo_queries`**: Admin `create` on `/paz_y_salvo_queries/1061700001/items/ps-1` with `cedula: "9999999999"`.
+19. **Public Enumeration of `chat_sessions`**: Unauthenticated `list` on `/chat_sessions` attempting to view other visitors' conversations (restricted strictly to verified Modo Empresa admin).
+20. **Company Reply Spoofing on `chat_sessions/{sessionId}/messages`**: Unauthenticated visitor attempting `create` with `sender: "company"` must be denied (`isAdmin()` required for company messages).
+21. **Closed Chat Injection & Status Tampering**: Unauthenticated visitor attempting to post a message to a `CLOSED` chat session or tamper with `status` / `visitorName` on `/chat_sessions/{sessionId}` must be denied.

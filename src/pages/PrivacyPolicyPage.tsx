@@ -5,22 +5,22 @@ export default function PrivacyPolicyPage() {
   return (
     <SiteLayout>
       <main className="w-full flex-1 bg-surface">
-        <article className="max-w-4xl mx-auto px-4 sm:px-10 py-10 sm:py-20 text-ink">
+        <article className="max-w-4xl mx-auto px-5 sm:px-10 py-9 sm:py-18 text-ink">
           {/* Document Header */}
           <header className="pb-6 sm:pb-8 border-b border-border-subtle mb-7 sm:mb-10">
-            <p className="text-xs sm:text-sm font-semibold text-brand tracking-wide mb-2 sm:mb-3">
-              FUNDACIÓN ULEP
+            <p className="text-[12px] sm:text-sm font-semibold text-brand tracking-wide mb-2 sm:mb-3">
+              LA FUNDACIÓN ULEP
             </p>
-            <h1 className="text-xl sm:text-4xl font-extrabold text-brand-dark tracking-tight leading-tight text-balance">
+            <h1 className="text-[1.45rem] leading-[1.2] sm:text-4xl font-extrabold text-brand-dark tracking-tight text-balance">
               POLÍTICA INTEGRAL DE PRIVACIDAD Y TRATAMIENTO DE DATOS PERSONALES
             </h1>
-            <p className="text-xs sm:text-sm text-ink-muted mt-3 sm:mt-4">
+            <p className="text-[13px] sm:text-sm text-ink-muted mt-3 sm:mt-4">
               Fecha de última actualización: 21 de diciembre de 2026
             </p>
           </header>
 
           {/* Document Body */}
-          <div className="space-y-8 sm:space-y-10 text-sm sm:text-base leading-relaxed text-ink-muted">
+          <div className="space-y-7 sm:space-y-10 text-[14.5px] sm:text-base leading-[1.68] text-ink-muted">
             {/* Section 1 */}
             <section className="space-y-4">
               <h2 className="text-lg sm:text-xl font-bold text-brand-dark">
@@ -35,7 +35,7 @@ export default function PrivacyPolicyPage() {
               </p>
               <ul className="space-y-2 list-disc pl-6 marker:text-brand">
                 <li>
-                  <strong className="font-semibold text-ink">Razón Social:</strong> FUNDACIÓN ULEP
+                  <strong className="font-semibold text-ink">Razón Social:</strong> LA FUNDACIÓN ULEP
                 </li>
                 <li>
                   <strong className="font-semibold text-ink">Naturaleza Jurídica:</strong> Entidad
@@ -89,7 +89,7 @@ export default function PrivacyPolicyPage() {
                 </li>
               </ul>
               <p>
-                FUNDACIÓN ULEP asume de manera directa y exclusiva la responsabilidad sobre las
+                LA FUNDACIÓN ULEP asume de manera directa y exclusiva la responsabilidad sobre las
                 decisiones relativas a las bases de datos y al tratamiento de la información
                 personal bajo su custodia, garantizando que toda operación de recolección,
                 almacenamiento, uso, circulación, transmisión o supresión se ejecute bajo estándares
@@ -119,7 +119,7 @@ export default function PrivacyPolicyPage() {
                 finalidades, medidas de seguridad y procedimientos institucionales para garantizar
                 el derecho constitucional de hábeas data que asiste a todas las personas naturales
                 para conocer, actualizar, rectificar y suprimir la información personal que haya
-                sido recolectada y almacenada por FUNDACIÓN ULEP. Su cumplimiento es obligatorio
+                sido recolectada y almacenada por LA FUNDACIÓN ULEP. Su cumplimiento es obligatorio
                 para directivos, colaboradores, voluntarios, contratistas, aliados estratégicos y
                 encargados del tratamiento que operen datos provenientes del sitio web oficial,
                 formularios electrónicos, aulas virtuales, aplicaciones tecnológicas, convenios,
@@ -127,7 +127,7 @@ export default function PrivacyPolicyPage() {
               </p>
               <p>
                 <strong className="font-semibold text-ink">Principios rectores:</strong> Todo
-                tratamiento de datos personales adelantado por FUNDACIÓN ULEP se rige por los
+                tratamiento de datos personales adelantado por LA FUNDACIÓN ULEP se rige por los
                 principios consagrados en el artículo 4 de la Ley 1581 de 2012:
               </p>
               <ul className="space-y-2.5 list-disc pl-6 marker:text-brand">
@@ -171,7 +171,7 @@ export default function PrivacyPolicyPage() {
                 <li>
                   <strong className="font-semibold text-ink">Confidencialidad:</strong> Todas las
                   personas que intervengan en el tratamiento están obligadas a garantizar la reserva
-                  de la información, incluso después de finalizada su relación con FUNDACIÓN ULEP.
+                  de la información, incluso después de finalizada su relación con LA FUNDACIÓN ULEP.
                 </li>
               </ul>
             </section>
@@ -182,7 +182,7 @@ export default function PrivacyPolicyPage() {
                 3. FINALIDADES DEL TRATAMIENTO Y AUTORIZACIÓN DEL TITULAR
               </h2>
               <p>
-                La recolección y el tratamiento de datos personales por parte de FUNDACIÓN ULEP
+                La recolección y el tratamiento de datos personales por parte de LA FUNDACIÓN ULEP
                 requieren autorización previa, expresa e informada del titular, la cual podrá
                 constar en documento físico, electrónico, mensaje de datos, casillas de verificación
                 (check-box) en formularios web o mediante conductas inequívocas que permitan
@@ -250,7 +250,7 @@ export default function PrivacyPolicyPage() {
                   </strong>{' '}
                   Remitir boletines informativos, convocatorias, becas, programas académicos,
                   proyectos sociales, eventos, encuestas de satisfacción y actualizaciones
-                  institucionales de FUNDACIÓN ULEP, siempre que el titular haya conferido
+                  institucionales de LA FUNDACIÓN ULEP, siempre que el titular haya conferido
                   autorización expresa para este fin y garantizando mecanismos sencillos para
                   cancelar su suscripción en cualquier momento.
                 </li>
@@ -277,7 +277,7 @@ export default function PrivacyPolicyPage() {
                   afectan la intimidad del titular o cuyo uso indebido puede generar discriminación
                   (tales como origen racial o étnico, orientación política, convicciones religiosas
                   o filosóficas, pertenencia a sindicatos u organizaciones sociales, estado de
-                  salud, vida sexual y datos biométricos). FUNDACIÓN ULEP no exige ni condiciona
+                  salud, vida sexual y datos biométricos). LA FUNDACIÓN ULEP no exige ni condiciona
                   actividad alguna al suministro de datos sensibles, salvo en los casos
                   estrictamente necesarios para la ejecución de un programa social, educativo, de
                   inclusión o de verificación de identidad específicamente justificado. En tales
@@ -328,7 +328,7 @@ export default function PrivacyPolicyPage() {
                 </ul>
                 <p>
                   Todo registro fotográfico, audiovisual o académico de menores en el marco de
-                  programas sociales o educativos de FUNDACIÓN ULEP exigirá autorización escrita o
+                  programas sociales o educativos de LA FUNDACIÓN ULEP exigirá autorización escrita o
                   digital verificable de su representante legal.
                 </p>
               </div>
@@ -350,7 +350,7 @@ export default function PrivacyPolicyPage() {
                   <strong className="font-semibold text-ink">
                     Conocimiento, actualización y rectificación:
                   </strong>{' '}
-                  Conocer, actualizar y rectificar sus datos personales frente a FUNDACIÓN ULEP o
+                  Conocer, actualizar y rectificar sus datos personales frente a LA FUNDACIÓN ULEP o
                   sus encargados, especialmente frente a datos parciales, inexactos, incompletos,
                   fraccionados, que induzcan a error o cuyo tratamiento esté expresamente prohibido
                   o no haya sido autorizado.
@@ -362,7 +362,7 @@ export default function PrivacyPolicyPage() {
                 </li>
                 <li>
                   <strong className="font-semibold text-ink">Información sobre el uso:</strong> Ser
-                  informado por FUNDACIÓN ULEP, previa solicitud, respecto del uso y destino que se
+                  informado por LA FUNDACIÓN ULEP, previa solicitud, respecto del uso y destino que se
                   le ha dado a sus datos personales.
                 </li>
                 <li>
@@ -389,7 +389,7 @@ export default function PrivacyPolicyPage() {
                 </li>
               </ul>
               <p>
-                <strong className="font-semibold text-ink">Deberes de FUNDACIÓN ULEP:</strong> Como
+                <strong className="font-semibold text-ink">Deberes de LA FUNDACIÓN ULEP:</strong> Como
                 Responsable del Tratamiento, la Fundación se obliga a garantizar en todo tiempo el
                 pleno ejercicio del hábeas data, conservar prueba de las autorizaciones, mantener la
                 información bajo condiciones estrictas de seguridad, actualizar y rectificar
@@ -406,7 +406,7 @@ export default function PrivacyPolicyPage() {
                 6. ÁREA RESPONSABLE Y PROCEDIMIENTO PARA CONSULTAS Y RECLAMOS (PQR)
               </h2>
               <p>
-                La Dirección Administrativa y Jurídica de FUNDACIÓN ULEP es el área encargada de
+                La Dirección Administrativa y Jurídica de LA FUNDACIÓN ULEP es el área encargada de
                 velar por el cumplimiento interno de esta política y de atender las peticiones,
                 consultas y reclamos relacionados con el ejercicio de los derechos de los titulares.
                 Toda solicitud podrá radicarse a través del correo electrónico{' '}
@@ -436,7 +436,7 @@ export default function PrivacyPolicyPage() {
                     Procedimiento para Consultas (Artículo 14 de la Ley 1581 de 2012):
                   </strong>{' '}
                   Los titulares o sus causahabientes podrán consultar la información personal que
-                  repose en las bases de datos de FUNDACIÓN ULEP. La consulta será atendida en un
+                  repose en las bases de datos de LA FUNDACIÓN ULEP. La consulta será atendida en un
                   término máximo de diez (10) días hábiles contados a partir de la fecha de recibo.
                   Cuando no fuere posible atenderla dentro de dicho plazo, se informará al interesado
                   antes del vencimiento los motivos de la demora y se señalará la fecha en que se
@@ -448,7 +448,7 @@ export default function PrivacyPolicyPage() {
                     Procedimiento para Reclamos de corrección, actualización, supresión o
                     revocatoria (Artículo 15 de la Ley 1581 de 2012):
                   </strong>{' '}
-                  El reclamo deberá formularse mediante solicitud dirigida a FUNDACIÓN ULEP que
+                  El reclamo deberá formularse mediante solicitud dirigida a LA FUNDACIÓN ULEP que
                   contenga: identificación completa del titular, descripción clara y precisa de los
                   hechos que dan lugar al reclamo, dirección física o correo electrónico de
                   notificación y los documentos probatorios que se quieran hacer valer.
@@ -462,7 +462,7 @@ export default function PrivacyPolicyPage() {
                     reclamo.
                   </li>
                   <li>
-                    En caso de que FUNDACIÓN ULEP no sea competente para resolver el reclamo, dará
+                    En caso de que LA FUNDACIÓN ULEP no sea competente para resolver el reclamo, dará
                     traslado a quien corresponda en un término máximo de dos (2) días hábiles e
                     informará de la situación al interesado.
                   </li>
@@ -486,7 +486,7 @@ export default function PrivacyPolicyPage() {
                   </strong>{' '}
                   El titular o causahabiente solo podrá elevar queja ante la Superintendencia de
                   Industria y Comercio una vez haya agotado el trámite de consulta o reclamo ante
-                  FUNDACIÓN ULEP.
+                  LA FUNDACIÓN ULEP.
                 </p>
               </div>
             </section>
@@ -497,8 +497,8 @@ export default function PrivacyPolicyPage() {
                 7. SEGURIDAD DE LA INFORMACIÓN, ENCARGADOS, TRANSMISIÓN INTERNACIONAL Y COOKIES
               </h2>
               <p>
-                <strong className="font-semibold text-ink">Medidas de seguridad:</strong> FUNDACIÓN
-                ULEP implementa medidas técnicas, humanas, físicas y administrativas acordes con el
+                <strong className="font-semibold text-ink">Medidas de seguridad:</strong> LA
+                FUNDACIÓN ULEP implementa medidas técnicas, humanas, físicas y administrativas acordes con el
                 nivel de riesgo de los datos administrados —incluyendo cifrado de comunicaciones
                 mediante protocolos SSL/TLS (HTTPS), control de accesos basado en roles,
                 autenticación segura, copias de respaldo periódicas, acuerdos de confidencialidad
@@ -511,7 +511,7 @@ export default function PrivacyPolicyPage() {
                   Encargados del Tratamiento y transmisión o transferencia de datos:
                 </strong>{' '}
                 Para la operación eficiente de sus servicios educativos, administrativos y
-                tecnológicos, FUNDACIÓN ULEP podrá transmitir o almacenar datos personales a través
+                tecnológicos, LA FUNDACIÓN ULEP podrá transmitir o almacenar datos personales a través
                 de terceros proveedores que actúen en calidad de Encargados del Tratamiento (tales
                 como proveedores de alojamiento web y servidores en la nube, plataformas de gestión
                 de aprendizaje o aulas virtuales, servicios de correo electrónico institucional,
@@ -566,7 +566,7 @@ export default function PrivacyPolicyPage() {
                 >
                   https://fundacionulep.fun
                 </a>{' '}
-                y permanecerá vigente mientras FUNDACIÓN ULEP desarrolle su objeto social. Los datos
+                y permanecerá vigente mientras LA FUNDACIÓN ULEP desarrolle su objeto social. Los datos
                 personales recolectados se conservarán en las bases de datos institucionales
                 únicamente durante el tiempo que resulte razonable y necesario para cumplir con las
                 finalidades que justificaron su tratamiento, o por el término adicional que exijan
@@ -576,7 +576,7 @@ export default function PrivacyPolicyPage() {
               </p>
               <p>
                 <strong className="font-semibold text-ink">Modificaciones sustanciales:</strong>{' '}
-                FUNDACIÓN ULEP se reserva la facultad de actualizar, modificar o complementar en
+                LA FUNDACIÓN ULEP se reserva la facultad de actualizar, modificar o complementar en
                 cualquier momento la presente política para adaptarla a cambios normativos,
                 jurisprudenciales, tecnológicos o institucionales. Cualquier modificación sustancial
                 —especialmente aquella referida a la identificación del Responsable del Tratamiento

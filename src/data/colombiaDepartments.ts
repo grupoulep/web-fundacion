@@ -294,7 +294,7 @@ export const COLOMBIA_DEPARTMENTS: ColombiaDepartment[] = [
     "id": "cauca",
     "name": "Cauca · Sede origen",
     "capital": "Popayán",
-    "educationalMessage": "Desde Popayán nace Fundación ULEP, impulsando educación transformadora, liderazgo social y oportunidades para toda Colombia.",
+    "educationalMessage": "Desde Popayán nace La Fundación ULEP, impulsando educación transformadora, liderazgo social y oportunidades para toda Colombia.",
     "isOrigin": true,
     "cx": 203,
     "cy": 727,

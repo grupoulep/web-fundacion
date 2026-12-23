@@ -54,7 +54,7 @@ export default function HomePage() {
   const carouselImages = [
     {
       url: withBase('/assets/aistudio/1_44bf1e1f.png'),
-      title: 'Fundación ULEP',
+      title: 'La Fundación ULEP',
       subtitle: 'Educación, formación y desarrollo comunitario'
     },
     {
@@ -65,7 +65,7 @@ export default function HomePage() {
     {
       url: withBase('/assets/aistudio/3_3ccb36be.png'),
       title: 'Alegra, nuestros aliados en Contabilidad Inteligente',
-      subtitle: 'Alianza Fundación ULEP y Alegra'
+      subtitle: 'Alianza La Fundación ULEP y Alegra'
     }
   ];
   const newsImageOverrides = [
@@ -174,12 +174,12 @@ export default function HomePage() {
 
   const homeFaqs = [
     {
-      question: '¿Cómo puedo inscribirme en un curso de Fundación ULEP?',
+      question: '¿Cómo puedo inscribirme en un curso de La Fundación ULEP?',
       answer:
         'Ingresa a la sección Cursos, elige el programa de tu interés (como Construye tu Negocio, Escuela de Negocios desde Cero o Ruta Emprendedora 360) y haz clic en Inscribirme para completar tu preinscripción en línea.'
     },
     {
-      question: '¿Cómo ingreso al Campus Virtual de Fundación ULEP?',
+      question: '¿Cómo ingreso al Campus Virtual de La Fundación ULEP?',
       answer:
         'Puedes acceder directamente haciendo clic en el botón Campus ubicado en la parte superior del menú principal o visitando https://campus.fundacionulep.fun/ con tus credenciales asignadas.'
     },
@@ -189,12 +189,12 @@ export default function HomePage() {
         'Dirígete a la sección Trámites en nuestro sitio web. Allí puedes consultar tu estado de pagos y gestionar la solicitud de Paz y Salvo ingresando tu número de documento de identidad.'
     },
     {
-      question: '¿Los cursos de Fundación ULEP están disponibles en toda Colombia?',
+      question: '¿Los cursos de La Fundación ULEP están disponibles en toda Colombia?',
       answer:
         'Sí. Aunque nuestra sede principal está en Popayán, Cauca, nuestros programas virtuales permiten que estudiantes y emprendedores de cualquier departamento de Colombia participen sin barreras geográficas.'
     },
     {
-      question: '¿Cómo puede mi empresa establecer un convenio con Fundación ULEP?',
+      question: '¿Cómo puede mi empresa establecer un convenio con La Fundación ULEP?',
       answer:
         'En la sección Empresa puedes conocer los beneficios institucionales, revisar proyectos vigentes y enviar una solicitud formal de convenio marco o capacitación corporativa.'
     }
@@ -427,7 +427,7 @@ export default function HomePage() {
         <section
           id="cifras"
           ref={statsSectionRef}
-          className="scroll-mt-20 sm:scroll-mt-24 relative overflow-hidden w-full bg-slate-50 border-y border-slate-200 py-10 sm:py-16"
+          className="scroll-mt-18 sm:scroll-mt-24 relative overflow-hidden w-full bg-slate-50 border-y border-slate-200 py-10 sm:py-16"
         >
           <img
             src={withBase(media.patternBg)}
@@ -442,15 +442,15 @@ export default function HomePage() {
             className="pointer-events-none select-none hidden sm:block absolute right-0 top-1/2 -translate-y-1/2 h-[125%] w-auto max-w-none object-contain -scale-x-100 opacity-[0.12] mix-blend-multiply"
           />
 
-          <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-8">
-            <div className="text-center max-w-2xl mx-auto mb-7 sm:mb-12">
-              <p className="text-xs sm:text-sm font-semibold text-sky-600 mb-1.5 sm:mb-2">
+          <div className="relative z-10 max-w-6xl mx-auto px-5 sm:px-8">
+            <div className="text-center max-w-2xl mx-auto mb-6 sm:mb-10">
+              <p className="text-[12px] sm:text-[13px] font-semibold text-sky-600 mb-1.5 sm:mb-2">
                 <span aria-hidden="true" className="inline-block w-3.5 sm:w-4 h-0.5 bg-sky-400 align-middle mr-1.5 sm:mr-2" />
                 Impacto institucional
                 <span aria-hidden="true" className="inline-block w-3.5 sm:w-4 h-0.5 bg-sky-400 align-middle ml-1.5 sm:ml-2" />
               </p>
-              <h2 className="text-2xl sm:text-4xl font-extrabold text-blue-950 tracking-tight text-balance">
-                ULEP en cifras
+              <h2 className="text-[1.375rem] leading-[1.22] sm:text-3xl lg:text-[2.125rem] font-extrabold text-blue-950 tracking-tight text-balance">
+                La Fundación ULEP en cifras
               </h2>
               <div
                 aria-hidden="true"
@@ -468,13 +468,13 @@ export default function HomePage() {
                 return (
                   <div
                     key={stat.label}
-                    className="text-center rounded-xl sm:rounded-none bg-white sm:bg-transparent border border-slate-200/80 sm:border-0 px-3 py-4 sm:px-6 sm:py-3"
+                    className="text-center rounded-xl sm:rounded-none bg-white sm:bg-transparent border border-slate-200/80 sm:border-0 px-3.5 py-4 sm:px-6 sm:py-3"
                   >
                     <div
                       className="cifra-float"
                       style={{ animationDelay: `${statIndex * 0.45}s` }}
                     >
-                      <p className="text-[1.75rem] leading-none sm:text-5xl font-black text-blue-700 tabular-nums tracking-tight">
+                      <p className="font-display text-[1.75rem] leading-none sm:text-4xl lg:text-5xl font-extrabold text-blue-700 tabular-nums tracking-tight">
                         {displayText.split(/([+%])/).map((part, i) =>
                           part === '+' || part === '%' ? (
                             <span key={i} className="text-sky-400">
@@ -485,7 +485,7 @@ export default function HomePage() {
                           )
                         )}
                       </p>
-                      <p className="text-xs sm:text-base font-semibold text-blue-950 mt-2 leading-snug">
+                      <p className="text-[13px] sm:text-[15px] font-semibold text-blue-950 mt-2 leading-snug">
                         {stat.label}
                       </p>
                     </div>
@@ -499,7 +499,7 @@ export default function HomePage() {
         {/* Panel 3: Welcome Journey Timeline */}
         <section
           id="bienvenida"
-          className="scroll-mt-20 sm:scroll-mt-24 relative overflow-hidden w-full bg-white py-12 sm:py-24"
+          className="scroll-mt-18 sm:scroll-mt-24 relative overflow-hidden w-full bg-white py-10 sm:py-20"
         >
           <img
             src={withBase(media.patternBg)}
@@ -514,22 +514,22 @@ export default function HomePage() {
             className="pointer-events-none select-none hidden md:block absolute right-0 bottom-6 h-[480px] w-auto max-w-none object-contain -scale-x-100 opacity-[0.1] mix-blend-multiply"
           />
 
-          <div className="relative z-10 max-w-5xl mx-auto px-4 sm:px-8">
-            <div className="text-center max-w-2xl mx-auto mb-9 sm:mb-14">
-              <p className="text-xs sm:text-sm font-semibold text-sky-600 mb-1.5 sm:mb-2">
+          <div className="relative z-10 max-w-5xl mx-auto px-5 sm:px-8">
+            <div className="text-center max-w-2xl mx-auto mb-7 sm:mb-12">
+              <p className="text-[12px] sm:text-[13px] font-semibold text-sky-600 mb-1.5 sm:mb-2">
                 <span aria-hidden="true" className="inline-block w-3.5 sm:w-4 h-0.5 bg-sky-400 align-middle mr-1.5 sm:mr-2" />
                 Formación con propósito
                 <span aria-hidden="true" className="inline-block w-3.5 sm:w-4 h-0.5 bg-sky-400 align-middle ml-1.5 sm:ml-2" />
               </p>
-              <h1 className="text-[1.75rem] leading-tight sm:text-4xl lg:text-5xl font-extrabold text-blue-950 tracking-tight text-balance">
-                Bienvenidos a la <span className="text-blue-600">Fundación</span>{' '}
+              <h1 className="text-[1.625rem] leading-[1.18] sm:text-4xl lg:text-[2.75rem] font-extrabold text-blue-950 tracking-tight text-balance">
+                Bienvenidos a <span className="text-blue-600">La Fundación</span>{' '}
                 <span className="text-sky-500">ULEP</span>
               </h1>
               <div
                 aria-hidden="true"
                 className="w-12 sm:w-16 h-1 rounded-full bg-gradient-to-r from-sky-300 to-blue-500 mx-auto mt-3 sm:mt-4"
               />
-              <p className="text-sm sm:text-lg text-slate-600 mt-3 sm:mt-4 leading-relaxed">
+              <p className="text-[15px] sm:text-base lg:text-[1.0625rem] text-slate-600 mt-3 sm:mt-4 leading-relaxed">
                 Recorre el camino hacia tus metas y descubre cómo nuestros programas impulsan tu
                 crecimiento académico y profesional.
               </p>
@@ -551,7 +551,7 @@ export default function HomePage() {
                 }}
               />
 
-              <div className="space-y-4 sm:space-y-8 md:space-y-10">
+              <div className="space-y-3.5 sm:space-y-7 md:space-y-10">
                 {welcomeTimeline.map((item, idx) => {
                   const isActive = idx === activeStep;
                   const isCompleted = idx <= activeStep;
@@ -599,10 +599,10 @@ export default function HomePage() {
                               : 'bg-slate-50/70 border-slate-200 hover:border-sky-300 hover:bg-sky-50/40'
                           }`}
                         >
-                          <h3 className="text-base sm:text-xl font-bold text-blue-950 leading-snug">
+                          <h3 className="text-[15.5px] sm:text-lg font-bold text-blue-950 leading-snug">
                             {item.title}
                           </h3>
-                          <p className="text-[13.5px] sm:text-[15px] text-slate-600 mt-1.5 sm:mt-2 leading-relaxed">
+                          <p className="text-[14px] sm:text-[15px] text-slate-600 mt-1.5 sm:mt-2 leading-relaxed">
                             {item.message}
                           </p>
                         </button>
@@ -618,11 +618,11 @@ export default function HomePage() {
         {/* Panel 4: News and Announcements */}
         <section
           id="noticias"
-          className="scroll-mt-20 sm:scroll-mt-24 w-full bg-slate-50 border-y border-slate-200 py-12 sm:py-24"
+          className="scroll-mt-18 sm:scroll-mt-24 w-full bg-slate-50 border-y border-slate-200 py-10 sm:py-20"
         >
-          <div className="max-w-6xl mx-auto px-4 sm:px-8">
-            <div className="text-center max-w-2xl mx-auto mb-8 sm:mb-12">
-              <h2 className="text-2xl sm:text-4xl font-extrabold text-blue-950 tracking-tight text-balance">
+          <div className="max-w-6xl mx-auto px-5 sm:px-8">
+            <div className="text-center max-w-2xl mx-auto mb-6 sm:mb-10">
+              <h2 className="text-[1.375rem] leading-[1.22] sm:text-3xl lg:text-[2.125rem] font-extrabold text-blue-950 tracking-tight text-balance">
                 Noticias <span className="text-sky-500">y</span> novedades
               </h2>
               <div
@@ -631,7 +631,7 @@ export default function HomePage() {
               />
             </div>
 
-            <div className="max-w-[340px] sm:max-w-4xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-8">
+            <div className="max-w-md sm:max-w-4xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-8">
               {eventsData.map((event, idx) => (
                 <article
                   key={event.title}
@@ -641,7 +641,7 @@ export default function HomePage() {
                     type="button"
                     onClick={() => setSelectedEvent(event)}
                     aria-label={`Ampliar imagen: ${event.title}`}
-                    className="group relative w-full aspect-[3/4] overflow-hidden bg-blue-950 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300"
+                    className="group relative w-full aspect-[4/5] sm:aspect-[3/4] overflow-hidden bg-blue-950 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300"
                   >
                     {failedEventImages[idx] ? (
                       <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center text-blue-100">
@@ -656,21 +656,21 @@ export default function HomePage() {
                         onError={() =>
                           setFailedEventImages((prev) => ({ ...prev, [idx]: true }))
                         }
-                        className="w-full h-full object-cover aspect-[3/4] transition-transform duration-300 group-hover:scale-[1.03]"
+                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                       />
                     )}
                   </button>
 
                   <div className="p-4 sm:p-6 flex flex-col flex-1 justify-between gap-3 sm:gap-4">
                     <div>
-                      <p className="text-xs font-medium text-slate-500 tabular-nums">
+                      <p className="text-[12px] sm:text-[13px] font-medium text-slate-500 tabular-nums">
                         <span className="text-sky-600 font-semibold">{event.date}</span>{' '}
                         <span aria-hidden="true" className="text-sky-400 font-bold">
                           ·
                         </span>{' '}
-                        Fundación ULEP
+                        La Fundación ULEP
                       </p>
-                      <h3 className="text-base sm:text-lg font-bold text-blue-950 mt-1 sm:mt-1.5 leading-snug">
+                      <h3 className="text-[16px] sm:text-lg font-bold text-blue-950 mt-1 sm:mt-1.5 leading-snug">
                         {event.title}
                       </h3>
                     </div>
@@ -679,7 +679,7 @@ export default function HomePage() {
                       <button
                         type="button"
                         onClick={() => setSelectedEvent(event)}
-                        className="inline-flex items-center gap-1.5 min-h-[40px] text-sm font-semibold text-blue-700 hover:text-sky-600 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 rounded"
+                        className="inline-flex items-center gap-1.5 min-h-[40px] text-[14px] font-semibold text-blue-700 hover:text-sky-600 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 rounded"
                       >
                         <span>Ver publicación</span>
                         <ArrowRight className="w-4 h-4 text-sky-500" />
@@ -695,7 +695,7 @@ export default function HomePage() {
         {/* Panel 5: Nationwide Educational Reach */}
         <section
           id="cobertura"
-          className="scroll-mt-20 sm:scroll-mt-24 relative overflow-hidden w-full bg-white py-12 sm:py-24"
+          className="scroll-mt-18 sm:scroll-mt-24 relative overflow-hidden w-full bg-white py-10 sm:py-20"
         >
           <img
             src={withBase(media.patternBg)}
@@ -704,7 +704,7 @@ export default function HomePage() {
             className="pointer-events-none select-none hidden sm:block absolute right-0 top-1/2 -translate-y-1/2 h-[105%] w-auto max-w-none object-contain -scale-x-100 opacity-[0.12] mix-blend-multiply"
           />
 
-          <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-8 grid grid-cols-1 lg:grid-cols-12 gap-7 sm:gap-10 lg:gap-14 items-center">
+          <div className="relative z-10 max-w-6xl mx-auto px-5 sm:px-8 grid grid-cols-1 lg:grid-cols-12 gap-7 sm:gap-10 lg:gap-14 items-center">
             {/* Left Side: Interactive Map of Colombia */}
             <div className="lg:col-span-5 flex items-center justify-center">
               <ColombiaInteractiveMap mapSrc={withBase(media.colombiaMap)} />
@@ -712,39 +712,39 @@ export default function HomePage() {
 
             {/* Right Side: Inspirational Nationwide Message */}
             <div className="lg:col-span-7 text-center lg:text-left">
-              <h2 className="text-2xl sm:text-4xl lg:text-[2.65rem] font-extrabold text-blue-950 tracking-tight leading-tight text-balance">
+              <h2 className="text-[1.375rem] leading-[1.22] sm:text-3xl lg:text-[2.45rem] font-extrabold text-blue-950 tracking-tight text-balance">
                 La educación no conoce fronteras<span className="text-sky-500">:</span> llega a
                 cada rincón de{' '}
                 <span className="text-sky-600 underline decoration-sky-300 decoration-[3px] sm:decoration-4 underline-offset-4">
                   Colombia
                 </span>
               </h2>
-              <p className="text-sm sm:text-lg text-slate-600 mt-3.5 sm:mt-5 leading-relaxed max-w-2xl mx-auto lg:mx-0">
-                En la Fundación ULEP creemos que el talento está presente en todo el territorio y
+              <p className="text-[14.5px] sm:text-base lg:text-[1.0625rem] text-slate-600 mt-3.5 sm:mt-5 leading-relaxed max-w-2xl mx-auto lg:mx-0">
+                En La Fundación ULEP creemos que el talento está presente en todo el territorio y
                 que las oportunidades deben llegar hasta donde están las personas. A través de
                 nuestros programas virtuales, formación para el trabajo y proyectos sociales,
                 acercamos conocimiento, acompañamiento y futuro a cada municipio del país.
               </p>
 
-              <div className="mt-6 sm:mt-8 pt-5 sm:pt-6 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-6 text-center sm:text-left">
-                <div className="rounded-xl sm:rounded-none bg-slate-50 sm:bg-transparent border border-slate-200/70 sm:border-0 p-3.5 sm:p-0">
-                  <div aria-hidden="true" className="w-8 sm:w-9 h-1 rounded-full bg-sky-300 mb-2 mx-auto sm:mx-0" />
-                  <p className="text-sm font-bold text-blue-950">Modalidad virtual</p>
-                  <p className="text-xs sm:text-sm text-slate-600 mt-1 leading-relaxed">
+              <div className="mt-6 sm:mt-8 pt-5 sm:pt-6 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-6 text-left">
+                <div className="rounded-xl sm:rounded-none bg-slate-50 sm:bg-transparent border border-slate-200/70 sm:border-0 p-4 sm:p-0">
+                  <div aria-hidden="true" className="w-8 sm:w-9 h-1 rounded-full bg-sky-300 mb-2" />
+                  <p className="font-display text-[15px] font-bold text-blue-950">Modalidad virtual</p>
+                  <p className="text-[13.5px] sm:text-[14px] text-slate-600 mt-1 leading-relaxed">
                     Aulas digitales accesibles desde cualquier municipio.
                   </p>
                 </div>
-                <div className="rounded-xl sm:rounded-none bg-slate-50 sm:bg-transparent border border-slate-200/70 sm:border-0 p-3.5 sm:p-0">
-                  <div aria-hidden="true" className="w-8 sm:w-9 h-1 rounded-full bg-sky-400 mb-2 mx-auto sm:mx-0" />
-                  <p className="text-sm font-bold text-blue-950">Origen regional</p>
-                  <p className="text-xs sm:text-sm text-slate-600 mt-1 leading-relaxed">
+                <div className="rounded-xl sm:rounded-none bg-slate-50 sm:bg-transparent border border-slate-200/70 sm:border-0 p-4 sm:p-0">
+                  <div aria-hidden="true" className="w-8 sm:w-9 h-1 rounded-full bg-sky-400 mb-2" />
+                  <p className="font-display text-[15px] font-bold text-blue-950">Origen regional</p>
+                  <p className="text-[13.5px] sm:text-[14px] text-slate-600 mt-1 leading-relaxed">
                     Impulsando el desarrollo desde Popayán, Cauca.
                   </p>
                 </div>
-                <div className="rounded-xl sm:rounded-none bg-slate-50 sm:bg-transparent border border-slate-200/70 sm:border-0 p-3.5 sm:p-0">
-                  <div aria-hidden="true" className="w-8 sm:w-9 h-1 rounded-full bg-blue-400 mb-2 mx-auto sm:mx-0" />
-                  <p className="text-sm font-bold text-blue-950">Sin barreras</p>
-                  <p className="text-xs sm:text-sm text-slate-600 mt-1 leading-relaxed">
+                <div className="rounded-xl sm:rounded-none bg-slate-50 sm:bg-transparent border border-slate-200/70 sm:border-0 p-4 sm:p-0">
+                  <div aria-hidden="true" className="w-8 sm:w-9 h-1 rounded-full bg-blue-400 mb-2" />
+                  <p className="font-display text-[15px] font-bold text-blue-950">Sin barreras</p>
+                  <p className="text-[13.5px] sm:text-[14px] text-slate-600 mt-1 leading-relaxed">
                     Formación continua pensada para transformar vidas.
                   </p>
                 </div>
@@ -756,49 +756,49 @@ export default function HomePage() {
         {/* Panel 6: Featured Courses Showcase */}
         <section
           id="programas"
-          className="scroll-mt-20 sm:scroll-mt-24 w-full bg-slate-50 border-y border-slate-200 py-12 sm:py-24"
+          className="scroll-mt-18 sm:scroll-mt-24 w-full bg-slate-50 border-y border-slate-200 py-10 sm:py-20"
         >
-          <div className="max-w-6xl mx-auto px-4 sm:px-8">
-            <div className="text-center max-w-2xl mx-auto mb-8 sm:mb-12">
-              <h2 className="text-2xl sm:text-4xl font-extrabold text-blue-950 tracking-tight text-balance">
+          <div className="max-w-6xl mx-auto px-5 sm:px-8">
+            <div className="text-center max-w-2xl mx-auto mb-6 sm:mb-10">
+              <h2 className="text-[1.375rem] leading-[1.22] sm:text-3xl lg:text-[2.125rem] font-extrabold text-blue-950 tracking-tight text-balance">
                 Programas <span className="text-sky-500">y</span> cursos destacados
               </h2>
               <div
                 aria-hidden="true"
                 className="w-12 sm:w-14 h-1 rounded-full bg-gradient-to-r from-sky-300 to-blue-500 mx-auto mt-2.5 sm:mt-3"
               />
-              <p className="text-sm sm:text-base text-slate-600 mt-3.5 leading-relaxed">
+              <p className="text-[14.5px] sm:text-[15.5px] text-slate-600 mt-3 leading-relaxed">
                 Formación práctica en emprendimiento, gestión empresarial y desarrollo de proyectos
                 para impulsar tu crecimiento profesional en Colombia.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 sm:gap-5">
+            <div className="flex overflow-x-auto snap-x snap-mandatory gap-3.5 -mx-5 px-5 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:mx-0 sm:px-0 sm:pb-0 sm:overflow-visible sm:grid sm:grid-cols-2 lg:grid-cols-5 sm:gap-5">
               {featuredCourses.map((course) => (
                 <article
                   key={course.title}
-                  className="bg-white rounded-xl border border-slate-200 overflow-hidden flex flex-col justify-between transition-all duration-200 hover:border-sky-300 hover:-translate-y-0.5"
+                  className="w-[235px] shrink-0 snap-start sm:w-auto bg-white rounded-xl border border-slate-200 overflow-hidden flex flex-col justify-between transition-all duration-200 hover:border-sky-300 hover:-translate-y-0.5"
                 >
-                  <div className="w-full aspect-[3/4] bg-slate-100 overflow-hidden">
+                  <div className="w-full aspect-[4/5] sm:aspect-[3/4] bg-slate-100 overflow-hidden">
                     <img
                       src={course.image}
-                      alt={`Curso ${course.title} - Fundación ULEP`}
+                      alt={`Curso ${course.title} - La Fundación ULEP`}
                       loading="lazy"
                       className="w-full h-full object-cover transition-transform duration-300 hover:scale-[1.03]"
                     />
                   </div>
-                  <div className="p-4 flex flex-col flex-1 justify-between gap-3">
+                  <div className="p-3.5 sm:p-4 flex flex-col flex-1 justify-between gap-3">
                     <div>
-                      <h3 className="text-sm sm:text-[15px] font-bold text-blue-950 leading-snug">
+                      <h3 className="text-[14.5px] sm:text-[15px] font-bold text-blue-950 leading-snug">
                         {course.title}
                       </h3>
-                      <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+                      <p className="text-[13px] text-slate-600 mt-1.5 leading-relaxed line-clamp-3">
                         {course.summary}
                       </p>
                     </div>
                     <a
                       href={withBase('/estudiantes.html#cursos')}
-                      className="inline-flex items-center gap-1 text-xs font-bold text-blue-700 hover:text-sky-600 transition-colors pt-1"
+                      className="inline-flex items-center gap-1 min-h-[36px] text-[13px] font-bold text-blue-700 hover:text-sky-600 transition-colors pt-0.5"
                     >
                       <span>Inscribirme</span>
                       <ArrowRight className="w-3.5 h-3.5 text-sky-500" />
@@ -808,10 +808,10 @@ export default function HomePage() {
               ))}
             </div>
 
-            <div className="mt-8 sm:mt-10 flex flex-col sm:flex-row items-center justify-center gap-3">
+            <div className="mt-7 sm:mt-10 flex flex-col sm:flex-row items-center justify-center gap-3">
               <a
                 href={withBase('/estudiantes.html')}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-[44px] px-6 py-2.5 rounded-lg bg-blue-700 hover:bg-blue-600 text-white text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-[46px] px-6 py-2.5 rounded-lg bg-blue-700 hover:bg-blue-600 text-white text-[14px] font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
               >
                 <span>Explorar todos los cursos</span>
                 <ArrowRight className="w-4 h-4" />
@@ -820,7 +820,7 @@ export default function HomePage() {
                 href="https://campus.fundacionulep.fun/"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-[44px] px-6 py-2.5 rounded-lg bg-white hover:bg-sky-50 text-blue-950 border border-slate-200 hover:border-sky-300 text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-[46px] px-6 py-2.5 rounded-lg bg-white hover:bg-sky-50 text-blue-950 border border-slate-200 hover:border-sky-300 text-[14px] font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2"
               >
                 <span>Ingresar al Campus Virtual</span>
                 <ExternalLink className="w-4 h-4 text-sky-500" />
@@ -832,35 +832,35 @@ export default function HomePage() {
         {/* Panel 7: Why Choose Fundación ULEP */}
         <section
           id="beneficios-ulep"
-          className="scroll-mt-20 sm:scroll-mt-24 w-full bg-white py-12 sm:py-24"
+          className="scroll-mt-18 sm:scroll-mt-24 w-full bg-white py-10 sm:py-20"
         >
-          <div className="max-w-6xl mx-auto px-4 sm:px-8">
-            <div className="text-center max-w-2xl mx-auto mb-8 sm:mb-12">
-              <h2 className="text-2xl sm:text-4xl font-extrabold text-blue-950 tracking-tight text-balance">
-                ¿Por qué elegir <span className="text-blue-700">Fundación</span>{' '}
+          <div className="max-w-6xl mx-auto px-5 sm:px-8">
+            <div className="text-center max-w-2xl mx-auto mb-6 sm:mb-10">
+              <h2 className="text-[1.375rem] leading-[1.22] sm:text-3xl lg:text-[2.125rem] font-extrabold text-blue-950 tracking-tight text-balance">
+                ¿Por qué elegir a <span className="text-blue-700">La Fundación</span>{' '}
                 <span className="text-sky-500">ULEP</span>?
               </h2>
               <div
                 aria-hidden="true"
                 className="w-12 sm:w-14 h-1 rounded-full bg-gradient-to-r from-sky-300 to-blue-500 mx-auto mt-2.5 sm:mt-3"
               />
-              <p className="text-sm sm:text-base text-slate-600 mt-3.5 leading-relaxed">
+              <p className="text-[14.5px] sm:text-[15.5px] text-slate-600 mt-3 leading-relaxed">
                 Unimos formación pertinente, acompañamiento cercano y gestión transparente para
                 generar oportunidades educativas reales en todo el país.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-6">
               {institutionalPillars.map(({ icon: Icon, title, description }) => (
                 <article
                   key={title}
-                  className="rounded-xl bg-slate-50 border border-slate-200 p-5 sm:p-6 flex flex-col gap-3 transition-colors duration-200 hover:border-sky-300 hover:bg-white"
+                  className="rounded-xl bg-slate-50 border border-slate-200 p-4 sm:p-6 flex flex-col gap-2.5 sm:gap-3 transition-colors duration-200 hover:border-sky-300 hover:bg-white"
                 >
-                  <div className="w-11 h-11 rounded-lg bg-blue-700/10 text-blue-700 flex items-center justify-center">
+                  <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-lg bg-blue-700/10 text-blue-700 flex items-center justify-center">
                     <Icon className="w-5 h-5" />
                   </div>
-                  <h3 className="text-base font-bold text-blue-950 leading-snug">{title}</h3>
-                  <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">{description}</p>
+                  <h3 className="text-[15.5px] sm:text-base font-bold text-blue-950 leading-snug">{title}</h3>
+                  <p className="text-[14px] text-slate-600 leading-relaxed">{description}</p>
                 </article>
               ))}
             </div>
@@ -870,44 +870,44 @@ export default function HomePage() {
         {/* Panel 8: Quick Access Portals Hub (Reinforces Google Sitelinks & Discovery) */}
         <section
           id="servicios-rapidos"
-          className="scroll-mt-20 sm:scroll-mt-24 w-full bg-slate-50 border-y border-slate-200 py-12 sm:py-20"
+          className="scroll-mt-18 sm:scroll-mt-24 w-full bg-slate-50 border-y border-slate-200 py-10 sm:py-20"
         >
-          <div className="max-w-6xl mx-auto px-4 sm:px-8">
-            <div className="text-center max-w-2xl mx-auto mb-8 sm:mb-12">
-              <h2 className="text-2xl sm:text-4xl font-extrabold text-blue-950 tracking-tight text-balance">
+          <div className="max-w-6xl mx-auto px-5 sm:px-8">
+            <div className="text-center max-w-2xl mx-auto mb-6 sm:mb-10">
+              <h2 className="text-[1.375rem] leading-[1.22] sm:text-3xl lg:text-[2.125rem] font-extrabold text-blue-950 tracking-tight text-balance">
                 Portales <span className="text-sky-500">y</span> servicios en línea
               </h2>
               <div
                 aria-hidden="true"
                 className="w-12 sm:w-14 h-1 rounded-full bg-gradient-to-r from-sky-300 to-blue-500 mx-auto mt-2.5 sm:mt-3"
               />
-              <p className="text-sm sm:text-base text-slate-600 mt-3.5 leading-relaxed">
+              <p className="text-[14.5px] sm:text-[15.5px] text-slate-600 mt-3 leading-relaxed">
                 Accede de forma directa a nuestros canales oficiales de formación, gestión
                 estudiantil y alianzas corporativas.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-6">
               {quickPortals.map(({ icon: Icon, title, description, cta, href, external }) => (
                 <a
                   key={title}
                   href={href}
                   target={external ? '_blank' : undefined}
                   rel={external ? 'noopener noreferrer' : undefined}
-                  className="group bg-white rounded-xl border border-slate-200 p-5 sm:p-6 flex flex-col justify-between gap-4 transition-all duration-200 hover:border-blue-500 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                  className="group bg-white rounded-xl border border-slate-200 p-4 sm:p-6 flex flex-col justify-between gap-3.5 sm:gap-4 transition-all duration-200 hover:border-blue-500 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                 >
                   <div>
-                    <div className="w-10 h-10 rounded-lg bg-sky-50 border border-sky-200/70 text-blue-700 flex items-center justify-center mb-4 group-hover:bg-blue-700 group-hover:text-white transition-colors">
+                    <div className="w-10 h-10 rounded-lg bg-sky-50 border border-sky-200/70 text-blue-700 flex items-center justify-center mb-3.5 group-hover:bg-blue-700 group-hover:text-white transition-colors">
                       <Icon className="w-5 h-5" />
                     </div>
-                    <h3 className="text-base font-bold text-blue-950 group-hover:text-blue-700 transition-colors">
+                    <h3 className="text-[15.5px] sm:text-base font-bold text-blue-950 group-hover:text-blue-700 transition-colors">
                       {title}
                     </h3>
-                    <p className="text-xs sm:text-sm text-slate-600 mt-2 leading-relaxed">
+                    <p className="text-[14px] text-slate-600 mt-1.5 leading-relaxed">
                       {description}
                     </p>
                   </div>
-                  <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-blue-700 group-hover:text-sky-600">
+                  <span className="inline-flex items-center gap-1.5 text-[13.5px] sm:text-sm font-bold text-blue-700 group-hover:text-sky-600">
                     <span>{cta}</span>
                     {external ? (
                       <ExternalLink className="w-3.5 h-3.5 text-sky-500" />
@@ -924,18 +924,18 @@ export default function HomePage() {
         {/* Panel 9: Institutional FAQ (Matches FAQPage Schema.org Rich Results) */}
         <section
           id="faq-inicio"
-          className="scroll-mt-20 sm:scroll-mt-24 w-full bg-white py-12 sm:py-24"
+          className="scroll-mt-18 sm:scroll-mt-24 w-full bg-white py-10 sm:py-20"
         >
-          <div className="max-w-4xl mx-auto px-4 sm:px-8">
-            <div className="text-center max-w-2xl mx-auto mb-8 sm:mb-12">
-              <h2 className="text-2xl sm:text-4xl font-extrabold text-blue-950 tracking-tight text-balance">
+          <div className="max-w-4xl mx-auto px-5 sm:px-8">
+            <div className="text-center max-w-2xl mx-auto mb-6 sm:mb-10">
+              <h2 className="text-[1.375rem] leading-[1.22] sm:text-3xl lg:text-[2.125rem] font-extrabold text-blue-950 tracking-tight text-balance">
                 Preguntas <span className="text-sky-500">frecuentes</span>
               </h2>
               <div
                 aria-hidden="true"
                 className="w-12 sm:w-14 h-1 rounded-full bg-gradient-to-r from-sky-300 to-blue-500 mx-auto mt-2.5 sm:mt-3"
               />
-              <p className="text-sm sm:text-base text-slate-600 mt-3.5 leading-relaxed">
+              <p className="text-[14.5px] sm:text-[15.5px] text-slate-600 mt-3 leading-relaxed">
                 Resolvemos de forma clara las consultas más habituales sobre cursos, Campus
                 Virtual, trámites y convenios.
               </p>
@@ -950,9 +950,9 @@ export default function HomePage() {
                       type="button"
                       onClick={() => setOpenFaqIndex(isOpen ? null : index)}
                       aria-expanded={isOpen}
-                      className="w-full flex items-center justify-between gap-4 px-5 sm:px-6 py-4 sm:py-5 text-left hover:bg-slate-50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
+                      className="w-full min-h-[52px] flex items-center justify-between gap-3.5 px-4 sm:px-6 py-4 sm:py-5 text-left hover:bg-slate-50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
                     >
-                      <span className="text-sm sm:text-base font-bold text-blue-950 leading-snug">
+                      <span className="text-[14.5px] sm:text-base font-bold text-blue-950 leading-snug">
                         {faq.question}
                       </span>
                       <ChevronDown
@@ -962,7 +962,7 @@ export default function HomePage() {
                       />
                     </button>
                     {isOpen && (
-                      <div className="px-5 sm:px-6 pb-5 text-xs sm:text-sm text-slate-600 leading-relaxed bg-slate-50/60">
+                      <div className="px-4 sm:px-6 pb-4 sm:pb-5 text-[14px] text-slate-600 leading-relaxed bg-slate-50/60">
                         {faq.answer}
                       </div>
                     )}
@@ -971,7 +971,7 @@ export default function HomePage() {
               })}
             </div>
 
-            <div className="mt-6 sm:mt-8 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs sm:text-sm font-semibold">
+            <div className="mt-6 sm:mt-8 flex flex-wrap items-center justify-center gap-x-6 gap-y-2.5 text-[13.5px] sm:text-sm font-semibold">
               <a
                 href={withBase('/preguntas-frecuentes.html')}
                 className="inline-flex items-center gap-1.5 text-blue-700 hover:text-sky-600 hover:underline underline-offset-4 transition-colors"
@@ -1011,7 +1011,7 @@ export default function HomePage() {
                   <span aria-hidden="true" className="text-sky-500 font-bold">
                     ·
                   </span>{' '}
-                  Fundación ULEP
+                  La Fundación ULEP
                 </p>
                 <h3 className="text-sm sm:text-base font-bold text-blue-950 truncate">
                   {selectedEvent.title}

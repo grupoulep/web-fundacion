@@ -35,6 +35,10 @@ service cloud.firestore {
       return cedula is string && cedula.size() >= 5 && cedula.size() <= 15 && cedula.matches('^[0-9]{5,15}$');
     }
 
+    function isValidChatSessionId(sessionId) {
+      return sessionId is string && sessionId.size() >= 20 && sessionId.size() <= 64 && sessionId.matches('^[a-zA-Z0-9_\\-]{20,64}$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -314,6 +318,72 @@ service cloud.firestore {
         && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
         && data.updatedBy == request.auth.uid
         && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: ChatSession (live visitor <-> Modo Empresa support chat; zero PII)
+    function isValidChatSession(data, sessionId) {
+      return data.keys().hasAll([
+          'sessionId',
+          'visitorName',
+          'topic',
+          'status',
+          'lastMessageText',
+          'lastMessageSender',
+          'unreadByCompany',
+          'unreadByVisitor',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'sessionId',
+          'visitorName',
+          'topic',
+          'status',
+          'lastMessageText',
+          'lastMessageSender',
+          'unreadByCompany',
+          'unreadByVisitor',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidChatSessionId(data.sessionId)
+        && data.sessionId == sessionId
+        && data.visitorName is string && data.visitorName.size() >= 1 && data.visitorName.size() <= 100
+        && data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 80
+        && data.status is string && data.status.size() >= 4 && data.status.size() <= 10
+        && data.status in ['OPEN', 'CLOSED']
+        && data.lastMessageText is string && data.lastMessageText.size() <= 500
+        && data.lastMessageSender is string && data.lastMessageSender.size() >= 7 && data.lastMessageSender.size() <= 10
+        && data.lastMessageSender in ['visitor', 'company']
+        && data.unreadByCompany is number && data.unreadByCompany >= 0 && data.unreadByCompany <= 10000
+        && data.unreadByVisitor is number && data.unreadByVisitor >= 0 && data.unreadByVisitor <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: ChatMessage (immutable message inside a ChatSession)
+    function isValidChatMessage(data, sessionId) {
+      return data.keys().hasAll([
+          'sessionId',
+          'sender',
+          'senderName',
+          'text',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'sessionId',
+          'sender',
+          'senderName',
+          'text',
+          'createdAt'
+        ])
+        && isValidChatSessionId(data.sessionId)
+        && data.sessionId == sessionId
+        && data.sender is string && data.sender.size() >= 7 && data.sender.size() <= 10
+        && data.sender in ['visitor', 'company']
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 100
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 1000
+        && data.createdAt is timestamp;
     }
 
     // Admins RBAC table (read own entry only, no client writes)
@@ -610,6 +680,104 @@ service cloud.firestore {
         && isAdmin();
 
       allow delete: if false;
+    }
+
+    // Live chat sessions (exact high-entropy sessionId lookup for visitor; global list exclusive to Modo Empresa admin)
+    match /chat_sessions/{sessionId} {
+      allow get: if isValidChatSessionId(sessionId);
+      allow list: if isPrimaryAdmin();
+
+      allow create: if isValidChatSessionId(sessionId)
+        && isValidChatSession(incoming(), sessionId)
+        && incoming().status == 'OPEN'
+        && incoming().lastMessageSender == 'visitor'
+        && incoming().unreadByVisitor == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidChatSessionId(sessionId)
+        && isValidChatSession(incoming(), sessionId)
+        && incoming().sessionId == existing().sessionId
+        && incoming().visitorName == existing().visitorName
+        && incoming().topic == existing().topic
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Modo Empresa verified admin can reply, mark read, close or reopen
+          (
+            isSignedIn()
+            && isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'lastMessageText',
+              'lastMessageSender',
+              'unreadByCompany',
+              'unreadByVisitor',
+              'updatedAt'
+            ])
+          )
+          ||
+          // Tier 2a: Visitor sending message in an OPEN chat session
+          (
+            existing().status == 'OPEN'
+            && incoming().status == 'OPEN'
+            && incoming().lastMessageSender == 'visitor'
+            && incoming().unreadByVisitor == 0
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastMessageText',
+              'lastMessageSender',
+              'unreadByCompany',
+              'unreadByVisitor',
+              'updatedAt'
+            ])
+          )
+          ||
+          // Tier 2b: Visitor marking company replies as read in an OPEN chat session
+          (
+            existing().status == 'OPEN'
+            && incoming().status == 'OPEN'
+            && incoming().unreadByVisitor == 0
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'unreadByVisitor',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isSignedIn()
+        && isValidChatSessionId(sessionId)
+        && isAdmin();
+    }
+
+    // Immutable live chat messages scoped to a high-entropy chat session
+    match /chat_sessions/{sessionId}/messages/{messageId} {
+      allow get: if isValidChatSessionId(sessionId)
+        && isValidId(messageId)
+        && (existing().sessionId == sessionId || isAdmin());
+
+      allow list: if isValidChatSessionId(sessionId)
+        && (existing().sessionId == sessionId || isPrimaryAdmin());
+
+      allow create: if isValidChatSessionId(sessionId)
+        && isValidId(messageId)
+        && isValidChatMessage(incoming(), sessionId)
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/chat_sessions/$(sessionId))
+        && (
+          (incoming().sender == 'company' && isSignedIn() && isAdmin())
+          ||
+          (
+            incoming().sender == 'visitor'
+            && get(/databases/$(database)/documents/chat_sessions/$(sessionId)).data.status == 'OPEN'
+          )
+        );
+
+      allow update: if false;
+
+      allow delete: if isSignedIn()
+        && isValidChatSessionId(sessionId)
+        && isValidId(messageId)
+        && isAdmin();
     }
   }
 }

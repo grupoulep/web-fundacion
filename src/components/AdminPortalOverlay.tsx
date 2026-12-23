@@ -2151,7 +2151,7 @@ export default function AdminPortalOverlay({
           >
             {!sidebarCollapsed && (
               <div className="min-w-0">
-                <p className="text-xs font-semibold text-accent truncate">Fundación ULEP</p>
+                <p className="text-xs font-semibold text-accent truncate">La Fundación ULEP</p>
                 <h2 className="text-base font-extrabold text-on-brand tracking-tight truncate">
                   Administración
                 </h2>

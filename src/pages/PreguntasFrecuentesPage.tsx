@@ -21,15 +21,15 @@ function buildFaqCategories(): FaqCategory[] {
   const org = getOrgData();
   return [
     {
-      title: 'Sobre FUNDACIÓN ULEP',
+      title: 'Sobre La Fundación ULEP',
       items: [
         {
           id: 'faq-1',
           number: '01',
-          question: '¿Qué es FUNDACIÓN ULEP?',
+          question: '¿Qué es La Fundación ULEP?',
           answer: (
             <p>
-              <strong className="font-semibold text-brand-dark">FUNDACIÓN ULEP</strong> es una Entidad
+              <strong className="font-semibold text-brand-dark">La Fundación ULEP</strong> es una Entidad
               Sin Ánimo de Lucro (ESAL) de derecho privado, autónoma y de utilidad común, dedicada a
               transformar realidades y promover el desarrollo comunitario mediante la educación, el
               voluntariado y la inclusión social. Está identificada con el{' '}
@@ -88,7 +88,7 @@ function buildFaqCategories(): FaqCategory[] {
         {
           id: 'faq-5',
           number: '05',
-          question: '¿Qué proyectos impulsa actualmente FUNDACIÓN ULEP?',
+          question: '¿Qué proyectos impulsa actualmente La Fundación ULEP?',
           answer: (
             <p>
               Impulsamos iniciativas pedagógicas, sociales y de apropiación tecnológica en comunidades
@@ -140,7 +140,7 @@ function buildFaqCategories(): FaqCategory[] {
         {
           id: 'faq-7',
           number: '07',
-          question: '¿Cómo puedo ser voluntario de FUNDACIÓN ULEP?',
+          question: '¿Cómo puedo ser voluntario de La Fundación ULEP?',
           answer: (
             <p>
               Cualquier persona comprometida con el impacto social puede postularse diligenciando el
@@ -192,7 +192,7 @@ function buildFaqCategories(): FaqCategory[] {
           question: '¿El voluntariado incluye certificación oficial?',
           answer: (
             <p>
-              Sí. FUNDACIÓN ULEP expide un{' '}
+              Sí. La Fundación ULEP expide un{' '}
               <strong className="font-semibold text-brand-dark">
                 Certificado de Experiencia de Voluntariado
               </strong>{' '}
@@ -255,7 +255,7 @@ function buildFaqCategories(): FaqCategory[] {
                 {org.websiteUrl}
               </a>{' '}
               o en cuentas bancarias a nombre de{' '}
-              <strong className="font-semibold text-brand-dark">FUNDACIÓN ULEP</strong>. Los recursos
+              <strong className="font-semibold text-brand-dark">La Fundación ULEP</strong>. Los recursos
               recaudados se destinan al financiamiento y sostenibilidad de nuestros proyectos
               sociales, educativos, deportivos y tecnológicos. Para solicitar comprobantes o soporte
               administrativo de tu aporte, escribe a{' '}
@@ -277,7 +277,7 @@ function buildFaqCategories(): FaqCategory[] {
         {
           id: 'faq-12',
           number: '12',
-          question: '¿Cómo protege FUNDACIÓN ULEP mis datos personales y los de menores de edad?',
+          question: '¿Cómo protege La Fundación ULEP mis datos personales y los de menores de edad?',
           answer: (
             <p>
               Cumplimos estrictamente con la Ley 1581 de 2012 (Habeas Data) y las normas de
@@ -370,7 +370,7 @@ export function FaqAccordionContent() {
     <div className="space-y-7 sm:space-y-10">
       {faqCategories.map((category) => (
         <div key={category.title}>
-          <h2 className="text-base sm:text-xl font-extrabold text-brand-dark tracking-tight pb-2.5 sm:pb-3 border-b-2 border-brand mb-3 sm:mb-4">
+          <h2 className="text-[1.125rem] sm:text-xl font-extrabold text-brand-dark tracking-tight pb-2.5 sm:pb-3 border-b-2 border-brand mb-3 sm:mb-4">
             {category.title}
           </h2>
 
@@ -386,14 +386,14 @@ export function FaqAccordionContent() {
                     aria-expanded={isOpen}
                     aria-controls={panelId}
                     onClick={() => toggleFaq(item.id)}
-                    className="w-full min-h-[48px] py-3.5 sm:py-5 px-1.5 sm:px-3 flex items-center justify-between gap-3 sm:gap-4 text-left hover:bg-surface-secondary transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand rounded-lg"
+                    className="w-full min-h-[50px] py-3.5 sm:py-5 px-1 sm:px-3 flex items-center justify-between gap-3 sm:gap-4 text-left hover:bg-surface-secondary transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand rounded-lg"
                   >
                     <span className="flex items-baseline gap-2.5 sm:gap-3">
                       <span className="text-xs font-bold text-brand border-b-2 border-brand pb-0.5 tabular-nums shrink-0">
                         {item.number}
                         <span className="text-brand-hover">.</span>
                       </span>
-                      <span className="text-sm sm:text-base font-bold text-brand-dark leading-snug">
+                      <span className="text-[14.5px] sm:text-base font-bold text-brand-dark leading-snug">
                         {item.question}
                       </span>
                     </span>
@@ -408,7 +408,7 @@ export function FaqAccordionContent() {
                   {isOpen && (
                     <div
                       id={panelId}
-                      className="pr-1.5 sm:px-3 pb-4 sm:pb-5 pl-7 sm:pl-11 text-[13.5px] sm:text-[15px] text-ink-muted leading-relaxed"
+                      className="pr-1.5 sm:px-3 pb-4 sm:pb-5 pl-7 sm:pl-11 text-[14px] sm:text-[15px] text-ink-muted leading-relaxed"
                     >
                       {item.answer}
                     </div>
@@ -437,9 +437,9 @@ export default function PreguntasFrecuentesPage() {
             aria-hidden="true"
             className="pointer-events-none select-none hidden sm:block absolute right-0 top-1/2 -translate-y-1/2 h-[125%] w-auto max-w-none object-contain -scale-x-100 opacity-[0.18] mix-blend-multiply"
           />
-          <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-8 py-10 sm:py-18">
+          <div className="relative z-10 max-w-6xl mx-auto px-5 sm:px-8 py-9 sm:py-16">
             <div className="max-w-3xl">
-              <h1 className="text-[1.75rem] leading-tight sm:text-5xl font-extrabold text-brand-dark tracking-tight text-balance">
+              <h1 className="text-[1.625rem] leading-[1.18] sm:text-4xl lg:text-[2.75rem] font-extrabold text-brand-dark tracking-tight text-balance">
                 Preguntas{' '}
                 <span className="text-brand underline decoration-brand decoration-[3px] sm:decoration-4 underline-offset-4">
                   Frecuentes
@@ -447,9 +447,9 @@ export default function PreguntasFrecuentesPage() {
               </h1>
               <div
                 aria-hidden="true"
-                className="w-12 sm:w-16 h-1 rounded-full bg-brand-gradient mt-3.5 sm:mt-4"
+                className="w-12 sm:w-16 h-1 rounded-full bg-brand-gradient mt-3 sm:mt-4"
               />
-              <p className="text-sm sm:text-lg text-ink-muted mt-3.5 sm:mt-4 leading-relaxed max-w-2xl">
+              <p className="text-[15px] sm:text-base lg:text-[1.0625rem] text-ink-muted mt-3.5 sm:mt-4 leading-relaxed max-w-2xl">
                 Consulta respuestas rápidas sobre nuestra Fundación, programas, voluntariado,
                 alianzas y canales oficiales de atención.
               </p>
@@ -460,7 +460,7 @@ export default function PreguntasFrecuentesPage() {
         {/* Collapsible Frequently Asked Questions */}
         <section
           id="preguntas-frecuentes"
-          className="scroll-mt-20 sm:scroll-mt-24 relative overflow-hidden w-full bg-surface py-10 sm:py-20"
+          className="scroll-mt-18 sm:scroll-mt-24 relative overflow-hidden w-full bg-surface py-10 sm:py-18"
         >
           <img
             src={withBase(media.patternBg)}
@@ -475,7 +475,7 @@ export default function PreguntasFrecuentesPage() {
             className="pointer-events-none select-none hidden md:block absolute right-0 bottom-12 h-[540px] w-auto max-w-none object-contain -scale-x-100 opacity-[0.14] mix-blend-multiply"
           />
 
-          <div className="relative z-10 max-w-4xl mx-auto px-4 sm:px-8">
+          <div className="relative z-10 max-w-4xl mx-auto px-5 sm:px-8">
             <FaqAccordionContent />
           </div>
         </section>

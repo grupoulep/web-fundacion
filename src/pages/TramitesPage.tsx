@@ -601,10 +601,10 @@ function PublicConsultaPagosPanel({
   };
 
   return (
-    <div className="w-full max-w-3xl mx-auto space-y-7">
+    <div className="w-full max-w-3xl mx-auto space-y-5 sm:space-y-7">
       <div className="space-y-1.5 text-center">
-        <h2 className="text-xl sm:text-2xl font-bold text-ink">Consulta de Pagos</h2>
-        <p className="text-sm sm:text-base text-ink-muted">
+        <h2 className="text-[1.25rem] sm:text-2xl font-extrabold text-ink tracking-tight">Consulta de Pagos</h2>
+        <p className="text-[14px] sm:text-[15px] text-ink-muted leading-relaxed">
           Ingresa tu número de cédula para ver y desplegar tus tickets de pago.
         </p>
       </div>
@@ -751,7 +751,7 @@ function PublicConsultaPagosPanel({
                         onClick={() =>
                           setSelectedInvoiceId((prev) => (prev === item.id ? null : item.id))
                         }
-                        className={`w-full text-left px-5 sm:px-6 py-4 sm:py-5 transition-colors cursor-pointer flex items-center justify-between gap-4 ${
+                        className={`w-full text-left px-4 sm:px-6 py-3.5 sm:py-5 transition-colors cursor-pointer flex items-center justify-between gap-3 sm:gap-4 ${
                           isSelected
                             ? 'bg-surface border-b border-border-subtle'
                             : 'bg-surface hover:bg-surface-secondary/40'
@@ -841,8 +841,8 @@ function PublicConsultaPagosPanel({
 
                       {/* Expanded Bubble & Perforated Ticket View */}
                       {isSelected && (
-                        <div className="bg-surface-secondary px-4 sm:px-6 py-6 sm:py-8">
-                          <div className="relative max-w-md mx-auto rounded-[28px] border border-border-subtle bg-surface shadow-lg overflow-hidden">
+                        <div className="bg-surface-secondary px-3 sm:px-6 py-5 sm:py-8">
+                          <div className="relative max-w-md mx-auto rounded-[24px] sm:rounded-[28px] border border-border-subtle bg-surface shadow-lg overflow-hidden">
                             {!effectiveIsPaid && (
                               <div
                                 aria-hidden="true"
@@ -875,11 +875,11 @@ function PublicConsultaPagosPanel({
                             <div className="px-6 pt-6 pb-5 text-center space-y-1">
                               <img
                                 src={logoUrl}
-                                alt="Fundación ULEP"
+                                alt="La Fundación ULEP"
                                 className="h-11 w-auto mx-auto object-contain mb-2"
                               />
                               <p className="text-base font-extrabold text-ink tracking-tight">
-                                Fundación ULEP
+                                La Fundación ULEP
                               </p>
                               <p className="text-xs font-medium text-ink-muted tabular-nums">
                                 NIT {nit}
@@ -941,7 +941,7 @@ function PublicConsultaPagosPanel({
                             </div>
 
                             {/* Ticket Details */}
-                            <div className="px-6 py-4 space-y-2.5 text-sm border-t border-border-subtle/70">
+                            <div className="px-4 sm:px-6 py-4 space-y-2.5 text-[13.5px] sm:text-sm border-t border-border-subtle/70">
                               <div className="flex items-baseline justify-between gap-4">
                                 <span className="text-xs text-ink-muted shrink-0">Fecha y hora</span>
                                 <span className="font-medium text-ink tabular-nums text-right">
@@ -998,7 +998,7 @@ function PublicConsultaPagosPanel({
                             </div>
 
                             {/* Ticket Total & Breakdown Stub */}
-                            <div className="px-6 py-4 space-y-2.5">
+                            <div className="px-4 sm:px-6 py-4 space-y-2.5">
                               {!effectiveIsPaid && breakdown.hasChargesApplied && (
                                 <div className="space-y-1.5 pb-2.5 border-b border-dashed border-border-subtle text-xs">
                                   <div className="flex items-baseline justify-between gap-4 text-ink-muted">
@@ -1065,7 +1065,7 @@ function PublicConsultaPagosPanel({
                             </div>
 
                             {/* Ticket Actions Bubble Stub */}
-                            <div className="relative z-20 px-6 py-4 bg-surface-secondary/50 border-t border-dashed border-border-subtle space-y-3">
+                            <div className="relative z-20 px-4 sm:px-6 py-4 bg-surface-secondary/50 border-t border-dashed border-border-subtle space-y-3">
                               {isInProcess && (
                                 <div className="rounded-2xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-center space-y-1 text-xs text-sky-900">
                                   <p className="font-bold text-sky-800">Pago en proceso</p>
@@ -1228,10 +1228,10 @@ function PublicPazYSalvoPanel({
   };
 
   return (
-    <div className="w-full max-w-3xl mx-auto space-y-7">
+    <div className="w-full max-w-3xl mx-auto space-y-5 sm:space-y-7">
       <div className="space-y-1.5 text-center">
-        <h2 className="text-xl sm:text-2xl font-bold text-ink">Paz y Salvo</h2>
-        <p className="text-sm sm:text-base text-ink-muted">
+        <h2 className="text-[1.25rem] sm:text-2xl font-extrabold text-ink tracking-tight">Paz y Salvo</h2>
+        <p className="text-[14px] sm:text-[15px] text-ink-muted leading-relaxed">
           Ingresa tu cédula para descargar tus certificados.
         </p>
       </div>
@@ -1421,12 +1421,12 @@ export default function TramitesPage() {
       } else if (txStatus === 'pending' || txStatus === 'processing') {
         setDonationReturnNotice({
           tone: 'warn',
-          text: 'Tu donación está pendiente de confirmación bancaria en Bold. ¡Muchas gracias por apoyar a Fundación ULEP!',
+          text: 'Tu donación está pendiente de confirmación bancaria en Bold. ¡Muchas gracias por apoyar a La Fundación ULEP!',
         });
       } else {
         setDonationReturnNotice({
           tone: 'ok',
-          text: 'Gracias por utilizar el botón de donaciones Bold de Fundación ULEP.',
+          text: 'Gracias por utilizar el botón de donaciones Bold de La Fundación ULEP.',
         });
       }
       window.history.replaceState(null, '', `${window.location.pathname}#donaciones`);
@@ -1473,7 +1473,7 @@ export default function TramitesPage() {
                 href={`#${id}`}
                 onClick={(e) => handleSelectPanel(e, id)}
                 aria-current={isActive ? 'page' : undefined}
-                className={`relative flex items-center justify-center gap-2 min-h-[46px] sm:min-h-[48px] px-3 sm:px-4 text-xs sm:text-sm whitespace-nowrap shrink-0 transition-all cursor-pointer border-b-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand ${
+                className={`relative flex items-center justify-center gap-1.5 sm:gap-2 min-h-[44px] sm:min-h-[48px] px-3 sm:px-4 text-[13px] sm:text-sm whitespace-nowrap shrink-0 transition-all cursor-pointer border-b-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand ${
                   isActive
                     ? 'border-b-brand text-brand font-bold bg-surface'
                     : 'border-b-transparent text-brand-dark/80 hover:text-brand hover:bg-surface/60 font-medium'
@@ -1508,16 +1508,16 @@ export default function TramitesPage() {
           aria-hidden="true"
           className="pointer-events-none select-none hidden sm:block absolute right-0 top-1/2 -translate-y-1/2 h-[125%] w-auto max-w-none object-contain -scale-x-100 opacity-[0.08] mix-blend-multiply"
         />
-        <div className="relative z-10 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 py-8 sm:py-10">
-          <div className="text-center max-w-2xl mx-auto mb-6">
-            <h1 className="text-[1.75rem] leading-tight sm:text-4xl font-extrabold text-ink tracking-tight text-balance">
+        <div className="relative z-10 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 py-6 sm:py-10">
+          <div className="text-center max-w-2xl mx-auto mb-5 sm:mb-6">
+            <h1 className="text-[1.625rem] leading-[1.18] sm:text-4xl font-extrabold text-ink tracking-tight text-balance">
               Trámites <span className="text-brand">y</span> Servicios en Línea
             </h1>
             <div
               aria-hidden="true"
               className="w-12 sm:w-16 h-1 rounded-full bg-brand-gradient mx-auto mt-3"
             />
-            <p className="text-sm sm:text-base text-ink-muted mt-3 leading-relaxed">
+            <p className="text-[14.5px] sm:text-base text-ink-muted mt-3 leading-relaxed">
               Gestiona tus solicitudes institucionales desde un solo espacio.{' '}
               <button
                 type="button"
@@ -1535,7 +1535,7 @@ export default function TramitesPage() {
             className="w-full rounded-2xl border border-border-subtle bg-surface overflow-hidden shadow-sm"
           >
             {/* Spacious Top-Centered Active Panel */}
-            <div className="p-6 sm:p-10 lg:p-12 min-h-[560px] sm:min-h-[660px] flex flex-col items-center justify-start">
+            <div className="p-4 sm:p-8 lg:p-12 min-h-[500px] sm:min-h-[640px] flex flex-col items-center justify-start">
               {activePanel === 'consulta-pagos' && (
                 <ErrorBoundary>
                   <PublicConsultaPagosPanel
@@ -1593,7 +1593,7 @@ export default function TramitesPage() {
                         <div className="w-full max-w-[260px] rounded-xl border border-border-subtle bg-white p-2 overflow-hidden">
                           <img
                             src={withBase('/assets/aistudio/IMG_1797019804416_3f542513.png')}
-                            alt="Código QR Bold Bre-B para donaciones a la Fundación ULEP (@bold902050377)"
+                            alt="Código QR Bold Bre-B para donaciones a La Fundación ULEP (@bold902050377)"
                             className="w-full h-auto rounded-lg object-contain block"
                           />
                         </div>

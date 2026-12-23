@@ -41,6 +41,7 @@ import {
   requireAuth,
   type AuthRequest,
 } from './src/middleware/auth.ts';
+import { createEmpresaChatRouter } from './src/server/empresaChatRoutes.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1965,7 +1966,7 @@ async function startServer() {
       : '';
 
     const description = (
-      rawConcept ? `Factura ${reference} - ${rawConcept}` : `Factura ${reference} - Fundación ULEP`
+      rawConcept ? `Factura ${reference} - ${rawConcept}` : `Factura ${reference} - La Fundación ULEP`
     ).slice(0, 100);
 
     // Pure HTTPS URL without query params or hash fragments (Bold appends ?bold-order-id=...&bold-tx-status=...)
@@ -1981,7 +1982,7 @@ async function startServer() {
       storageMode,
       cedula: rawCedula,
       reference,
-      concept: rawConcept || 'Pago institucional Fundación ULEP',
+      concept: rawConcept || 'Pago institucional La Fundación ULEP',
       amountDisplay: rawAmount || (amountCop > 0 ? `$${amountCop.toLocaleString('es-CO')}` : ''),
       amountCop,
       currency,
@@ -2062,7 +2063,7 @@ async function startServer() {
     }
 
     const description = (
-      rawConcept ? `Factura ${reference} - ${rawConcept}` : `Factura ${reference} - Fundación ULEP`
+      rawConcept ? `Factura ${reference} - ${rawConcept}` : `Factura ${reference} - La Fundación ULEP`
     ).slice(0, 100);
 
     const publicOrigin = resolvePublicOrigin(req);
@@ -2134,7 +2135,7 @@ async function startServer() {
         storageMode,
         cedula: rawCedula,
         reference,
-        concept: rawConcept || 'Pago institucional Fundación ULEP',
+        concept: rawConcept || 'Pago institucional La Fundación ULEP',
         amountDisplay: rawAmount || (amountCop > 0 ? `$${amountCop.toLocaleString('es-CO')}` : ''),
         amountCop,
         currency: 'COP',
@@ -2259,8 +2260,8 @@ async function startServer() {
 
     const description = (
       donorName
-        ? `Donación Fundación ULEP - ${donorName}`
-        : 'Donación voluntaria Fundación ULEP'
+        ? `Donación La Fundación ULEP - ${donorName}`
+        : 'Donación voluntaria La Fundación ULEP'
     ).slice(0, 100);
 
     // Pure HTTPS URL without query params or hash fragments (Bold appends ?bold-order-id=...&bold-tx-status=...)
@@ -2351,8 +2352,8 @@ async function startServer() {
     const reference = `DON-ULEP-${uniqueSuffix}`.slice(0, 60);
     const description = (
       donorName
-        ? `Donación Fundación ULEP - ${donorName}`
-        : 'Donación voluntaria Fundación ULEP'
+        ? `Donación La Fundación ULEP - ${donorName}`
+        : 'Donación voluntaria La Fundación ULEP'
     ).slice(0, 100);
 
     const publicOrigin = resolvePublicOrigin(req);
@@ -4114,6 +4115,9 @@ async function startServer() {
       }
     }
   );
+
+  // Modo Empresa live chat, line/WhatsApp toggle, conversation flow builder & RBAC API
+  app.use(createEmpresaChatRouter());
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({

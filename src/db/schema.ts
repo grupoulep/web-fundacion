@@ -1,4 +1,4 @@
-import { boolean, pgTable, serial, text, timestamp } from 'drizzle-orm/pg-core';
+import { boolean, integer, pgTable, serial, text, timestamp } from 'drizzle-orm/pg-core';
 
 // Authenticated Firebase users synchronized with PostgreSQL
 export const users = pgTable('users', {
@@ -91,4 +91,65 @@ export const boldPayments = pgTable('bold_payments', {
   firestoreSynced: boolean('firestore_synced').notNull().default(false),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+// Modo Empresa operators with username/password (scrypt-hashed) and granular module permissions
+export const empresaChatUsers = pgTable('empresa_chat_users', {
+  id: serial('id').primaryKey(),
+  username: text('username').notNull().unique(),
+  displayName: text('display_name').notNull(),
+  salt: text('salt').notNull(),
+  passwordHash: text('password_hash').notNull(),
+  isOwner: boolean('is_owner').notNull().default(false),
+  isActive: boolean('is_active').notNull().default(true),
+  permLinea: boolean('perm_linea').notNull().default(false),
+  permChat: boolean('perm_chat').notNull().default(true),
+  permFlujos: boolean('perm_flujos').notNull().default(false),
+  permConfig: boolean('perm_config').notNull().default(false),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+// Global public chat line state, WhatsApp fallback config, and automated conversation flow definition
+export const empresaChatSettings = pgTable('empresa_chat_settings', {
+  id: serial('id').primaryKey(),
+  slotKey: text('slot_key').notNull().unique(),
+  isChatOnline: boolean('is_chat_online').notNull().default(true),
+  whatsappPhone: text('whatsapp_phone').notNull().default('573169008561'),
+  whatsappMessage: text('whatsapp_message')
+    .notNull()
+    .default('Hola La Fundación ULEP, me gustaría recibir información.'),
+  welcomeTitle: text('welcome_title').notNull().default('Chat en línea'),
+  welcomeSubtitle: text('welcome_subtitle').notNull().default('La Fundación ULEP'),
+  flowEnabled: boolean('flow_enabled').notNull().default(true),
+  flowJson: text('flow_json').notNull().default('{}'),
+  updatedBy: text('updated_by').notNull().default('system'),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+// Live visitor chat sessions managed from Modo Empresa
+export const empresaChatSessions = pgTable('empresa_chat_sessions', {
+  id: serial('id').primaryKey(),
+  sessionId: text('session_id').notNull().unique(),
+  visitorName: text('visitor_name').notNull(),
+  topic: text('topic').notNull().default('Información general'),
+  status: text('status').notNull().default('OPEN'),
+  lastMessageText: text('last_message_text').notNull().default(''),
+  lastMessageSender: text('last_message_sender').notNull().default('visitor'),
+  unreadByCompany: integer('unread_by_company').notNull().default(0),
+  unreadByVisitor: integer('unread_by_visitor').notNull().default(0),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+// Immutable messages belonging to a live visitor chat session
+export const empresaChatMessages = pgTable('empresa_chat_messages', {
+  id: serial('id').primaryKey(),
+  sessionId: text('session_id')
+    .notNull()
+    .references(() => empresaChatSessions.sessionId, { onDelete: 'cascade' }),
+  sender: text('sender').notNull(),
+  senderName: text('sender_name').notNull(),
+  text: text('text').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
 });

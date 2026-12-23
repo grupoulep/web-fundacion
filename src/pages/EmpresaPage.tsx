@@ -151,23 +151,23 @@ export default function EmpresaPage() {
       <main className="w-full flex-1 bg-surface-secondary">
         {/* Clean Editorial Hero */}
         <section className="w-full bg-surface border-b border-border-subtle">
-          <div className="max-w-7xl mx-auto px-4 sm:px-8 pt-10 pb-12 sm:pt-16 sm:pb-16">
+          <div className="max-w-7xl mx-auto px-5 sm:px-8 pt-9 pb-10 sm:pt-16 sm:pb-16">
             <div className="max-w-3xl">
-              <p className="text-xs sm:text-sm font-semibold text-ink-muted mb-3">
-                <span className="text-brand">Fundación ULEP</span>
+              <p className="text-[12.5px] sm:text-sm font-semibold text-ink-muted mb-2.5">
+                <span className="text-brand">La Fundación ULEP</span>
                 <span aria-hidden="true" className="mx-2 text-border-subtle">
                   ·
                 </span>
                 <span>Portal Empresarial</span>
               </p>
 
-              <h1 className="text-[2rem] leading-[1.12] sm:text-5xl font-extrabold text-ink tracking-tight text-balance">
+              <h1 className="text-[1.625rem] leading-[1.18] sm:text-4xl lg:text-[2.75rem] font-extrabold text-ink tracking-tight text-balance">
                 Alianzas empresariales que{' '}
                 <span className="text-brand">impulsan talento</span> y transforman vidas
               </h1>
 
-              <p className="text-sm sm:text-base text-ink-muted mt-4 sm:mt-5 leading-relaxed max-w-2xl">
-                Únase a la red de empresas aliadas de Fundación ULEP. Fortalezca su equipo con
+              <p className="text-[15px] sm:text-base lg:text-[1.0625rem] text-ink-muted mt-3.5 sm:mt-5 leading-relaxed max-w-2xl">
+                Únase a la red de empresas aliadas de La Fundación ULEP. Fortalezca su equipo con
                 formación especializada, incorpore talento regional y participe en proyectos
                 sociales con respaldo legal y certificación oficial.
               </p>
@@ -278,17 +278,17 @@ export default function EmpresaPage() {
         {/* Section 01: Benefits — Clean Asymmetric 2-Column Editorial Index */}
         <section
           id="beneficios"
-          className="scroll-mt-20 sm:scroll-mt-24 max-w-7xl mx-auto px-4 sm:px-8 py-14 sm:py-20"
+          className="scroll-mt-18 sm:scroll-mt-24 max-w-7xl mx-auto px-5 sm:px-8 py-10 sm:py-20"
         >
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-12 items-start">
             <div className="lg:col-span-4 lg:sticky lg:top-24">
-              <p className="text-xs font-semibold text-brand mb-2 tabular-nums">
+              <p className="text-[12.5px] font-semibold text-brand mb-1.5 tabular-nums">
                 01. Ventajas para su organización
               </p>
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-ink tracking-tight text-balance">
+              <h2 className="text-[1.375rem] leading-[1.22] sm:text-3xl font-extrabold text-ink tracking-tight text-balance">
                 Beneficios de ser parte del convenio
               </h2>
-              <p className="text-sm sm:text-base text-ink-muted mt-3 leading-relaxed">
+              <p className="text-[14.5px] sm:text-base text-ink-muted mt-3 leading-relaxed">
                 Herramientas concretas para fortalecer su talento humano, optimizar procesos de
                 formación y generar impacto social verificable.
               </p>
@@ -328,32 +328,32 @@ export default function EmpresaPage() {
         {/* Section 02: Active Projects — Visual 2x2 Photography Showcase */}
         <section
           id="proyectos"
-          className="scroll-mt-20 sm:scroll-mt-24 w-full bg-surface border-y border-border-subtle py-14 sm:py-20"
+          className="scroll-mt-18 sm:scroll-mt-24 w-full bg-surface border-y border-border-subtle py-10 sm:py-20"
         >
-          <div className="max-w-7xl mx-auto px-4 sm:px-8">
-            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
+          <div className="max-w-7xl mx-auto px-5 sm:px-8">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-7 sm:mb-10">
               <div className="max-w-2xl">
-                <p className="text-xs font-semibold text-brand mb-2 tabular-nums">
+                <p className="text-[12.5px] font-semibold text-brand mb-1.5 tabular-nums">
                   02. Impacto compartido
                 </p>
-                <h2 className="text-2xl sm:text-3xl font-extrabold text-ink tracking-tight text-balance">
+                <h2 className="text-[1.375rem] leading-[1.22] sm:text-3xl font-extrabold text-ink tracking-tight text-balance">
                   Proyectos vigentes para empresas aliadas
                 </h2>
-                <p className="text-sm sm:text-base text-ink-muted mt-2.5 leading-relaxed">
+                <p className="text-[14.5px] sm:text-base text-ink-muted mt-2.5 leading-relaxed">
                   Sume a su organización a nuestras iniciativas activas en educación, tecnología,
                   voluntariado y empleabilidad regional.
                 </p>
               </div>
-              <p className="text-xs font-semibold text-ink-muted tabular-nums shrink-0">
+              <p className="text-[12.5px] font-semibold text-ink-muted tabular-nums shrink-0">
                 {activeProjects.length} líneas de acción activas
               </p>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-8">
               {activeProjects.map((project) => (
                 <article
                   key={project.index}
-                  className="group bg-surface-secondary rounded-2xl border border-border-subtle p-6 sm:p-8 flex flex-col justify-between transition-colors hover:border-brand/60"
+                  className="group bg-surface-secondary rounded-2xl border border-border-subtle p-5 sm:p-8 flex flex-col justify-between transition-colors hover:border-brand/60"
                 >
                   <div>
                     <p className="text-xs text-ink-muted mb-2.5">
@@ -392,17 +392,17 @@ export default function EmpresaPage() {
         {/* Section 03: Institutional Guarantees */}
         <section
           id="garantias"
-          className="scroll-mt-20 sm:scroll-mt-24 max-w-7xl mx-auto px-4 sm:px-8 py-14 sm:py-20"
+          className="scroll-mt-18 sm:scroll-mt-24 max-w-7xl mx-auto px-5 sm:px-8 py-10 sm:py-20"
         >
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 sm:gap-6 mb-10">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 sm:gap-6 mb-7 sm:mb-10">
             <div className="max-w-2xl">
-              <p className="text-xs font-semibold text-brand mb-2 tabular-nums">
+              <p className="text-[12.5px] font-semibold text-brand mb-1.5 tabular-nums">
                 03. Confianza y transparencia
               </p>
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-ink tracking-tight text-balance">
+              <h2 className="text-[1.375rem] leading-[1.22] sm:text-3xl font-extrabold text-ink tracking-tight text-balance">
                 Garantías que respaldan su alianza
               </h2>
-              <p className="text-sm sm:text-base text-ink-muted mt-2.5 leading-relaxed">
+              <p className="text-[14.5px] sm:text-base text-ink-muted mt-2.5 leading-relaxed">
                 Operamos bajo estrictos criterios de formalidad legal, rendición de cuentas y
                 seguimiento documental para brindar total seguridad a su organización.
               </p>
@@ -416,17 +416,17 @@ export default function EmpresaPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 sm:gap-8">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-8">
             {institutionalGuarantees.map((item) => (
               <div
                 key={item.number}
-                className="pt-5 border-t border-border-subtle flex flex-col gap-2"
+                className="pt-4 sm:pt-5 border-t border-border-subtle flex flex-col gap-2"
               >
-                <p className="text-xs font-bold text-brand tabular-nums">
+                <p className="text-[12px] font-bold text-brand tabular-nums">
                   {item.number}. Garantía institucional
                 </p>
-                <h3 className="text-base font-bold text-ink leading-snug">{item.title}</h3>
-                <p className="text-sm text-ink-muted leading-relaxed">{item.description}</p>
+                <h3 className="text-[15.5px] sm:text-base font-bold text-ink leading-snug">{item.title}</h3>
+                <p className="text-[14px] text-ink-muted leading-relaxed">{item.description}</p>
               </div>
             ))}
           </div>
@@ -435,20 +435,20 @@ export default function EmpresaPage() {
         {/* Section 04: Clean Organized Corporate Application Form */}
         <section
           id="formulario-empresa"
-          className="scroll-mt-20 sm:scroll-mt-24 w-full bg-surface border-t border-border-subtle py-14 sm:py-20"
+          className="scroll-mt-18 sm:scroll-mt-24 w-full bg-surface border-t border-border-subtle py-10 sm:py-20"
         >
-          <div className="max-w-7xl mx-auto px-4 sm:px-8">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
+          <div className="max-w-7xl mx-auto px-5 sm:px-8">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-12 items-start">
               {/* Left Institutional Contact & Guidance Column */}
               <div className="lg:col-span-4 space-y-6">
                 <div>
-                  <p className="text-xs font-semibold text-brand mb-2 tabular-nums">
+                  <p className="text-[12.5px] font-semibold text-brand mb-1.5 tabular-nums">
                     04. Vinculación empresarial
                   </p>
-                  <h2 className="text-2xl sm:text-3xl font-extrabold text-ink tracking-tight text-balance">
+                  <h2 className="text-[1.375rem] leading-[1.22] sm:text-3xl font-extrabold text-ink tracking-tight text-balance">
                     Convierta a su empresa en aliada
                   </h2>
-                  <p className="text-sm text-ink-muted mt-3 leading-relaxed">
+                  <p className="text-[14px] sm:text-[15px] text-ink-muted mt-3 leading-relaxed">
                     Diligencie el formulario y nuestro equipo se comunicará para estructurar una
                     alianza a la medida de su organización.
                   </p>
@@ -487,7 +487,7 @@ export default function EmpresaPage() {
               </div>
 
               {/* Right Structured Form */}
-              <div className="lg:col-span-8 bg-surface-secondary rounded-2xl border border-border-subtle p-6 sm:p-10">
+              <div className="lg:col-span-8 bg-surface-secondary rounded-2xl border border-border-subtle p-5 sm:p-10">
                 {submittedRecord ? (
                   <div className="py-8 space-y-5 text-center">
                     <div className="w-12 h-12 rounded-xl bg-surface border border-border-subtle text-brand flex items-center justify-center mx-auto">
@@ -715,7 +715,7 @@ export default function EmpresaPage() {
                         >
                           Política de Privacidad y Tratamiento de Datos Personales
                         </a>{' '}
-                        de Fundación ULEP.
+                        de La Fundación ULEP.
                       </span>
                     </label>
 

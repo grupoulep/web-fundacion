@@ -1,0 +1,349 @@
+import { resolveApiUrl } from '../lib/apiUrl';
+import type {
+  ChatFlowDefinition,
+  ChatSessionStatus,
+  EmpresaChatMessageDTO,
+  EmpresaChatSessionDTO,
+  EmpresaLineStats,
+  EmpresaOperatorProfile,
+  EmpresaPermissions,
+  PublicChatConfig,
+} from '../types/empresaChat';
+
+export const VISITOR_SESSION_STORAGE_KEY = 'ulep_live_chat_session_v2';
+
+export interface StoredVisitorSession {
+  sessionId: string;
+  visitorName: string;
+  topic: string;
+}
+
+export function loadStoredVisitorSession(): StoredVisitorSession | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(VISITOR_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredVisitorSession>;
+    if (
+      typeof parsed.sessionId === 'string' &&
+      /^chat_[A-Za-z0-9_-]{18,64}$/.test(parsed.sessionId) &&
+      typeof parsed.visitorName === 'string' &&
+      parsed.visitorName.trim()
+    ) {
+      return {
+        sessionId: parsed.sessionId,
+        visitorName: parsed.visitorName.trim(),
+        topic: (parsed.topic || 'Información general').trim(),
+      };
+    }
+  } catch {
+    // Ignore storage issues
+  }
+  return null;
+}
+
+export function saveStoredVisitorSession(session: StoredVisitorSession | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!session) {
+      window.localStorage.removeItem(VISITOR_SESSION_STORAGE_KEY);
+      return;
+    }
+    window.localStorage.setItem(VISITOR_SESSION_STORAGE_KEY, JSON.stringify(session));
+  } catch {
+    // Ignore storage issues
+  }
+}
+
+export function buildWhatsappRedirectUrl(phone: string, message: string): string {
+  const digits = phone.replace(/\D+/g, '') || '573169008561';
+  const encoded = encodeURIComponent(
+    message.trim() || 'Hola La Fundación ULEP, me gustaría recibir información.'
+  );
+  return `https://wa.me/${digits}?text=${encoded}`;
+}
+
+async function apiJson<T>(
+  path: string,
+  options: {
+    method?: string;
+    token?: string | null;
+    body?: unknown;
+  } = {}
+): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (options.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (options.token) {
+    headers.Authorization = `Bearer ${options.token}`;
+  }
+
+  const res = await fetch(resolveApiUrl(path), {
+    method: options.method ?? 'GET',
+    headers,
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+  });
+
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    const errMsg =
+      typeof data.error === 'string' && data.error.trim()
+        ? data.error
+        : 'Ocurrió un error al comunicarse con el servidor.';
+    throw new Error(errMsg);
+  }
+  return data as T;
+}
+
+// ============================================================================
+// PUBLIC VISITOR API
+// ============================================================================
+
+export async function fetchPublicChatConfig(): Promise<PublicChatConfig> {
+  const res = await apiJson<{ config: PublicChatConfig }>('/api/chat/public/config');
+  return res.config;
+}
+
+export async function createPublicChatSession(input: {
+  visitorName: string;
+  topic: string;
+  firstMessage: string;
+  flowSummary?: string;
+}): Promise<{ session: EmpresaChatSessionDTO; messages: EmpresaChatMessageDTO[] }> {
+  return apiJson('/api/chat/public/sessions', {
+    method: 'POST',
+    body: input,
+  });
+}
+
+export async function fetchPublicChatSession(
+  sessionId: string
+): Promise<{ session: EmpresaChatSessionDTO; messages: EmpresaChatMessageDTO[] }> {
+  return apiJson(`/api/chat/public/sessions/${encodeURIComponent(sessionId)}`);
+}
+
+export async function sendPublicVisitorMessage(
+  sessionId: string,
+  input: { visitorName?: string; text: string }
+): Promise<{ session: EmpresaChatSessionDTO; message: EmpresaChatMessageDTO }> {
+  return apiJson(`/api/chat/public/sessions/${encodeURIComponent(sessionId)}/messages`, {
+    method: 'POST',
+    body: input,
+  });
+}
+
+export async function markPublicSessionRead(sessionId: string): Promise<void> {
+  await apiJson(`/api/chat/public/sessions/${encodeURIComponent(sessionId)}/read`, {
+    method: 'POST',
+  });
+}
+
+export function createPublicChatEventSource(sessionId: string | null): EventSource {
+  const url = sessionId
+    ? resolveApiUrl(`/api/chat/public/stream?sessionId=${encodeURIComponent(sessionId)}`)
+    : resolveApiUrl('/api/chat/public/stream');
+  return new EventSource(url);
+}
+
+// ============================================================================
+// MODO EMPRESA AUTH API (USERNAME + PASSWORD)
+// ============================================================================
+
+export async function fetchEmpresaAuthStatus(token: string | null): Promise<{
+  configured: boolean;
+  authenticated: boolean;
+  user: EmpresaOperatorProfile | null;
+}> {
+  return apiJson('/api/empresa-chat/auth/status', { token });
+}
+
+export async function setupPrimaryEmpresaAccount(input: {
+  username: string;
+  displayName: string;
+  password: string;
+}): Promise<{ ok: boolean; token: string; user: EmpresaOperatorProfile }> {
+  return apiJson('/api/empresa-chat/auth/setup', {
+    method: 'POST',
+    body: input,
+  });
+}
+
+export async function loginEmpresaAccount(input: {
+  username: string;
+  password: string;
+}): Promise<{ ok: boolean; token: string; user: EmpresaOperatorProfile }> {
+  return apiJson('/api/empresa-chat/auth/login', {
+    method: 'POST',
+    body: input,
+  });
+}
+
+export async function logoutEmpresaAccount(token: string | null): Promise<void> {
+  await apiJson('/api/empresa-chat/auth/logout', {
+    method: 'POST',
+    token,
+  }).catch(() => undefined);
+}
+
+export async function openEmpresaEventSource(token: string): Promise<EventSource> {
+  const { ticket } = await apiJson<{ ticket: string }>('/api/empresa-chat/events-ticket', {
+    method: 'POST',
+    token,
+  });
+  return new EventSource(
+    resolveApiUrl(`/api/empresa-chat/events?ticket=${encodeURIComponent(ticket)}`)
+  );
+}
+
+// ============================================================================
+// MODO EMPRESA PANEL APIs
+// ============================================================================
+
+export async function fetchEmpresaLineData(token: string): Promise<{
+  config: PublicChatConfig;
+  stats: EmpresaLineStats;
+}> {
+  return apiJson('/api/empresa-chat/line', { token });
+}
+
+export async function saveEmpresaLineData(
+  token: string,
+  input: {
+    isChatOnline: boolean;
+    whatsappPhone: string;
+    whatsappMessage: string;
+    welcomeTitle: string;
+    welcomeSubtitle: string;
+  }
+): Promise<{ config: PublicChatConfig; stats: EmpresaLineStats }> {
+  return apiJson('/api/empresa-chat/line', {
+    method: 'PUT',
+    token,
+    body: input,
+  });
+}
+
+export async function fetchEmpresaSessions(token: string): Promise<EmpresaChatSessionDTO[]> {
+  const res = await apiJson<{ sessions: EmpresaChatSessionDTO[] }>('/api/empresa-chat/sessions', {
+    token,
+  });
+  return res.sessions;
+}
+
+export async function fetchEmpresaSessionMessages(
+  token: string,
+  sessionId: string
+): Promise<{ session: EmpresaChatSessionDTO; messages: EmpresaChatMessageDTO[] }> {
+  return apiJson(`/api/empresa-chat/sessions/${encodeURIComponent(sessionId)}/messages`, {
+    token,
+  });
+}
+
+export async function sendEmpresaReply(
+  token: string,
+  sessionId: string,
+  text: string
+): Promise<{ session: EmpresaChatSessionDTO; message: EmpresaChatMessageDTO }> {
+  return apiJson(`/api/empresa-chat/sessions/${encodeURIComponent(sessionId)}/reply`, {
+    method: 'POST',
+    token,
+    body: { text },
+  });
+}
+
+export async function markEmpresaSessionRead(token: string, sessionId: string): Promise<void> {
+  await apiJson(`/api/empresa-chat/sessions/${encodeURIComponent(sessionId)}/read`, {
+    method: 'POST',
+    token,
+  });
+}
+
+export async function updateEmpresaSessionStatus(
+  token: string,
+  sessionId: string,
+  status: ChatSessionStatus
+): Promise<{ session: EmpresaChatSessionDTO }> {
+  return apiJson(`/api/empresa-chat/sessions/${encodeURIComponent(sessionId)}/status`, {
+    method: 'PATCH',
+    token,
+    body: { status },
+  });
+}
+
+export async function deleteEmpresaSession(token: string, sessionId: string): Promise<void> {
+  await apiJson(`/api/empresa-chat/sessions/${encodeURIComponent(sessionId)}`, {
+    method: 'DELETE',
+    token,
+  });
+}
+
+export async function fetchEmpresaFlow(token: string): Promise<{
+  flowEnabled: boolean;
+  flow: ChatFlowDefinition;
+  whatsappPhone: string;
+  whatsappMessage: string;
+}> {
+  return apiJson('/api/empresa-chat/flow', { token });
+}
+
+export async function saveEmpresaFlow(
+  token: string,
+  input: { flowEnabled: boolean; flow: ChatFlowDefinition }
+): Promise<{ flowEnabled: boolean; flow: ChatFlowDefinition }> {
+  return apiJson('/api/empresa-chat/flow', {
+    method: 'PUT',
+    token,
+    body: input,
+  });
+}
+
+export async function fetchEmpresaUsers(token: string): Promise<EmpresaOperatorProfile[]> {
+  const res = await apiJson<{ users: EmpresaOperatorProfile[] }>('/api/empresa-chat/users', {
+    token,
+  });
+  return res.users;
+}
+
+export async function createEmpresaUser(
+  token: string,
+  input: {
+    username: string;
+    displayName: string;
+    password: string;
+  } & EmpresaPermissions
+): Promise<EmpresaOperatorProfile> {
+  const res = await apiJson<{ user: EmpresaOperatorProfile }>('/api/empresa-chat/users', {
+    method: 'POST',
+    token,
+    body: input,
+  });
+  return res.user;
+}
+
+export async function updateEmpresaUser(
+  token: string,
+  id: number,
+  input: {
+    displayName?: string;
+    isActive?: boolean;
+    password?: string;
+  } & Partial<EmpresaPermissions>
+): Promise<EmpresaOperatorProfile> {
+  const res = await apiJson<{ user: EmpresaOperatorProfile }>(
+    `/api/empresa-chat/users/${id}`,
+    {
+      method: 'PATCH',
+      token,
+      body: input,
+    }
+  );
+  return res.user;
+}
+
+export async function deleteEmpresaUser(token: string, id: number): Promise<void> {
+  await apiJson(`/api/empresa-chat/users/${id}`, {
+    method: 'DELETE',
+    token,
+  });
+}

@@ -273,7 +273,7 @@ export async function downloadInvoicePdf(options: InvoicePdfOptions): Promise<vo
   ctx.textBaseline = 'top';
   ctx.fillStyle = '#172554';
   ctx.font = `800 34px ${FONT_STACK}`;
-  ctx.fillText('Fundación ULEP', issuerTextX, headerTop + 4);
+  ctx.fillText('La Fundación ULEP', issuerTextX, headerTop + 4);
 
   ctx.fillStyle = '#475569';
   ctx.font = `600 22px ${FONT_STACK}`;
@@ -411,7 +411,7 @@ export async function downloadInvoicePdf(options: InvoicePdfOptions): Promise<vo
   curY += thH + 40;
 
   // Concept item row
-  const conceptText = payment.concept?.trim() || 'Pago institucional Fundación ULEP';
+  const conceptText = payment.concept?.trim() || 'Pago institucional La Fundación ULEP';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   ctx.fillStyle = '#172554';
@@ -527,7 +527,7 @@ export async function downloadInvoicePdf(options: InvoicePdfOptions): Promise<vo
   ctx.fillText(`Línea de atención: ${phoneMain}`, innerLeft + 36, supportBoxY + 114);
 
   ctx.textAlign = 'right';
-  ctx.fillText(`Fundación ULEP · NIT ${nit}`, innerRight - 36, supportBoxY + 74);
+  ctx.fillText(`La Fundación ULEP · NIT ${nit}`, innerRight - 36, supportBoxY + 74);
   const supportAddrLines = wrapTextLines(ctx, addressShort, innerW * 0.44, 2);
   supportAddrLines.forEach((line, i) => {
     ctx.fillText(line, innerRight - 36, supportBoxY + 114 + i * 28);
@@ -547,7 +547,7 @@ export async function downloadInvoicePdf(options: InvoicePdfOptions): Promise<vo
   ctx.fillStyle = '#64748B';
   ctx.font = `600 21px ${FONT_STACK}`;
   ctx.textAlign = 'left';
-  ctx.fillText('Fundación ULEP · Portal de Trámites en Línea', innerLeft, footerBarY + footerBarH / 2);
+  ctx.fillText('La Fundación ULEP · Portal de Trámites en Línea', innerLeft, footerBarY + footerBarH / 2);
   ctx.textAlign = 'right';
   ctx.fillText('Documento informativo oficial', innerRight, footerBarY + footerBarH / 2);
 

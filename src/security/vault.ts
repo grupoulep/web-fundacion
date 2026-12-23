@@ -64,13 +64,40 @@ let _empresa: EmpresaVault | null = null;
 let _pqrs: PqrsVault | null = null;
 let _media: MediaVault | null = null;
 
+function normalizeBrandText(text: string): string {
+  return text
+    .replace(/\b(?:la\s+)?Fundación ULEP\b/gi, 'La Fundación ULEP')
+    .replace(/\bEn ULEP\b/g, 'En La Fundación ULEP')
+    .replace(/\ben ULEP\b/g, 'en La Fundación ULEP')
+    .replace(/\bfacturas ULEP\b/g, 'facturas de La Fundación ULEP');
+}
+
 export function getOrgData(): OrgVault {
   if (!_org) _org = decodePayload<OrgVault>(B_ORG);
   return _org;
 }
 
 export function getHomeData(): HomeVault {
-  if (!_home) _home = decodePayload<HomeVault>(B_HOME);
+  if (!_home) {
+    const raw = decodePayload<HomeVault>(B_HOME);
+    _home = {
+      ...raw,
+      carousel: raw.carousel.map((item) => ({
+        ...item,
+        title: normalizeBrandText(item.title),
+        subtitle: normalizeBrandText(item.subtitle),
+      })),
+      events: raw.events.map((item) => ({
+        ...item,
+        title: normalizeBrandText(item.title),
+      })),
+      timeline: raw.timeline.map((item) => ({
+        ...item,
+        title: normalizeBrandText(item.title),
+        message: normalizeBrandText(item.message),
+      })),
+    };
+  }
   return _home;
 }
 
@@ -80,7 +107,20 @@ export function getCoursesData(): CoursesVault {
 }
 
 export function getEmpresaData(): EmpresaVault {
-  if (!_empresa) _empresa = decodePayload<EmpresaVault>(B_EMPRESA);
+  if (!_empresa) {
+    const raw = decodePayload<EmpresaVault>(B_EMPRESA);
+    _empresa = {
+      ...raw,
+      benefits: raw.benefits.map((item) => ({
+        ...item,
+        description: normalizeBrandText(item.description),
+      })),
+      projects: raw.projects.map((item) => ({
+        ...item,
+        description: normalizeBrandText(item.description),
+      })),
+    };
+  }
   return _empresa;
 }
 

@@ -105,7 +105,7 @@ export default function ColombiaInteractiveMap({ mapSrc }: ColombiaInteractiveMa
       >
         <img
           src={mapSrc}
-          alt="Mapa de Colombia representando el alcance educativo nacional de Fundación ULEP"
+          alt="Mapa de Colombia representando el alcance educativo nacional de La Fundación ULEP"
           referrerPolicy="no-referrer"
           onError={() => setImageError(true)}
           className="w-full h-auto block object-contain mix-blend-multiply"
@@ -183,17 +183,17 @@ export default function ColombiaInteractiveMap({ mapSrc }: ColombiaInteractiveMa
                   ...(pos.isHorizontalAnchored ? {} : { left: `${leftPct}%` }),
                 }}
               >
-                <p className="text-[10px] sm:text-[11px] font-semibold text-brand">
+                <p className="text-[11px] sm:text-[11.5px] font-semibold text-brand">
                   {activeDept.capital}{' '}
                   <span aria-hidden="true" className="text-brand font-bold">
                     ·
                   </span>{' '}
                   <span className="text-brand-dark">Colombia</span>
                 </p>
-                <p className="text-xs sm:text-sm font-bold text-ink mt-0.5 leading-snug">
+                <p className="font-display text-[13px] sm:text-sm font-bold text-ink mt-0.5 leading-snug">
                   {activeDept.name}
                 </p>
-                <p className="text-[11px] sm:text-xs text-ink-muted mt-1 sm:mt-1.5 leading-relaxed">
+                <p className="text-[12px] sm:text-[12.5px] text-ink-muted mt-1 sm:mt-1.5 leading-relaxed">
                   {activeDept.educationalMessage}
                 </p>
               </div>

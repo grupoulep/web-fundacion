@@ -204,8 +204,8 @@ export default function BoldDonationWidget({
             ? ` · Aporte sugerido: $${parsedAmount.toLocaleString('es-CO')} COP`
             : '';
         const description = cleanName
-          ? `Donación Fundación ULEP - ${cleanName}${amountHint}`.slice(0, 100)
-          : `Donación voluntaria Fundación ULEP${amountHint}`.slice(0, 100);
+          ? `Donación La Fundación ULEP - ${cleanName}${amountHint}`.slice(0, 100)
+          : `Donación voluntaria La Fundación ULEP${amountHint}`.slice(0, 100);
         const redirectionUrl =
           window.location.protocol === 'https:'
             ? `${window.location.origin}/tramites.html`
@@ -271,7 +271,7 @@ export default function BoldDonationWidget({
         const checkoutParams: BoldDonationCheckoutConfig = {
           orderId: data.orderId,
           apiKey: data.apiKey,
-          description: data.description || 'Donación voluntaria Fundación ULEP',
+          description: data.description || 'Donación voluntaria La Fundación ULEP',
           renderMode: 'embedded',
         };
 

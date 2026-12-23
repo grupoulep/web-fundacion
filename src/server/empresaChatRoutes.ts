@@ -1,0 +1,1025 @@
+import crypto from 'crypto';
+import express, { type Request, type Response, type NextFunction } from 'express';
+import {
+  appendCompanyReply,
+  appendVisitorMessage,
+  authenticateEmpresaUser,
+  claimPrimaryEmpresaOwner,
+  countEmpresaChatUsers,
+  createChatSession,
+  createEmpresaOperator,
+  deleteChatSessionById,
+  deleteEmpresaOperator,
+  getChatSessionWithMessages,
+  getEmpresaUserById,
+  getLineStats,
+  getPublicChatConfig,
+  isValidUsername,
+  listAllChatSessions,
+  listEmpresaUsers,
+  markSessionRead,
+  normalizeUsername,
+  setSessionStatus,
+  updateChatFlowSettings,
+  updateEmpresaOperator,
+  updateLineSettings,
+} from '../db/empresaChat.ts';
+import type {
+  EmpresaOperatorProfile,
+  EmpresaPermissions,
+} from '../types/empresaChat.ts';
+
+const SESSION_ID_REGEX = /^chat_[A-Za-z0-9_-]{18,64}$/;
+const TOKEN_TTL_MS = 8 * 60 * 60 * 1000;
+const SSE_TICKET_TTL_MS = 30 * 1000;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const MAX_LOGIN_ATTEMPTS = 12;
+
+interface EmpresaAuthSession {
+  userId: number | 'env-owner';
+  username: string;
+  expiresAt: number;
+}
+
+interface EmpresaAuthRequest extends Request {
+  empresaUser?: EmpresaOperatorProfile;
+  empresaToken?: string;
+}
+
+const activeEmpresaSessions = new Map<string, EmpresaAuthSession>();
+const sseTickets = new Map<string, { userId: number | 'env-owner'; expiresAt: number }>();
+const loginRateMap = new Map<string, { count: number; resetAt: number }>();
+
+// Real-time SSE subscriber registries
+const publicClients = new Set<{ res: Response; sessionId: string | null }>();
+const companyClients = new Set<{ res: Response; userId: number | 'env-owner' }>();
+
+function safeEqualStrings(a: string, b: string): boolean {
+  const hashA = crypto.createHash('sha256').update(a, 'utf8').digest();
+  const hashB = crypto.createHash('sha256').update(b, 'utf8').digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+function getEnvOwnerCredentials(): { username: string; password: string } | null {
+  const u = process.env.EMPRESA_CHAT_USERNAME?.trim() || '';
+  const p = process.env.EMPRESA_CHAT_PASSWORD?.trim() || '';
+  if (!u || !p) return null;
+  return { username: u, password: p };
+}
+
+function buildEnvOwnerProfile(username: string): EmpresaOperatorProfile {
+  const now = new Date().toISOString();
+  return {
+    id: 0,
+    username: normalizeUsername(username),
+    displayName: 'Administrador Principal',
+    isOwner: true,
+    isActive: true,
+    permLinea: true,
+    permChat: true,
+    permFlujos: true,
+    permConfig: true,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function extractClientIp(req: Request): string {
+  const xff = req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim()) return xff.split(',')[0].trim();
+  return req.socket?.remoteAddress || req.ip || 'unknown';
+}
+
+function checkLoginRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const rec = loginRateMap.get(ip);
+  if (!rec || rec.resetAt <= now) {
+    loginRateMap.set(ip, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
+    return true;
+  }
+  if (rec.count >= MAX_LOGIN_ATTEMPTS) return false;
+  rec.count += 1;
+  return true;
+}
+
+function extractBearer(req: Request): string | null {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  const token = authHeader.slice(7).trim();
+  return token.length > 0 ? token : null;
+}
+
+function issueEmpresaToken(userId: number | 'env-owner', username: string): string {
+  const now = Date.now();
+  for (const [k, v] of activeEmpresaSessions.entries()) {
+    if (v.expiresAt <= now) activeEmpresaSessions.delete(k);
+  }
+  const token = crypto.randomBytes(32).toString('hex');
+  activeEmpresaSessions.set(token, {
+    userId,
+    username,
+    expiresAt: now + TOKEN_TTL_MS,
+  });
+  return token;
+}
+
+function revokeUserSessions(userId: number): void {
+  for (const [token, sess] of activeEmpresaSessions.entries()) {
+    if (sess.userId === userId) {
+      activeEmpresaSessions.delete(token);
+    }
+  }
+  for (const client of companyClients) {
+    if (client.userId === userId) {
+      try {
+        client.res.end();
+      } catch {
+        // Ignore already-closed stream
+      }
+      companyClients.delete(client);
+    }
+  }
+}
+
+async function resolveUserFromToken(token: string): Promise<EmpresaOperatorProfile | null> {
+  const sess = activeEmpresaSessions.get(token);
+  if (!sess) return null;
+  if (sess.expiresAt <= Date.now()) {
+    activeEmpresaSessions.delete(token);
+    return null;
+  }
+  if (sess.userId === 'env-owner') {
+    const envCreds = getEnvOwnerCredentials();
+    if (!envCreds) return null;
+    return buildEnvOwnerProfile(envCreds.username);
+  }
+  const user = await getEmpresaUserById(sess.userId);
+  if (!user || !user.isActive) {
+    activeEmpresaSessions.delete(token);
+    return null;
+  }
+  return user;
+}
+
+function writeSseEvent(res: Response, eventName: string, payload: unknown): void {
+  try {
+    res.write(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
+  } catch {
+    // Ignore write failure on closed socket
+  }
+}
+
+function broadcastConfigUpdated(config: unknown): void {
+  for (const client of publicClients) {
+    writeSseEvent(client.res, 'config_updated', config);
+  }
+  for (const client of companyClients) {
+    writeSseEvent(client.res, 'config_updated', config);
+  }
+}
+
+function broadcastChatEvent(
+  eventName: string,
+  sessionId: string,
+  payload: unknown
+): void {
+  for (const client of companyClients) {
+    writeSseEvent(client.res, eventName, payload);
+  }
+  for (const client of publicClients) {
+    if (client.sessionId === sessionId) {
+      writeSseEvent(client.res, eventName, payload);
+    }
+  }
+}
+
+export function createEmpresaChatRouter() {
+  const router = express.Router();
+
+  const requireEmpresaAuth = async (
+    req: EmpresaAuthRequest,
+    res: Response,
+    next: NextFunction
+  ) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const token = extractBearer(req);
+    if (!token) {
+      res.status(401).json({ error: 'Debes iniciar sesión en Modo Empresa.' });
+      return;
+    }
+    const user = await resolveUserFromToken(token);
+    if (!user) {
+      res.status(401).json({ error: 'Tu sesión expiró o tu cuenta fue desactivada.' });
+      return;
+    }
+    req.empresaUser = user;
+    req.empresaToken = token;
+    next();
+  };
+
+  const requirePermission = (perm: keyof EmpresaPermissions) => {
+    return (req: EmpresaAuthRequest, res: Response, next: NextFunction) => {
+      const user = req.empresaUser;
+      if (!user || (!user.isOwner && !user[perm])) {
+        res.status(403).json({
+          error: 'No tienes permiso para acceder a esta sección en Modo Empresa.',
+        });
+        return;
+      }
+      next();
+    };
+  };
+
+  // ==========================================================================
+  // PUBLIC VISITOR ENDPOINTS (Line config, WhatsApp fallback, Flows & Chat)
+  // ==========================================================================
+
+  router.get('/api/chat/public/config', async (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const config = await getPublicChatConfig();
+      res.json({ config });
+    } catch (error) {
+      console.error('Failed to load public chat config:', error);
+      res.status(500).json({ error: 'No se pudo cargar la configuración del chat.' });
+    }
+  });
+
+  // Real-time public SSE stream (line online/offline status + optional scoped visitor session)
+  router.get('/api/chat/public/stream', (req: Request, res: Response) => {
+    const rawSessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId.trim() : '';
+    const sessionId = SESSION_ID_REGEX.test(rawSessionId) ? rawSessionId : null;
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    const entry = { res, sessionId };
+    publicClients.add(entry);
+    writeSseEvent(res, 'connected', { ok: true });
+
+    const keepAlive = setInterval(() => {
+      try {
+        res.write(': keepalive\n\n');
+      } catch {
+        // Ignore
+      }
+    }, 25000);
+
+    req.on('close', () => {
+      clearInterval(keepAlive);
+      publicClients.delete(entry);
+    });
+  });
+
+  router.post('/api/chat/public/sessions', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const config = await getPublicChatConfig();
+      if (!config.isChatOnline) {
+        res.status(409).json({
+          error: 'El chat en línea está inactivo en este momento. Puedes escribirnos por WhatsApp.',
+        });
+        return;
+      }
+
+      const visitorName = typeof req.body?.visitorName === 'string' ? req.body.visitorName.trim() : '';
+      const topic = typeof req.body?.topic === 'string' ? req.body.topic.trim() : 'Información general';
+      const firstMessage =
+        typeof req.body?.firstMessage === 'string' ? req.body.firstMessage.trim() : '';
+      const flowSummary =
+        typeof req.body?.flowSummary === 'string' ? req.body.flowSummary.trim() : '';
+
+      if (!visitorName || visitorName.length > 100) {
+        res.status(400).json({ error: 'Ingresa tu nombre para iniciar el chat.' });
+        return;
+      }
+      if (!firstMessage || firstMessage.length > 1000) {
+        res.status(400).json({ error: 'Escribe un mensaje válido para comenzar.' });
+        return;
+      }
+
+      const created = await createChatSession({
+        visitorName,
+        topic,
+        firstMessage,
+        flowSummary,
+      });
+
+      broadcastChatEvent('session_created', created.session.sessionId, created);
+      res.status(201).json(created);
+    } catch (error) {
+      console.error('Failed to create public chat session:', error);
+      res.status(500).json({ error: 'No se pudo iniciar la conversación.' });
+    }
+  });
+
+  router.get('/api/chat/public/sessions/:sessionId', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const sessionId = String(req.params.sessionId ?? '').trim();
+    if (!SESSION_ID_REGEX.test(sessionId)) {
+      res.status(400).json({ error: 'Sesión inválida.' });
+      return;
+    }
+
+    try {
+      const data = await getChatSessionWithMessages(sessionId);
+      if (!data) {
+        res.status(404).json({ error: 'Conversación no encontrada.' });
+        return;
+      }
+      res.json(data);
+    } catch (error) {
+      console.error('Failed to read public chat session:', error);
+      res.status(500).json({ error: 'No se pudo cargar la conversación.' });
+    }
+  });
+
+  router.post(
+    '/api/chat/public/sessions/:sessionId/messages',
+    async (req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      const sessionId = String(req.params.sessionId ?? '').trim();
+      if (!SESSION_ID_REGEX.test(sessionId)) {
+        res.status(400).json({ error: 'Sesión inválida.' });
+        return;
+      }
+
+      const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+      const visitorName =
+        typeof req.body?.visitorName === 'string' ? req.body.visitorName.trim() : undefined;
+
+      if (!text || text.length > 1000) {
+        res.status(400).json({ error: 'Escribe un mensaje válido.' });
+        return;
+      }
+
+      try {
+        const result = await appendVisitorMessage({ sessionId, visitorName, text });
+        if (!result) {
+          res.status(409).json({
+            error: 'La conversación no existe o ya fue cerrada por el equipo de atención.',
+          });
+          return;
+        }
+        broadcastChatEvent('message_created', sessionId, result);
+        res.status(201).json(result);
+      } catch (error) {
+        console.error('Failed to append visitor chat message:', error);
+        res.status(500).json({ error: 'No se pudo enviar tu mensaje.' });
+      }
+    }
+  );
+
+  router.post('/api/chat/public/sessions/:sessionId/read', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const sessionId = String(req.params.sessionId ?? '').trim();
+    if (!SESSION_ID_REGEX.test(sessionId)) {
+      res.status(400).json({ error: 'Sesión inválida.' });
+      return;
+    }
+
+    try {
+      const session = await markSessionRead(sessionId, 'visitor');
+      if (session) {
+        broadcastChatEvent('session_updated', sessionId, { session });
+      }
+      res.json({ ok: true, session });
+    } catch (error) {
+      console.error('Failed to mark visitor read:', error);
+      res.status(500).json({ error: 'No se pudo actualizar la lectura.' });
+    }
+  });
+
+  // ==========================================================================
+  // MODO EMPRESA AUTHENTICATION (USERNAME & PASSWORD ONLY)
+  // ==========================================================================
+
+  router.get('/api/empresa-chat/auth/status', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const envCreds = getEnvOwnerCredentials();
+      const dbUserCount = await countEmpresaChatUsers();
+      const configured = Boolean(envCreds) || dbUserCount > 0;
+
+      const token = extractBearer(req);
+      const user = token ? await resolveUserFromToken(token) : null;
+
+      res.json({
+        configured,
+        authenticated: Boolean(user),
+        user,
+      });
+    } catch (error) {
+      console.error('Failed to check empresa auth status:', error);
+      res.status(500).json({ error: 'No se pudo verificar el acceso a Modo Empresa.' });
+    }
+  });
+
+  // One-time atomic first-run account claim when neither env vars nor DB users exist
+  router.post('/api/empresa-chat/auth/setup', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const envCreds = getEnvOwnerCredentials();
+      if (envCreds || (await countEmpresaChatUsers()) > 0) {
+        res.status(409).json({
+          error: 'El acceso a Modo Empresa ya está configurado. Inicia sesión con tus credenciales.',
+        });
+        return;
+      }
+
+      const username = normalizeUsername(
+        typeof req.body?.username === 'string' ? req.body.username : ''
+      );
+      const displayName =
+        typeof req.body?.displayName === 'string' ? req.body.displayName.trim() : username;
+      const password = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
+
+      if (!isValidUsername(username)) {
+        res.status(400).json({
+          error:
+            'El usuario debe tener entre 3 y 50 caracteres (letras minúsculas, números, punto, guion o guion bajo).',
+        });
+        return;
+      }
+      if (password.length < 6 || password.length > 128) {
+        res.status(400).json({
+          error: 'La contraseña debe tener entre 6 y 128 caracteres.',
+        });
+        return;
+      }
+
+      const owner = await claimPrimaryEmpresaOwner({
+        username,
+        displayName,
+        password,
+      });
+      if (!owner) {
+        res.status(409).json({ error: 'El acceso inicial ya fue configurado.' });
+        return;
+      }
+
+      const token = issueEmpresaToken(owner.id, owner.username);
+      res.status(201).json({ ok: true, token, user: owner });
+    } catch (error) {
+      console.error('Empresa setup failed:', error);
+      res.status(500).json({ error: 'No se pudo configurar la cuenta principal.' });
+    }
+  });
+
+  router.post('/api/empresa-chat/auth/login', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ip = extractClientIp(req);
+    if (!checkLoginRateLimit(ip)) {
+      res.status(429).json({
+        error: 'Demasiados intentos fallidos. Espera unos minutos antes de volver a intentarlo.',
+      });
+      return;
+    }
+
+    try {
+      const rawUsername = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+      const password = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
+
+      if (!rawUsername || !password || rawUsername.length > 80 || password.length > 128) {
+        res.status(400).json({ error: 'Ingresa tu usuario y contraseña.' });
+        return;
+      }
+
+      // Check env owner credentials first (if configured)
+      const envCreds = getEnvOwnerCredentials();
+      if (
+        envCreds &&
+        safeEqualStrings(normalizeUsername(rawUsername), normalizeUsername(envCreds.username)) &&
+        safeEqualStrings(password, envCreds.password)
+      ) {
+        loginRateMap.delete(ip);
+        const profile = buildEnvOwnerProfile(envCreds.username);
+        const token = issueEmpresaToken('env-owner', profile.username);
+        res.json({ ok: true, token, user: profile });
+        return;
+      }
+
+      const user = await authenticateEmpresaUser(rawUsername, password);
+      if (!user) {
+        res.status(401).json({ error: 'Usuario o contraseña incorrectos, o cuenta desactivada.' });
+        return;
+      }
+
+      loginRateMap.delete(ip);
+      const token = issueEmpresaToken(user.id, user.username);
+      res.json({ ok: true, token, user });
+    } catch (error) {
+      console.error('Empresa login failed:', error);
+      res.status(500).json({ error: 'No se pudo verificar el acceso en este momento.' });
+    }
+  });
+
+  router.post('/api/empresa-chat/auth/logout', (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const token = extractBearer(req);
+    if (token) {
+      activeEmpresaSessions.delete(token);
+    }
+    res.json({ ok: true });
+  });
+
+  // Short-lived single-use SSE ticket so Bearer tokens never appear in URLs
+  router.post(
+    '/api/empresa-chat/events-ticket',
+    requireEmpresaAuth,
+    (req: EmpresaAuthRequest, res: Response) => {
+      const now = Date.now();
+      for (const [k, v] of sseTickets.entries()) {
+        if (v.expiresAt <= now) sseTickets.delete(k);
+      }
+      const userId = req.empresaUser!.id === 0 ? 'env-owner' : req.empresaUser!.id;
+      const ticket = crypto.randomBytes(24).toString('hex');
+      sseTickets.set(ticket, { userId, expiresAt: now + SSE_TICKET_TTL_MS });
+      res.json({ ticket });
+    }
+  );
+
+  router.get('/api/empresa-chat/events', (req: Request, res: Response) => {
+    const ticket = typeof req.query.ticket === 'string' ? req.query.ticket.trim() : '';
+    const record = ticket ? sseTickets.get(ticket) : undefined;
+    if (!record || record.expiresAt <= Date.now()) {
+      if (ticket) sseTickets.delete(ticket);
+      res.status(401).json({ error: 'Ticket de conexión inválido o expirado.' });
+      return;
+    }
+    sseTickets.delete(ticket);
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    const entry = { res, userId: record.userId };
+    companyClients.add(entry);
+    writeSseEvent(res, 'connected', { ok: true });
+
+    const keepAlive = setInterval(() => {
+      try {
+        res.write(': keepalive\n\n');
+      } catch {
+        // Ignore
+      }
+    }, 25000);
+
+    req.on('close', () => {
+      clearInterval(keepAlive);
+      companyClients.delete(entry);
+    });
+  });
+
+  // ==========================================================================
+  // PANEL 1: LÍNEA (Activate public chat vs WhatsApp redirect fallback)
+  // ==========================================================================
+
+  router.get(
+    '/api/empresa-chat/line',
+    requireEmpresaAuth,
+    requirePermission('permLinea'),
+    async (_req: EmpresaAuthRequest, res: Response) => {
+      try {
+        const [config, stats] = await Promise.all([getPublicChatConfig(), getLineStats()]);
+        res.json({ config, stats });
+      } catch (error) {
+        console.error('Failed to load line settings:', error);
+        res.status(500).json({ error: 'No se pudo cargar el estado de la línea.' });
+      }
+    }
+  );
+
+  router.put(
+    '/api/empresa-chat/line',
+    requireEmpresaAuth,
+    requirePermission('permLinea'),
+    async (req: EmpresaAuthRequest, res: Response) => {
+      try {
+        const isChatOnline = Boolean(req.body?.isChatOnline);
+        const whatsappPhone =
+          typeof req.body?.whatsappPhone === 'string' ? req.body.whatsappPhone : '';
+        const whatsappMessage =
+          typeof req.body?.whatsappMessage === 'string' ? req.body.whatsappMessage : '';
+        const welcomeTitle =
+          typeof req.body?.welcomeTitle === 'string' ? req.body.welcomeTitle : undefined;
+        const welcomeSubtitle =
+          typeof req.body?.welcomeSubtitle === 'string' ? req.body.welcomeSubtitle : undefined;
+
+        const config = await updateLineSettings({
+          isChatOnline,
+          whatsappPhone,
+          whatsappMessage,
+          welcomeTitle,
+          welcomeSubtitle,
+          updatedBy: req.empresaUser!.username,
+        });
+
+        broadcastConfigUpdated(config);
+        const stats = await getLineStats();
+        res.json({ config, stats });
+      } catch (error) {
+        console.error('Failed to update line settings:', error);
+        res.status(500).json({ error: 'No se pudo actualizar la configuración de la línea.' });
+      }
+    }
+  );
+
+  // ==========================================================================
+  // PANEL 2: CHAT (Live visitor sessions & operator replies)
+  // ==========================================================================
+
+  router.get(
+    '/api/empresa-chat/sessions',
+    requireEmpresaAuth,
+    requirePermission('permChat'),
+    async (_req: EmpresaAuthRequest, res: Response) => {
+      try {
+        const sessions = await listAllChatSessions();
+        res.json({ sessions });
+      } catch (error) {
+        console.error('Failed to list chat sessions:', error);
+        res.status(500).json({ error: 'No se pudieron cargar las conversaciones.' });
+      }
+    }
+  );
+
+  router.get(
+    '/api/empresa-chat/sessions/:sessionId/messages',
+    requireEmpresaAuth,
+    requirePermission('permChat'),
+    async (req: EmpresaAuthRequest, res: Response) => {
+      const sessionId = String(req.params.sessionId ?? '').trim();
+      if (!SESSION_ID_REGEX.test(sessionId)) {
+        res.status(400).json({ error: 'Sesión inválida.' });
+        return;
+      }
+
+      try {
+        const data = await getChatSessionWithMessages(sessionId);
+        if (!data) {
+          res.status(404).json({ error: 'Conversación no encontrada.' });
+          return;
+        }
+        res.json(data);
+      } catch (error) {
+        console.error('Failed to fetch session messages:', error);
+        res.status(500).json({ error: 'No se pudieron cargar los mensajes.' });
+      }
+    }
+  );
+
+  router.post(
+    '/api/empresa-chat/sessions/:sessionId/reply',
+    requireEmpresaAuth,
+    requirePermission('permChat'),
+    async (req: EmpresaAuthRequest, res: Response) => {
+      const sessionId = String(req.params.sessionId ?? '').trim();
+      if (!SESSION_ID_REGEX.test(sessionId)) {
+        res.status(400).json({ error: 'Sesión inválida.' });
+        return;
+      }
+      const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+      if (!text || text.length > 1000) {
+        res.status(400).json({ error: 'Escribe una respuesta válida.' });
+        return;
+      }
+
+      try {
+        const senderName = req.empresaUser?.displayName
+          ? `${req.empresaUser.displayName} · La Fundación ULEP`
+          : 'La Fundación ULEP';
+        const result = await appendCompanyReply({ sessionId, senderName, text });
+        if (!result) {
+          res.status(404).json({ error: 'Conversación no encontrada.' });
+          return;
+        }
+        broadcastChatEvent('message_created', sessionId, result);
+        res.status(201).json(result);
+      } catch (error) {
+        console.error('Failed to send company reply:', error);
+        res.status(500).json({ error: 'No se pudo enviar la respuesta.' });
+      }
+    }
+  );
+
+  router.post(
+    '/api/empresa-chat/sessions/:sessionId/read',
+    requireEmpresaAuth,
+    requirePermission('permChat'),
+    async (req: EmpresaAuthRequest, res: Response) => {
+      const sessionId = String(req.params.sessionId ?? '').trim();
+      if (!SESSION_ID_REGEX.test(sessionId)) {
+        res.status(400).json({ error: 'Sesión inválida.' });
+        return;
+      }
+
+      try {
+        const session = await markSessionRead(sessionId, 'company');
+        if (session) {
+          broadcastChatEvent('session_updated', sessionId, { session });
+        }
+        res.json({ ok: true, session });
+      } catch (error) {
+        console.error('Failed to mark company read:', error);
+        res.status(500).json({ error: 'No se pudo marcar como leído.' });
+      }
+    }
+  );
+
+  router.patch(
+    '/api/empresa-chat/sessions/:sessionId/status',
+    requireEmpresaAuth,
+    requirePermission('permChat'),
+    async (req: EmpresaAuthRequest, res: Response) => {
+      const sessionId = String(req.params.sessionId ?? '').trim();
+      if (!SESSION_ID_REGEX.test(sessionId)) {
+        res.status(400).json({ error: 'Sesión inválida.' });
+        return;
+      }
+      const status = req.body?.status === 'CLOSED' ? 'CLOSED' : 'OPEN';
+
+      try {
+        const session = await setSessionStatus(sessionId, status);
+        if (!session) {
+          res.status(404).json({ error: 'Conversación no encontrada.' });
+          return;
+        }
+        broadcastChatEvent('session_updated', sessionId, { session });
+        res.json({ session });
+      } catch (error) {
+        console.error('Failed to update chat status:', error);
+        res.status(500).json({ error: 'No se pudo cambiar el estado del chat.' });
+      }
+    }
+  );
+
+  router.delete(
+    '/api/empresa-chat/sessions/:sessionId',
+    requireEmpresaAuth,
+    requirePermission('permChat'),
+    async (req: EmpresaAuthRequest, res: Response) => {
+      const sessionId = String(req.params.sessionId ?? '').trim();
+      if (!SESSION_ID_REGEX.test(sessionId)) {
+        res.status(400).json({ error: 'Sesión inválida.' });
+        return;
+      }
+
+      try {
+        const deleted = await deleteChatSessionById(sessionId);
+        if (deleted) {
+          broadcastChatEvent('session_deleted', sessionId, { sessionId });
+        }
+        res.json({ ok: true });
+      } catch (error) {
+        console.error('Failed to delete chat session:', error);
+        res.status(500).json({ error: 'No se pudo eliminar la conversación.' });
+      }
+    }
+  );
+
+  // ==========================================================================
+  // PANEL 3: FLUJOS DE CHATS (Conversation flow builder & live simulator)
+  // ==========================================================================
+
+  router.get(
+    '/api/empresa-chat/flow',
+    requireEmpresaAuth,
+    requirePermission('permFlujos'),
+    async (_req: EmpresaAuthRequest, res: Response) => {
+      try {
+        const config = await getPublicChatConfig();
+        res.json({
+          flowEnabled: config.flowEnabled,
+          flow: config.flow,
+          whatsappPhone: config.whatsappPhone,
+          whatsappMessage: config.whatsappMessage,
+        });
+      } catch (error) {
+        console.error('Failed to fetch chat flow:', error);
+        res.status(500).json({ error: 'No se pudo cargar el flujo de conversaciones.' });
+      }
+    }
+  );
+
+  router.put(
+    '/api/empresa-chat/flow',
+    requireEmpresaAuth,
+    requirePermission('permFlujos'),
+    async (req: EmpresaAuthRequest, res: Response) => {
+      try {
+        const flowEnabled = Boolean(req.body?.flowEnabled);
+        const config = await updateChatFlowSettings({
+          flowEnabled,
+          flow: req.body?.flow,
+          updatedBy: req.empresaUser!.username,
+        });
+        broadcastConfigUpdated(config);
+        res.json({
+          flowEnabled: config.flowEnabled,
+          flow: config.flow,
+        });
+      } catch (error) {
+        console.error('Failed to update chat flow:', error);
+        res.status(500).json({ error: 'No se pudo guardar el flujo de conversaciones.' });
+      }
+    }
+  );
+
+  // ==========================================================================
+  // PANEL 4: CONFIGURACIÓN (Team users & granular permissions management)
+  // ==========================================================================
+
+  router.get(
+    '/api/empresa-chat/users',
+    requireEmpresaAuth,
+    requirePermission('permConfig'),
+    async (_req: EmpresaAuthRequest, res: Response) => {
+      try {
+        const users = await listEmpresaUsers();
+        res.json({ users });
+      } catch (error) {
+        console.error('Failed to list empresa users:', error);
+        res.status(500).json({ error: 'No se pudo cargar la lista de usuarios.' });
+      }
+    }
+  );
+
+  router.post(
+    '/api/empresa-chat/users',
+    requireEmpresaAuth,
+    requirePermission('permConfig'),
+    async (req: EmpresaAuthRequest, res: Response) => {
+      try {
+        const username = normalizeUsername(
+          typeof req.body?.username === 'string' ? req.body.username : ''
+        );
+        const displayName =
+          typeof req.body?.displayName === 'string' ? req.body.displayName.trim() : username;
+        const password = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
+
+        if (!isValidUsername(username)) {
+          res.status(400).json({
+            error:
+              'Usuario inválido. Usa entre 3 y 50 caracteres (minúsculas, números, punto o guiones).',
+          });
+          return;
+        }
+        if (password.length < 6 || password.length > 128) {
+          res.status(400).json({
+            error: 'La contraseña debe tener entre 6 y 128 caracteres.',
+          });
+          return;
+        }
+
+        const permissions: EmpresaPermissions = {
+          permLinea: Boolean(req.body?.permLinea),
+          permChat: Boolean(req.body?.permChat),
+          permFlujos: Boolean(req.body?.permFlujos),
+          permConfig: Boolean(req.body?.permConfig),
+        };
+
+        if (
+          !permissions.permLinea &&
+          !permissions.permChat &&
+          !permissions.permFlujos &&
+          !permissions.permConfig
+        ) {
+          res.status(400).json({
+            error: 'Asigna al menos un permiso al nuevo usuario.',
+          });
+          return;
+        }
+
+        const user = await createEmpresaOperator({
+          username,
+          displayName,
+          password,
+          permissions,
+        });
+
+        res.status(201).json({ user });
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : '';
+        if (/unique|duplicate/i.test(msg)) {
+          res.status(409).json({ error: 'Ya existe un usuario con ese nombre de acceso.' });
+          return;
+        }
+        console.error('Failed to create empresa user:', error);
+        res.status(500).json({ error: 'No se pudo crear el usuario.' });
+      }
+    }
+  );
+
+  router.patch(
+    '/api/empresa-chat/users/:id',
+    requireEmpresaAuth,
+    requirePermission('permConfig'),
+    async (req: EmpresaAuthRequest, res: Response) => {
+      const targetId = Number.parseInt(String(req.params.id ?? ''), 10);
+      if (!Number.isInteger(targetId) || targetId <= 0) {
+        res.status(400).json({ error: 'Identificador de usuario inválido.' });
+        return;
+      }
+
+      if (req.empresaUser!.id === targetId && req.body?.permConfig === false) {
+        res.status(400).json({
+          error: 'No puedes quitarte el permiso de Configuración a ti mismo.',
+        });
+        return;
+      }
+
+      const password =
+        typeof req.body?.password === 'string' && req.body.password.trim().length > 0
+          ? req.body.password.trim()
+          : undefined;
+      if (password && (password.length < 6 || password.length > 128)) {
+        res.status(400).json({
+          error: 'La nueva contraseña debe tener entre 6 y 128 caracteres.',
+        });
+        return;
+      }
+
+      try {
+        const targetUser = await getEmpresaUserById(targetId);
+        if (!targetUser) {
+          res.status(404).json({ error: 'Usuario no encontrado.' });
+          return;
+        }
+        if (targetUser.isOwner && !req.empresaUser!.isOwner) {
+          res.status(403).json({
+            error: 'Solo el administrador principal puede modificar su propia cuenta.',
+          });
+          return;
+        }
+
+        const updated = await updateEmpresaOperator(targetId, {
+          displayName:
+            typeof req.body?.displayName === 'string' ? req.body.displayName : undefined,
+          isActive: typeof req.body?.isActive === 'boolean' ? req.body.isActive : undefined,
+          password,
+          permissions: {
+            ...(typeof req.body?.permLinea === 'boolean' ? { permLinea: req.body.permLinea } : {}),
+            ...(typeof req.body?.permChat === 'boolean' ? { permChat: req.body.permChat } : {}),
+            ...(typeof req.body?.permFlujos === 'boolean'
+              ? { permFlujos: req.body.permFlujos }
+              : {}),
+            ...(typeof req.body?.permConfig === 'boolean'
+              ? { permConfig: req.body.permConfig }
+              : {}),
+          },
+        });
+
+        if (!updated) {
+          res.status(404).json({ error: 'Usuario no encontrado.' });
+          return;
+        }
+        if (!updated.isActive) {
+          revokeUserSessions(updated.id);
+        }
+
+        res.json({ user: updated });
+      } catch (error) {
+        console.error('Failed to update empresa user:', error);
+        res.status(500).json({ error: 'No se pudo actualizar el usuario.' });
+      }
+    }
+  );
+
+  router.delete(
+    '/api/empresa-chat/users/:id',
+    requireEmpresaAuth,
+    requirePermission('permConfig'),
+    async (req: EmpresaAuthRequest, res: Response) => {
+      const targetId = Number.parseInt(String(req.params.id ?? ''), 10);
+      if (!Number.isInteger(targetId) || targetId <= 0) {
+        res.status(400).json({ error: 'Identificador inválido.' });
+        return;
+      }
+      if (req.empresaUser!.id === targetId) {
+        res.status(400).json({ error: 'No puedes eliminar tu propia cuenta activa.' });
+        return;
+      }
+
+      try {
+        const deleted = await deleteEmpresaOperator(targetId);
+        if (!deleted) {
+          res.status(400).json({
+            error: 'No se puede eliminar al administrador principal o el usuario no existe.',
+          });
+          return;
+        }
+        revokeUserSessions(targetId);
+        res.json({ ok: true });
+      } catch (error) {
+        console.error('Failed to delete empresa user:', error);
+        res.status(500).json({ error: 'No se pudo eliminar el usuario.' });
+      }
+    }
+  );
+
+  return router;
+}

@@ -500,6 +500,120 @@
         "updatedBy",
         "updatedAt"
       ]
+    },
+    "ChatSession": {
+      "title": "ChatSession",
+      "description": "Sesión de chat en vivo entre un visitante del sitio y el equipo de La Fundación ULEP en Modo Empresa.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "description": "Identificador único de alta entropía de la conversación.",
+          "minLength": 20,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]{20,64}$"
+        },
+        "visitorName": {
+          "type": "string",
+          "description": "Nombre corto ingresado por el visitante para el chat.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "topic": {
+          "type": "string",
+          "description": "Tema o motivo de la consulta en el chat.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "description": "Estado actual de la conversación.",
+          "enum": ["OPEN", "CLOSED"]
+        },
+        "lastMessageText": {
+          "type": "string",
+          "description": "Extracto del último mensaje enviado en la conversación.",
+          "maxLength": 500
+        },
+        "lastMessageSender": {
+          "type": "string",
+          "description": "Quién envió el último mensaje (visitante o empresa).",
+          "enum": ["visitor", "company"]
+        },
+        "unreadByCompany": {
+          "type": "number",
+          "description": "Cantidad de mensajes sin leer por el equipo en Modo Empresa (0 a 10000)."
+        },
+        "unreadByVisitor": {
+          "type": "number",
+          "description": "Cantidad de respuestas sin leer por el visitante (0 a 10000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha y hora de inicio de la conversación generada por el servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha y hora de última actividad generada por el servidor."
+        }
+      },
+      "required": [
+        "sessionId",
+        "visitorName",
+        "topic",
+        "status",
+        "lastMessageText",
+        "lastMessageSender",
+        "unreadByCompany",
+        "unreadByVisitor",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Mensaje inmutable dentro de una sesión de chat en vivo.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "description": "Identificador de la sesión padre de chat.",
+          "minLength": 20,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]{20,64}$"
+        },
+        "sender": {
+          "type": "string",
+          "description": "Rol del remitente del mensaje.",
+          "enum": ["visitor", "company"]
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Nombre visible del remitente.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "text": {
+          "type": "string",
+          "description": "Contenido del mensaje enviado.",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca de tiempo de envío generada por el servidor."
+        }
+      },
+      "required": [
+        "sessionId",
+        "sender",
+        "senderName",
+        "text",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -542,6 +656,14 @@
     "/billing_settings/{settingId}": {
       "schema": { "$ref": "#/entities/BillingSettings" },
       "description": "Configuración global de impuestos y cobros de pasarela Bold aplicada únicamente a facturas no pagadas (documento exacto 'global')."
+    },
+    "/chat_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/ChatSession" },
+      "description": "Conversaciones de chat en vivo iniciadas desde el botón flotante (consulta por sessionId exacto de alta entropía; listado global exclusivo para Modo Empresa)."
+    },
+    "/chat_sessions/{sessionId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Subcolección inmutable de mensajes pertenecientes a una sesión de chat en vivo."
     }
   }
 }
