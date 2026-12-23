@@ -62,6 +62,89 @@ export interface EmpresaLineStats {
 export type ChatSessionStatus = 'OPEN' | 'CLOSED';
 export type ChatMessageSender = 'visitor' | 'company' | 'bot';
 
+export interface SavedChatFlow {
+  id: string;
+  name: string;
+  description: string;
+  isActive: boolean;
+  flow: ChatFlowDefinition;
+  updatedAt: string;
+}
+
+export interface ChatQuickShortcut {
+  id: string;
+  trigger: string;
+  title: string;
+  text: string;
+}
+
+export interface VisitorContactInfo {
+  fullName: string;
+  documentId: string;
+  phone: string;
+  email: string;
+  city: string;
+  personType: string;
+  observations: string;
+}
+
+export interface InternalChatNote {
+  id: string;
+  authorName: string;
+  authorUsername: string;
+  text: string;
+  createdAt: string;
+}
+
+export const EMPTY_VISITOR_CONTACT: VisitorContactInfo = {
+  fullName: '',
+  documentId: '',
+  phone: '',
+  email: '',
+  city: '',
+  personType: 'Persona',
+  observations: '',
+};
+
+export const DEFAULT_CHAT_SHORTCUTS: ChatQuickShortcut[] = [
+  {
+    id: 'sc_saludo',
+    trigger: 'saludo',
+    title: 'Saludo inicial',
+    text: '¡Hola! Gracias por comunicarte con La Fundación ULEP. ¿En qué podemos ayudarte hoy?',
+  },
+  {
+    id: 'sc_horarios',
+    trigger: 'horarios',
+    title: 'Horarios de atención',
+    text: 'Nuestro horario de atención es de lunes a viernes de 8:00 a. m. a 5:00 p. m.',
+  },
+  {
+    id: 'sc_pagos',
+    trigger: 'pagos',
+    title: 'Consulta de pagos',
+    text: 'Puedes consultar tus pagos, paz y salvo y trámites en línea ingresando con tu número de cédula en la sección Trámites de nuestra página.',
+  },
+  {
+    id: 'sc_cursos',
+    trigger: 'cursos',
+    title: 'Información de cursos',
+    text: 'Contamos con programas virtuales prácticos en negocios, emprendimiento y formación productiva. ¿Qué curso te interesa conocer?',
+  },
+  {
+    id: 'sc_datos',
+    trigger: 'datos',
+    title: 'Solicitar datos',
+    text: 'Para ayudarte mejor, ¿me podrías compartir tu nombre completo, número de cédula y un teléfono de contacto?',
+  },
+  {
+    id: 'sc_despedida',
+    trigger: 'despedida',
+    title: 'Despedida amable',
+    text: 'Con mucho gusto. Si necesitas algo más, aquí estaremos disponibles para ayudarte. ¡Que tengas un excelente día!',
+  },
+];
+
 export interface EmpresaChatSessionDTO {
   sessionId: string;
   visitorName: string;
@@ -71,6 +154,8 @@ export interface EmpresaChatSessionDTO {
   lastMessageSender: ChatMessageSender;
   unreadByCompany: number;
   unreadByVisitor: number;
+  contact?: VisitorContactInfo;
+  internalNotes?: InternalChatNote[];
   createdAt: string;
   updatedAt: string;
 }

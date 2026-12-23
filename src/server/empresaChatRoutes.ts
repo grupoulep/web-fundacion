@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import {
+  addSessionInternalNote,
   appendCompanyReply,
   appendVisitorMessage,
   authenticateEmpresaUser,
@@ -10,19 +11,25 @@ import {
   createEmpresaOperator,
   deleteChatSessionById,
   deleteEmpresaOperator,
+  deleteSessionInternalNote,
   getChatSessionWithMessages,
+  getChatShortcuts,
   getEmpresaUserById,
   getLineStats,
   getPublicChatConfig,
+  getSavedFlowsCatalog,
   isValidUsername,
   listAllChatSessions,
   listEmpresaUsers,
   markSessionRead,
   normalizeUsername,
+  saveChatShortcuts,
+  saveSavedFlowsCatalog,
   setSessionStatus,
   updateChatFlowSettings,
   updateEmpresaOperator,
   updateLineSettings,
+  updateSessionContact,
 } from '../db/empresaChat.ts';
 import type {
   EmpresaOperatorProfile,
@@ -190,6 +197,12 @@ function broadcastChatEvent(
     if (client.sessionId === sessionId) {
       writeSseEvent(client.res, eventName, payload);
     }
+  }
+}
+
+function broadcastCompanyOnlyEvent(eventName: string, payload: unknown): void {
+  for (const client of companyClients) {
+    writeSseEvent(client.res, eventName, payload);
   }
 }
 
@@ -659,7 +672,7 @@ export function createEmpresaChatRouter() {
       }
 
       try {
-        const data = await getChatSessionWithMessages(sessionId);
+        const data = await getChatSessionWithMessages(sessionId, true);
         if (!data) {
           res.status(404).json({ error: 'Conversación no encontrada.' });
           return;
@@ -781,9 +794,176 @@ export function createEmpresaChatRouter() {
     }
   );
 
+  // Private visitor personal data (Modo Empresa only — never sent to public clients)
+  router.put(
+    '/api/empresa-chat/sessions/:sessionId/contact',
+    requireEmpresaAuth,
+    requirePermission('permChat'),
+    async (req: EmpresaAuthRequest, res: Response) => {
+      const sessionId = String(req.params.sessionId ?? '').trim();
+      if (!SESSION_ID_REGEX.test(sessionId)) {
+        res.status(400).json({ error: 'Sesión inválida.' });
+        return;
+      }
+
+      try {
+        const session = await updateSessionContact(sessionId, {
+          fullName: typeof req.body?.fullName === 'string' ? req.body.fullName : undefined,
+          documentId: typeof req.body?.documentId === 'string' ? req.body.documentId : '',
+          phone: typeof req.body?.phone === 'string' ? req.body.phone : '',
+          email: typeof req.body?.email === 'string' ? req.body.email : '',
+          city: typeof req.body?.city === 'string' ? req.body.city : '',
+          personType: typeof req.body?.personType === 'string' ? req.body.personType : 'Persona',
+          observations: typeof req.body?.observations === 'string' ? req.body.observations : '',
+        });
+        if (!session) {
+          res.status(404).json({ error: 'Conversación no encontrada.' });
+          return;
+        }
+        broadcastCompanyOnlyEvent('session_updated', { session });
+        res.json({ session });
+      } catch (error) {
+        console.error('Failed to update contact profile:', error);
+        res.status(500).json({ error: 'No se pudieron guardar los datos personales.' });
+      }
+    }
+  );
+
+  // Staff-only internal comments (Modo Empresa only — never exposed publicly)
+  router.post(
+    '/api/empresa-chat/sessions/:sessionId/notes',
+    requireEmpresaAuth,
+    requirePermission('permChat'),
+    async (req: EmpresaAuthRequest, res: Response) => {
+      const sessionId = String(req.params.sessionId ?? '').trim();
+      if (!SESSION_ID_REGEX.test(sessionId)) {
+        res.status(400).json({ error: 'Sesión inválida.' });
+        return;
+      }
+      const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+      if (!text || text.length > 1000) {
+        res.status(400).json({ error: 'Escribe un comentario interno válido.' });
+        return;
+      }
+
+      try {
+        const result = await addSessionInternalNote({
+          sessionId,
+          authorName: req.empresaUser?.displayName || 'Equipo ULEP',
+          authorUsername: req.empresaUser?.username || '',
+          text,
+        });
+        if (!result) {
+          res.status(404).json({ error: 'Conversación no encontrada.' });
+          return;
+        }
+        broadcastCompanyOnlyEvent('session_updated', { session: result.session });
+        res.status(201).json(result);
+      } catch (error) {
+        console.error('Failed to add internal note:', error);
+        res.status(500).json({ error: 'No se pudo guardar el comentario interno.' });
+      }
+    }
+  );
+
+  router.delete(
+    '/api/empresa-chat/sessions/:sessionId/notes/:noteId',
+    requireEmpresaAuth,
+    requirePermission('permChat'),
+    async (req: EmpresaAuthRequest, res: Response) => {
+      const sessionId = String(req.params.sessionId ?? '').trim();
+      const noteId = String(req.params.noteId ?? '').trim();
+      if (!SESSION_ID_REGEX.test(sessionId) || !/^note_[a-f0-9]{16}$/.test(noteId)) {
+        res.status(400).json({ error: 'Identificador inválido.' });
+        return;
+      }
+
+      try {
+        const session = await deleteSessionInternalNote(sessionId, noteId);
+        if (!session) {
+          res.status(404).json({ error: 'Conversación no encontrada.' });
+          return;
+        }
+        broadcastCompanyOnlyEvent('session_updated', { session });
+        res.json({ session });
+      } catch (error) {
+        console.error('Failed to delete internal note:', error);
+        res.status(500).json({ error: 'No se pudo eliminar el comentario interno.' });
+      }
+    }
+  );
+
+  // Team quick-reply shortcuts (/atajos)
+  router.get(
+    '/api/empresa-chat/shortcuts',
+    requireEmpresaAuth,
+    requirePermission('permChat'),
+    async (_req: EmpresaAuthRequest, res: Response) => {
+      try {
+        const shortcuts = await getChatShortcuts();
+        res.json({ shortcuts });
+      } catch (error) {
+        console.error('Failed to fetch chat shortcuts:', error);
+        res.status(500).json({ error: 'No se pudieron cargar los atajos.' });
+      }
+    }
+  );
+
+  router.put(
+    '/api/empresa-chat/shortcuts',
+    requireEmpresaAuth,
+    requirePermission('permChat'),
+    async (req: EmpresaAuthRequest, res: Response) => {
+      try {
+        const shortcuts = await saveChatShortcuts({
+          shortcuts: req.body?.shortcuts,
+          updatedBy: req.empresaUser!.username,
+        });
+        res.json({ shortcuts });
+      } catch (error) {
+        console.error('Failed to save chat shortcuts:', error);
+        res.status(500).json({ error: 'No se pudieron guardar los atajos.' });
+      }
+    }
+  );
+
   // ==========================================================================
-  // PANEL 3: FLUJOS DE CHATS (Conversation flow builder & live simulator)
+  // PANEL 3: FLUJOS DE CHATS (Named flow cards + single-active enforcement)
   // ==========================================================================
+
+  router.get(
+    '/api/empresa-chat/flows',
+    requireEmpresaAuth,
+    requirePermission('permFlujos'),
+    async (_req: EmpresaAuthRequest, res: Response) => {
+      try {
+        const data = await getSavedFlowsCatalog();
+        res.json(data);
+      } catch (error) {
+        console.error('Failed to fetch flows catalog:', error);
+        res.status(500).json({ error: 'No se pudieron cargar los flujos de conversación.' });
+      }
+    }
+  );
+
+  router.put(
+    '/api/empresa-chat/flows',
+    requireEmpresaAuth,
+    requirePermission('permFlujos'),
+    async (req: EmpresaAuthRequest, res: Response) => {
+      try {
+        const result = await saveSavedFlowsCatalog({
+          flows: req.body?.flows,
+          updatedBy: req.empresaUser!.username,
+        });
+        broadcastConfigUpdated(result.config);
+        res.json({ flows: result.flows });
+      } catch (error) {
+        console.error('Failed to save flows catalog:', error);
+        res.status(500).json({ error: 'No se pudieron guardar los flujos de conversación.' });
+      }
+    }
+  );
 
   router.get(
     '/api/empresa-chat/flow',

@@ -9,17 +9,23 @@ import {
 } from './schema.ts';
 import {
   DEFAULT_CHAT_FLOW,
+  DEFAULT_CHAT_SHORTCUTS,
+  EMPTY_VISITOR_CONTACT,
   type ChatFlowDefinition,
   type ChatFlowNode,
   type ChatFlowOption,
   type ChatMessageSender,
+  type ChatQuickShortcut,
   type ChatSessionStatus,
   type EmpresaChatMessageDTO,
   type EmpresaChatSessionDTO,
   type EmpresaLineStats,
   type EmpresaOperatorProfile,
   type EmpresaPermissions,
+  type InternalChatNote,
   type PublicChatConfig,
+  type SavedChatFlow,
+  type VisitorContactInfo,
 } from '../types/empresaChat.ts';
 
 const GLOBAL_SETTINGS_KEY = 'global';
@@ -192,7 +198,117 @@ function serializeOperator(row: typeof empresaChatUsers.$inferSelect): EmpresaOp
   };
 }
 
-function serializeSession(row: typeof empresaChatSessions.$inferSelect): EmpresaChatSessionDTO {
+function parseVisitorContact(rawJson: string, fallbackName: string): VisitorContactInfo {
+  try {
+    const parsed = JSON.parse(rawJson) as Partial<VisitorContactInfo> | null;
+    if (parsed && typeof parsed === 'object') {
+      return {
+        fullName: clampSingleLine(parsed.fullName ?? fallbackName, 120) || fallbackName,
+        documentId: clampSingleLine(parsed.documentId ?? '', 40),
+        phone: clampSingleLine(parsed.phone ?? '', 40),
+        email: clampSingleLine(parsed.email ?? '', 120),
+        city: clampSingleLine(parsed.city ?? '', 80),
+        personType: clampSingleLine(parsed.personType ?? 'Persona', 40) || 'Persona',
+        observations: clampMultiline(parsed.observations ?? '', 600),
+      };
+    }
+  } catch {
+    // Ignore malformed JSON
+  }
+  return { ...EMPTY_VISITOR_CONTACT, fullName: fallbackName };
+}
+
+function parseInternalNotes(rawJson: string): InternalChatNote[] {
+  try {
+    const parsed = JSON.parse(rawJson);
+    if (!Array.isArray(parsed)) return [];
+    const notes: InternalChatNote[] = [];
+    for (const item of parsed.slice(0, 100)) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      const id = clampSingleLine(obj.id, 60);
+      const text = clampMultiline(obj.text, 1000);
+      if (!id || !text) continue;
+      notes.push({
+        id,
+        authorName: clampSingleLine(obj.authorName || 'Equipo ULEP', 100),
+        authorUsername: clampSingleLine(obj.authorUsername || '', 60),
+        text,
+        createdAt:
+          typeof obj.createdAt === 'string' && obj.createdAt.trim()
+            ? obj.createdAt
+            : new Date().toISOString(),
+      });
+    }
+    return notes;
+  } catch {
+    return [];
+  }
+}
+
+export function sanitizeChatShortcuts(raw: unknown): ChatQuickShortcut[] {
+  if (!Array.isArray(raw)) return DEFAULT_CHAT_SHORTCUTS;
+  const list: ChatQuickShortcut[] = [];
+  const seenTriggers = new Set<string>();
+
+  for (const item of raw.slice(0, 40)) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const trigger = clampSingleLine(obj.trigger, 30)
+      .toLowerCase()
+      .replace(/^\/+/, '')
+      .replace(/[^a-z0-9_-]/g, '');
+    const text = clampMultiline(obj.text, 800);
+    if (!trigger || !text || seenTriggers.has(trigger)) continue;
+    seenTriggers.add(trigger);
+
+    const id =
+      clampSingleLine(obj.id, 40).replace(/[^a-zA-Z0-9_-]/g, '') ||
+      `sc_${list.length + 1}_${Date.now().toString(36)}`;
+    const title = clampSingleLine(obj.title, 60) || trigger;
+    list.push({ id, trigger, title, text });
+  }
+
+  return list;
+}
+
+export function sanitizeSavedFlowsCatalog(raw: unknown): SavedChatFlow[] {
+  if (!Array.isArray(raw)) return [];
+  const sanitized: SavedChatFlow[] = [];
+  const seenIds = new Set<string>();
+  let activeAlreadyFound = false;
+
+  for (const item of raw.slice(0, 30)) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const id =
+      clampSingleLine(obj.id, 48).replace(/[^a-zA-Z0-9_-]/g, '') ||
+      `flow_${sanitized.length + 1}_${Date.now().toString(36)}`;
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+
+    const name = clampSingleLine(obj.name, 80) || `Flujo ${sanitized.length + 1}`;
+    const description = clampSingleLine(obj.description ?? '', 200);
+    const wantsActive = Boolean(obj.isActive);
+    const isActive = wantsActive && !activeAlreadyFound;
+    if (isActive) activeAlreadyFound = true;
+
+    const flow = sanitizeFlowDefinition(obj.flow);
+    const updatedAt =
+      typeof obj.updatedAt === 'string' && obj.updatedAt.trim()
+        ? obj.updatedAt
+        : new Date().toISOString();
+
+    sanitized.push({ id, name, description, isActive, flow, updatedAt });
+  }
+
+  return sanitized;
+}
+
+function serializeSession(
+  row: typeof empresaChatSessions.$inferSelect,
+  includePrivate = false
+): EmpresaChatSessionDTO {
   const status: ChatSessionStatus = row.status === 'CLOSED' ? 'CLOSED' : 'OPEN';
   const lastMessageSender: ChatMessageSender =
     row.lastMessageSender === 'company'
@@ -209,6 +325,12 @@ function serializeSession(row: typeof empresaChatSessions.$inferSelect): Empresa
     lastMessageSender,
     unreadByCompany: row.unreadByCompany,
     unreadByVisitor: row.unreadByVisitor,
+    ...(includePrivate
+      ? {
+          contact: parseVisitorContact(row.contactJson, row.visitorName),
+          internalNotes: parseInternalNotes(row.internalNotesJson),
+        }
+      : {}),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -545,6 +667,138 @@ export async function updateChatFlowSettings(input: {
   return mapSettingsRow(updated[0]);
 }
 
+export async function getSavedFlowsCatalog(): Promise<{
+  flows: SavedChatFlow[];
+  whatsappPhone: string;
+  whatsappMessage: string;
+}> {
+  await getPublicChatConfig();
+  const rows = await db
+    .select()
+    .from(empresaChatSettings)
+    .where(eq(empresaChatSettings.slotKey, GLOBAL_SETTINGS_KEY))
+    .limit(1);
+
+  const row = rows[0];
+  if (!row) {
+    return {
+      flows: [
+        {
+          id: 'flow_principal',
+          name: 'Flujo principal de atención',
+          description: 'Bienvenida y rutas rápidas para visitantes de La Fundación ULEP.',
+          isActive: true,
+          flow: DEFAULT_CHAT_FLOW,
+          updatedAt: new Date().toISOString(),
+        },
+      ],
+      whatsappPhone: '573169008561',
+      whatsappMessage: 'Hola La Fundación ULEP, me gustaría recibir información.',
+    };
+  }
+
+  let parsedFlows: SavedChatFlow[] = [];
+  try {
+    parsedFlows = sanitizeSavedFlowsCatalog(JSON.parse(row.flowsJson));
+  } catch {
+    parsedFlows = [];
+  }
+
+  if (parsedFlows.length === 0) {
+    let legacyFlow = DEFAULT_CHAT_FLOW;
+    try {
+      legacyFlow = sanitizeFlowDefinition(JSON.parse(row.flowJson));
+    } catch {
+      legacyFlow = DEFAULT_CHAT_FLOW;
+    }
+    parsedFlows = [
+      {
+        id: 'flow_principal',
+        name: 'Flujo principal de atención',
+        description: 'Bienvenida y rutas rápidas para visitantes de La Fundación ULEP.',
+        isActive: row.flowEnabled,
+        flow: legacyFlow,
+        updatedAt: row.updatedAt.toISOString(),
+      },
+    ];
+  }
+
+  return {
+    flows: parsedFlows,
+    whatsappPhone: row.whatsappPhone,
+    whatsappMessage: row.whatsappMessage,
+  };
+}
+
+export async function saveSavedFlowsCatalog(input: {
+  flows: unknown;
+  updatedBy: string;
+}): Promise<{ flows: SavedChatFlow[]; config: PublicChatConfig }> {
+  await getPublicChatConfig();
+  const cleanFlows = sanitizeSavedFlowsCatalog(input.flows);
+  const activeFlow = cleanFlows.find((f) => f.isActive) ?? null;
+
+  const updated = await db
+    .update(empresaChatSettings)
+    .set({
+      flowsJson: JSON.stringify(cleanFlows),
+      flowEnabled: Boolean(activeFlow),
+      flowJson: JSON.stringify(activeFlow ? activeFlow.flow : DEFAULT_CHAT_FLOW),
+      updatedBy: clampSingleLine(input.updatedBy, 80),
+      updatedAt: new Date(),
+    })
+    .where(eq(empresaChatSettings.slotKey, GLOBAL_SETTINGS_KEY))
+    .returning();
+
+  return {
+    flows: cleanFlows,
+    config: mapSettingsRow(updated[0]),
+  };
+}
+
+export async function getChatShortcuts(): Promise<ChatQuickShortcut[]> {
+  await getPublicChatConfig();
+  const rows = await db
+    .select({ shortcutsJson: empresaChatSettings.shortcutsJson })
+    .from(empresaChatSettings)
+    .where(eq(empresaChatSettings.slotKey, GLOBAL_SETTINGS_KEY))
+    .limit(1);
+
+  const rawStr = rows[0]?.shortcutsJson;
+  if (!rawStr || rawStr === '[]') {
+    return DEFAULT_CHAT_SHORTCUTS;
+  }
+
+  try {
+    const parsed = JSON.parse(rawStr);
+    if (Array.isArray(parsed) && parsed.length === 0) {
+      return [];
+    }
+    return sanitizeChatShortcuts(parsed);
+  } catch {
+    return DEFAULT_CHAT_SHORTCUTS;
+  }
+}
+
+export async function saveChatShortcuts(input: {
+  shortcuts: unknown;
+  updatedBy: string;
+}): Promise<ChatQuickShortcut[]> {
+  await getPublicChatConfig();
+  const cleanShortcuts = sanitizeChatShortcuts(input.shortcuts);
+
+  await db
+    .update(empresaChatSettings)
+    .set({
+      shortcutsJson: JSON.stringify(cleanShortcuts),
+      updatedBy: clampSingleLine(input.updatedBy, 80),
+      updatedAt: new Date(),
+    })
+    .where(eq(empresaChatSettings.slotKey, GLOBAL_SETTINGS_KEY));
+
+  return cleanShortcuts;
+}
+
 export async function getLineStats(): Promise<EmpresaLineStats> {
   const rows = await db
     .select({
@@ -630,7 +884,8 @@ export async function createChatSession(input: {
 }
 
 export async function getChatSessionWithMessages(
-  sessionId: string
+  sessionId: string,
+  includePrivate = false
 ): Promise<{ session: EmpresaChatSessionDTO; messages: EmpresaChatMessageDTO[] } | null> {
   const sessionRows = await db
     .select()
@@ -647,7 +902,7 @@ export async function getChatSessionWithMessages(
     .orderBy(asc(empresaChatMessages.createdAt), asc(empresaChatMessages.id));
 
   return {
-    session: serializeSession(sessionRows[0]),
+    session: serializeSession(sessionRows[0], includePrivate),
     messages: messageRows.map(serializeMessage),
   };
 }
@@ -658,7 +913,7 @@ export async function listAllChatSessions(): Promise<EmpresaChatSessionDTO[]> {
     .from(empresaChatSessions)
     .orderBy(desc(empresaChatSessions.updatedAt), desc(empresaChatSessions.id))
     .limit(150);
-  return rows.map(serializeSession);
+  return rows.map((row) => serializeSession(row, true));
 }
 
 export async function appendVisitorMessage(input: {
@@ -806,4 +1061,104 @@ export async function deleteChatSessionById(sessionId: string): Promise<boolean>
     .where(eq(empresaChatSessions.sessionId, sessionId))
     .returning({ sessionId: empresaChatSessions.sessionId });
   return deleted.length > 0;
+}
+
+export async function updateSessionContact(
+  sessionId: string,
+  rawContact: Partial<VisitorContactInfo>
+): Promise<EmpresaChatSessionDTO | null> {
+  const existingRows = await db
+    .select()
+    .from(empresaChatSessions)
+    .where(eq(empresaChatSessions.sessionId, sessionId))
+    .limit(1);
+  const existing = existingRows[0];
+  if (!existing) return null;
+
+  const fullName =
+    clampSingleLine(rawContact.fullName ?? existing.visitorName, 120) || existing.visitorName;
+  const cleanContact: VisitorContactInfo = {
+    fullName,
+    documentId: clampSingleLine(rawContact.documentId ?? '', 40),
+    phone: clampSingleLine(rawContact.phone ?? '', 40),
+    email: clampSingleLine(rawContact.email ?? '', 120),
+    city: clampSingleLine(rawContact.city ?? '', 80),
+    personType: clampSingleLine(rawContact.personType ?? 'Persona', 40) || 'Persona',
+    observations: clampMultiline(rawContact.observations ?? '', 600),
+  };
+
+  const updated = await db
+    .update(empresaChatSessions)
+    .set({
+      visitorName: fullName,
+      contactJson: JSON.stringify(cleanContact),
+    })
+    .where(eq(empresaChatSessions.sessionId, sessionId))
+    .returning();
+
+  return updated[0] ? serializeSession(updated[0], true) : null;
+}
+
+export async function addSessionInternalNote(input: {
+  sessionId: string;
+  authorName: string;
+  authorUsername: string;
+  text: string;
+}): Promise<{ session: EmpresaChatSessionDTO; note: InternalChatNote } | null> {
+  const existingRows = await db
+    .select()
+    .from(empresaChatSessions)
+    .where(eq(empresaChatSessions.sessionId, input.sessionId))
+    .limit(1);
+  const existing = existingRows[0];
+  if (!existing) return null;
+
+  const text = clampMultiline(input.text, 1000);
+  if (!text) return null;
+
+  const currentNotes = parseInternalNotes(existing.internalNotesJson);
+  const newNote: InternalChatNote = {
+    id: `note_${crypto.randomBytes(8).toString('hex')}`,
+    authorName: clampSingleLine(input.authorName || 'Equipo ULEP', 100),
+    authorUsername: clampSingleLine(input.authorUsername || '', 60),
+    text,
+    createdAt: new Date().toISOString(),
+  };
+
+  const nextNotes = [...currentNotes.slice(-99), newNote];
+  const updated = await db
+    .update(empresaChatSessions)
+    .set({
+      internalNotesJson: JSON.stringify(nextNotes),
+    })
+    .where(eq(empresaChatSessions.sessionId, input.sessionId))
+    .returning();
+
+  return updated[0] ? { session: serializeSession(updated[0], true), note: newNote } : null;
+}
+
+export async function deleteSessionInternalNote(
+  sessionId: string,
+  noteId: string
+): Promise<EmpresaChatSessionDTO | null> {
+  const existingRows = await db
+    .select()
+    .from(empresaChatSessions)
+    .where(eq(empresaChatSessions.sessionId, sessionId))
+    .limit(1);
+  const existing = existingRows[0];
+  if (!existing) return null;
+
+  const currentNotes = parseInternalNotes(existing.internalNotesJson);
+  const nextNotes = currentNotes.filter((n) => n.id !== noteId);
+
+  const updated = await db
+    .update(empresaChatSessions)
+    .set({
+      internalNotesJson: JSON.stringify(nextNotes),
+    })
+    .where(eq(empresaChatSessions.sessionId, sessionId))
+    .returning();
+
+  return updated[0] ? serializeSession(updated[0], true) : null;
 }

@@ -123,6 +123,8 @@ export const empresaChatSettings = pgTable('empresa_chat_settings', {
   welcomeSubtitle: text('welcome_subtitle').notNull().default('La Fundación ULEP'),
   flowEnabled: boolean('flow_enabled').notNull().default(true),
   flowJson: text('flow_json').notNull().default('{}'),
+  flowsJson: text('flows_json').notNull().default('[]'),
+  shortcutsJson: text('shortcuts_json').notNull().default('[]'),
   updatedBy: text('updated_by').notNull().default('system'),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
@@ -138,6 +140,8 @@ export const empresaChatSessions = pgTable('empresa_chat_sessions', {
   lastMessageSender: text('last_message_sender').notNull().default('visitor'),
   unreadByCompany: integer('unread_by_company').notNull().default(0),
   unreadByVisitor: integer('unread_by_visitor').notNull().default(0),
+  contactJson: text('contact_json').notNull().default('{}'),
+  internalNotesJson: text('internal_notes_json').notNull().default('[]'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });

@@ -1,13 +1,17 @@
 import { resolveApiUrl } from '../lib/apiUrl';
 import type {
   ChatFlowDefinition,
+  ChatQuickShortcut,
   ChatSessionStatus,
   EmpresaChatMessageDTO,
   EmpresaChatSessionDTO,
   EmpresaLineStats,
   EmpresaOperatorProfile,
   EmpresaPermissions,
+  InternalChatNote,
   PublicChatConfig,
+  SavedChatFlow,
+  VisitorContactInfo,
 } from '../types/empresaChat';
 
 export const VISITOR_SESSION_STORAGE_KEY = 'ulep_live_chat_session_v2';
@@ -275,6 +279,82 @@ export async function deleteEmpresaSession(token: string, sessionId: string): Pr
   await apiJson(`/api/empresa-chat/sessions/${encodeURIComponent(sessionId)}`, {
     method: 'DELETE',
     token,
+  });
+}
+
+export async function saveEmpresaSessionContact(
+  token: string,
+  sessionId: string,
+  contact: VisitorContactInfo
+): Promise<{ session: EmpresaChatSessionDTO }> {
+  return apiJson(`/api/empresa-chat/sessions/${encodeURIComponent(sessionId)}/contact`, {
+    method: 'PUT',
+    token,
+    body: contact,
+  });
+}
+
+export async function addEmpresaInternalNote(
+  token: string,
+  sessionId: string,
+  text: string
+): Promise<{ session: EmpresaChatSessionDTO; note: InternalChatNote }> {
+  return apiJson(`/api/empresa-chat/sessions/${encodeURIComponent(sessionId)}/notes`, {
+    method: 'POST',
+    token,
+    body: { text },
+  });
+}
+
+export async function deleteEmpresaInternalNote(
+  token: string,
+  sessionId: string,
+  noteId: string
+): Promise<{ session: EmpresaChatSessionDTO }> {
+  return apiJson(
+    `/api/empresa-chat/sessions/${encodeURIComponent(sessionId)}/notes/${encodeURIComponent(noteId)}`,
+    {
+      method: 'DELETE',
+      token,
+    }
+  );
+}
+
+export async function fetchEmpresaShortcuts(token: string): Promise<ChatQuickShortcut[]> {
+  const res = await apiJson<{ shortcuts: ChatQuickShortcut[] }>('/api/empresa-chat/shortcuts', {
+    token,
+  });
+  return res.shortcuts;
+}
+
+export async function saveEmpresaShortcuts(
+  token: string,
+  shortcuts: ChatQuickShortcut[]
+): Promise<ChatQuickShortcut[]> {
+  const res = await apiJson<{ shortcuts: ChatQuickShortcut[] }>('/api/empresa-chat/shortcuts', {
+    method: 'PUT',
+    token,
+    body: { shortcuts },
+  });
+  return res.shortcuts;
+}
+
+export async function fetchEmpresaFlowsCatalog(token: string): Promise<{
+  flows: SavedChatFlow[];
+  whatsappPhone: string;
+  whatsappMessage: string;
+}> {
+  return apiJson('/api/empresa-chat/flows', { token });
+}
+
+export async function saveEmpresaFlowsCatalog(
+  token: string,
+  flows: SavedChatFlow[]
+): Promise<{ flows: SavedChatFlow[] }> {
+  return apiJson('/api/empresa-chat/flows', {
+    method: 'PUT',
+    token,
+    body: { flows },
   });
 }
 

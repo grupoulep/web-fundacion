@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   CheckCircle2,
+  Copy,
   ExternalLink,
   GitBranch,
   GripVertical,
@@ -10,18 +12,21 @@ import {
   LayoutGrid,
   Loader2,
   MessageSquare,
+  Pencil,
   Plus,
+  Power,
   RotateCcw,
   Save,
   SlidersHorizontal,
   Smartphone,
   Trash2,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import {
-  fetchEmpresaFlow,
-  saveEmpresaFlow,
+  fetchEmpresaFlowsCatalog,
+  saveEmpresaFlowsCatalog,
 } from '../security/empresaChatApi';
 import {
   DEFAULT_CHAT_FLOW,
@@ -29,6 +34,7 @@ import {
   type ChatFlowNode,
   type ChatFlowOption,
   type ChatFlowOptionAction,
+  type SavedChatFlow,
 } from '../types/empresaChat';
 
 interface EmpresaFlowBuilderPanelProps {
@@ -196,10 +202,56 @@ function getOptionAnchorY(node: ChatFlowNode, optionIndex: number): number {
   return baseY + PIECE_HEADER_HEIGHT + PIECE_BODY_ESTIMATE + optionIndex * OPTION_ROW_HEIGHT + 16;
 }
 
+function buildBlankFlow(flowName: string): ChatFlowDefinition {
+  const startId = 'inicio';
+  return {
+    startNodeId: startId,
+    nodes: [
+      {
+        id: startId,
+        title: 'Bienvenida',
+        message: `¡Hola! Gracias por comunicarte con La Fundación ULEP (${flowName}). ¿En qué podemos ayudarte hoy?`,
+        position: { x: 64, y: 120 },
+        options: [
+          {
+            id: `opt_${Date.now().toString(36)}_1`,
+            label: 'Hablar con un asesor',
+            action: 'handoff',
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function formatFlowDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'Reciente';
+  return d.toLocaleDateString('es-CO', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
 export default function EmpresaFlowBuilderPanel({ token }: EmpresaFlowBuilderPanelProps) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [flowEnabled, setFlowEnabled] = useState(true);
+
+  // Organized Multi-Flow Library (strictly max 1 active at a time)
+  const [flows, setFlows] = useState<SavedChatFlow[]>([]);
+  const [editingFlowId, setEditingFlowId] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState('');
+  const [editingDescription, setEditingDescription] = useState('');
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [newFlowName, setNewFlowName] = useState('');
+  const [newFlowDesc, setNewFlowDesc] = useState('');
+  const [newFlowTemplate, setNewFlowTemplate] = useState<'general' | 'blank'>('general');
+  const [newFlowActivate, setNewFlowActivate] = useState(false);
+  const [confirmDeleteFlowId, setConfirmDeleteFlowId] = useState<string | null>(null);
+
+  // Active editor canvas state
+  const [flowEnabled, setFlowEnabled] = useState(false);
   const [flow, setFlow] = useState<ChatFlowDefinition>(() =>
     ensureNodePositions(DEFAULT_CHAT_FLOW)
   );
@@ -245,23 +297,32 @@ export default function EmpresaFlowBuilderPanel({ token }: EmpresaFlowBuilderPan
     );
   };
 
+  const openFlowInEditor = (item: SavedChatFlow) => {
+    const laidOut = ensureNodePositions(item.flow);
+    setEditingFlowId(item.id);
+    setEditingName(item.name);
+    setEditingDescription(item.description);
+    setFlowEnabled(item.isActive);
+    setFlow(laidOut);
+    setSelectedNodeId(laidOut.startNodeId);
+    setRightTab('editor');
+    setFeedback(null);
+    resetSimulator(laidOut);
+  };
+
   useEffect(() => {
     let active = true;
     setLoading(true);
-    void fetchEmpresaFlow(token)
-      .then((data) => {
+    void fetchEmpresaFlowsCatalog(token)
+      .then((catalog) => {
         if (!active) return;
-        const laidOut = ensureNodePositions(data.flow);
-        setFlowEnabled(data.flowEnabled);
-        setFlow(laidOut);
-        setSelectedNodeId(laidOut.startNodeId);
-        resetSimulator(laidOut);
+        setFlows(catalog.flows);
       })
       .catch((err) => {
         if (!active) return;
         setFeedback({
           type: 'err',
-          text: err instanceof Error ? err.message : 'No se pudo cargar el flujo.',
+          text: err instanceof Error ? err.message : 'No se pudieron cargar los flujos.',
         });
       })
       .finally(() => {
@@ -271,7 +332,6 @@ export default function EmpresaFlowBuilderPanel({ token }: EmpresaFlowBuilderPan
     return () => {
       active = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
   // Global pointer move/up listeners for smooth 60fps piece dragging & wire connecting
@@ -491,26 +551,152 @@ export default function EmpresaFlowBuilderPanel({ token }: EmpresaFlowBuilderPan
     }));
   };
 
-  const handleSave = async () => {
+  const persistCatalog = async (nextFlows: SavedChatFlow[], successMsg: string) => {
     setSaving(true);
     setFeedback(null);
     try {
-      const saved = await saveEmpresaFlow(token, { flowEnabled, flow });
-      const laidOut = ensureNodePositions(saved.flow);
-      setFlowEnabled(saved.flowEnabled);
-      setFlow(laidOut);
-      resetSimulator(laidOut);
-      setFeedback({
-        type: 'ok',
-        text: 'Flujo visual guardado y publicado en vivo para los visitantes.',
-      });
+      const saved = await saveEmpresaFlowsCatalog(token, nextFlows);
+      setFlows(saved.flows);
+      setFeedback({ type: 'ok', text: successMsg });
+      return saved.flows;
     } catch (err) {
       setFeedback({
         type: 'err',
-        text: err instanceof Error ? err.message : 'No se pudo guardar el flujo.',
+        text: err instanceof Error ? err.message : 'No se pudieron guardar los flujos.',
       });
+      return null;
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleToggleActiveFlow = async (targetFlowId: string) => {
+    if (saving) return;
+    const target = flows.find((f) => f.id === targetFlowId);
+    if (!target) return;
+
+    const willActivate = !target.isActive;
+    const nextFlows = flows.map((f) => ({
+      ...f,
+      // Strict single-active rule: activating one automatically deactivates all others
+      isActive: willActivate ? f.id === targetFlowId : false,
+      updatedAt: f.id === targetFlowId ? new Date().toISOString() : f.updatedAt,
+    }));
+
+    await persistCatalog(
+      nextFlows,
+      willActivate
+        ? `"${target.name}" ahora es el único flujo activo en el chat público.`
+        : `"${target.name}" fue pausado. Actualmente no hay ningún flujo activo.`
+    );
+  };
+
+  const handleCreateFlow = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (saving) return;
+    const name = newFlowName.trim();
+    if (!name) return;
+
+    const nowIso = new Date().toISOString();
+    const flowDef =
+      newFlowTemplate === 'blank'
+        ? buildBlankFlow(name)
+        : ensureNodePositions(DEFAULT_CHAT_FLOW);
+
+    const created: SavedChatFlow = {
+      id: `flow_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      name: name.slice(0, 80),
+      description: newFlowDesc.trim().slice(0, 200),
+      isActive: newFlowActivate,
+      flow: flowDef,
+      updatedAt: nowIso,
+    };
+
+    const nextFlows: SavedChatFlow[] = [
+      ...flows.map((f) => (newFlowActivate ? { ...f, isActive: false } : f)),
+      created,
+    ];
+
+    const saved = await persistCatalog(
+      nextFlows,
+      newFlowActivate
+        ? `Flujo "${created.name}" creado y activado para el chat público.`
+        : `Flujo "${created.name}" creado correctamente.`
+    );
+    if (saved) {
+      const savedCreated = saved.find((f) => f.id === created.id) ?? created;
+      setShowCreateModal(false);
+      setNewFlowName('');
+      setNewFlowDesc('');
+      setNewFlowTemplate('general');
+      setNewFlowActivate(false);
+      openFlowInEditor(savedCreated);
+    }
+  };
+
+  const handleDuplicateFlow = async (source: SavedChatFlow) => {
+    if (saving || flows.length >= 20) return;
+    const copy: SavedChatFlow = {
+      ...source,
+      id: `flow_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      name: `${source.name} (copia)`.slice(0, 80),
+      isActive: false, // Never create a second active flow
+      updatedAt: new Date().toISOString(),
+    };
+    await persistCatalog([...flows, copy], `Flujo duplicado como "${copy.name}".`);
+  };
+
+  const handleDeleteFlow = async (flowId: string) => {
+    if (saving) return;
+    const target = flows.find((f) => f.id === flowId);
+    const nextFlows = flows.filter((f) => f.id !== flowId);
+    const saved = await persistCatalog(
+      nextFlows,
+      target ? `Flujo "${target.name}" eliminado.` : 'Flujo eliminado.'
+    );
+    if (saved) {
+      setConfirmDeleteFlowId(null);
+    }
+  };
+
+  const handleSave = async () => {
+    if (!editingFlowId || saving) return;
+    const cleanName = editingName.trim() || 'Flujo sin nombre';
+    const cleanDesc = editingDescription.trim();
+    const nowIso = new Date().toISOString();
+
+    const nextFlows = flows.map((item) => {
+      if (item.id === editingFlowId) {
+        return {
+          ...item,
+          name: cleanName.slice(0, 80),
+          description: cleanDesc.slice(0, 200),
+          isActive: flowEnabled,
+          flow,
+          updatedAt: nowIso,
+        };
+      }
+      // Strict single-active rule: activating the edited flow deactivates all others
+      return flowEnabled ? { ...item, isActive: false } : item;
+    });
+
+    const saved = await persistCatalog(
+      nextFlows,
+      flowEnabled
+        ? `Flujo "${cleanName}" guardado y publicado como único flujo activo.`
+        : `Cambios guardados en "${cleanName}" (flujo inactivo).`
+    );
+
+    if (saved) {
+      const updated = saved.find((f) => f.id === editingFlowId);
+      if (updated) {
+        const laidOut = ensureNodePositions(updated.flow);
+        setEditingName(updated.name);
+        setEditingDescription(updated.description);
+        setFlowEnabled(updated.isActive);
+        setFlow(laidOut);
+        resetSimulator(laidOut);
+      }
     }
   };
 
@@ -609,11 +795,350 @@ export default function EmpresaFlowBuilderPanel({ token }: EmpresaFlowBuilderPan
     return (
       <div className="flex-1 flex items-center justify-center text-ink-muted gap-2.5">
         <Loader2 className="w-5 h-5 animate-spin text-brand" />
-        <span className="text-[14px] font-medium">Cargando lienzo de flujos...</span>
+        <span className="text-[14px] font-medium">Cargando flujos de chat...</span>
       </div>
     );
   }
 
+  const activeFlowInCatalog = flows.find((f) => f.isActive) ?? null;
+
+  /* VIEW 1: ORGANIZED FLOW CARDS GRID (CUADROS DE FLUJOS) */
+  if (!editingFlowId) {
+    return (
+      <div className="flex-1 flex flex-col min-h-0 overflow-y-auto bg-slate-50">
+        {/* Top Library Header */}
+        <div className="px-5 sm:px-7 py-4 bg-white border-b border-border-subtle flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="min-w-0">
+            <h1 className="font-display text-[19px] sm:text-[21px] font-bold text-brand-dark tracking-tight">
+              Flujos de Chats
+            </h1>
+            <p className="text-[13px] text-ink-muted">
+              {flows.length} {flows.length === 1 ? 'flujo creado' : 'flujos creados'} ·{' '}
+              {activeFlowInCatalog
+                ? `Activo ahora: ${activeFlowInCatalog.name}`
+                : 'Ningún flujo activo'}{' '}
+              · Solo 1 flujo puede estar activo a la vez
+            </p>
+          </div>
+
+          <button
+            type="button"
+            disabled={saving || flows.length >= 20}
+            onClick={() => {
+              setNewFlowName('');
+              setNewFlowDesc('');
+              setNewFlowTemplate('general');
+              setNewFlowActivate(flows.length === 0);
+              setShowCreateModal(true);
+            }}
+            className="inline-flex items-center gap-2 rounded-xl bg-brand hover:bg-brand-dark disabled:opacity-60 text-white text-[13.5px] font-semibold px-4 py-2.5 transition-colors cursor-pointer shadow-xs"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Crear nuevo flujo</span>
+          </button>
+        </div>
+
+        {feedback && (
+          <div
+            className={`px-5 sm:px-7 py-2.5 text-[13px] font-medium flex items-center gap-2 border-b shrink-0 ${
+              feedback.type === 'ok'
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : 'bg-red-50 text-red-700 border-red-200'
+            }`}
+          >
+            {feedback.type === 'ok' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0" />
+            )}
+            <span>{feedback.text}</span>
+          </div>
+        )}
+
+        {/* Flow Cards Grid */}
+        <div className="p-5 sm:p-7 max-w-6xl w-full mx-auto">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {flows.map((item) => {
+              const isDeletingThis = confirmDeleteFlowId === item.id;
+              return (
+                <div
+                  key={item.id}
+                  className={`rounded-2xl bg-white border p-5 flex flex-col justify-between gap-4 transition-all ${
+                    item.isActive
+                      ? 'border-emerald-400 shadow-sm ring-2 ring-emerald-500/15'
+                      : 'border-border-subtle hover:border-brand/40 shadow-2xs'
+                  }`}
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                            item.isActive
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : 'bg-sky-50 text-brand border border-brand/15'
+                          }`}
+                        >
+                          <GitBranch className="w-4 h-4" />
+                        </span>
+                        <div className="min-w-0">
+                          <h2 className="font-display text-[15.5px] font-bold text-brand-dark leading-snug truncate">
+                            {item.name}
+                          </h2>
+                          <p
+                            className={`text-[11.5px] font-bold ${
+                              item.isActive ? 'text-emerald-700' : 'text-ink-muted'
+                            }`}
+                          >
+                            {item.isActive ? 'Activo en chat público' : 'Inactivo'}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {item.description ? (
+                      <p className="text-[13px] text-ink-muted line-clamp-2 leading-relaxed">
+                        {item.description}
+                      </p>
+                    ) : (
+                      <p className="text-[12.5px] text-ink-muted/75 italic">
+                        Sin descripción registrada
+                      </p>
+                    )}
+
+                    <p className="text-[12px] text-ink-muted tabular-nums">
+                      {item.flow.nodes.length}{' '}
+                      {item.flow.nodes.length === 1 ? 'pieza' : 'piezas'} · Actualizado{' '}
+                      {formatFlowDate(item.updatedAt)}
+                    </p>
+                  </div>
+
+                  {/* Card Actions */}
+                  <div className="pt-3 border-t border-border-subtle/80 space-y-2">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openFlowInEditor(item)}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand-dark hover:bg-brand text-white text-[12.5px] font-semibold py-2 px-3 transition-colors cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        <span>Editar flujo</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => void handleToggleActiveFlow(item.id)}
+                        className={`inline-flex items-center justify-center gap-1.5 rounded-xl border text-[12.5px] font-semibold py-2 px-3 transition-colors cursor-pointer ${
+                          item.isActive
+                            ? 'border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800'
+                            : 'border-border-subtle bg-white hover:bg-slate-50 text-brand-dark'
+                        }`}
+                      >
+                        <Power className="w-3.5 h-3.5" />
+                        <span>{item.isActive ? 'Activo' : 'Activar'}</span>
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        disabled={saving || flows.length >= 20}
+                        onClick={() => void handleDuplicateFlow(item)}
+                        className="inline-flex items-center gap-1 text-[12px] font-semibold text-ink-muted hover:text-brand-dark cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Duplicar</span>
+                      </button>
+
+                      {isDeletingThis ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => void handleDeleteFlow(item.id)}
+                            className="rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11.5px] font-semibold px-2.5 py-1 cursor-pointer"
+                          >
+                            Eliminar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteFlowId(null)}
+                            className="rounded-lg border border-border-subtle bg-white text-ink-muted text-[11.5px] font-semibold px-2 py-1 cursor-pointer"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteFlowId(item.id)}
+                          className="inline-flex items-center gap-1 text-[12px] font-semibold text-ink-muted hover:text-red-600 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Eliminar</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+
+            {/* Create New Flow Card */}
+            {flows.length < 20 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setNewFlowName('');
+                  setNewFlowDesc('');
+                  setNewFlowTemplate('general');
+                  setNewFlowActivate(flows.length === 0);
+                  setShowCreateModal(true);
+                }}
+                className="rounded-2xl border-2 border-dashed border-border-subtle hover:border-brand bg-white/60 hover:bg-white p-6 flex flex-col items-center justify-center text-center gap-2.5 min-h-[210px] transition-colors cursor-pointer group"
+              >
+                <span className="w-11 h-11 rounded-2xl bg-sky-50 group-hover:bg-brand text-brand group-hover:text-white flex items-center justify-center transition-colors">
+                  <Plus className="w-5 h-5" />
+                </span>
+                <div>
+                  <p className="font-display text-[15px] font-bold text-brand-dark">
+                    Crear nuevo flujo
+                  </p>
+                  <p className="text-[12.5px] text-ink-muted mt-0.5 max-w-[220px]">
+                    Diseña un recorrido independiente y actívalo cuando lo necesites.
+                  </p>
+                </div>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Create New Flow Modal */}
+        {showCreateModal && (
+          <div className="fixed inset-0 z-40 bg-brand-dark/45 flex items-center justify-center p-4">
+            <form
+              onSubmit={(e) => void handleCreateFlow(e)}
+              className="w-full max-w-md rounded-2xl bg-white border border-border-subtle shadow-2xl overflow-hidden"
+            >
+              <div className="px-5 py-4 border-b border-border-subtle flex items-center justify-between">
+                <h2 className="font-display text-[17px] font-bold text-brand-dark">
+                  Crear nuevo flujo de chat
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setShowCreateModal(false)}
+                  aria-label="Cerrar ventana"
+                  className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-ink-muted cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4">
+                <div className="space-y-1.5">
+                  <label className="block text-[12.5px] font-semibold text-brand-dark">
+                    Nombre del flujo *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={80}
+                    value={newFlowName}
+                    onChange={(e) => setNewFlowName(e.target.value)}
+                    placeholder="Ej. Inscripciones 2026, Donaciones, Horario nocturno..."
+                    className="w-full rounded-xl border border-border-subtle px-3.5 py-2.5 text-[14px] text-ink focus:outline-none focus:ring-2 focus:ring-brand"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-[12.5px] font-semibold text-brand-dark">
+                    Descripción corta (opcional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    maxLength={200}
+                    value={newFlowDesc}
+                    onChange={(e) => setNewFlowDesc(e.target.value)}
+                    placeholder="Para qué sirve o cuándo se usa este flujo..."
+                    className="w-full rounded-xl border border-border-subtle px-3.5 py-2 text-[13.5px] text-ink resize-none focus:outline-none focus:ring-2 focus:ring-brand"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="block text-[12.5px] font-semibold text-brand-dark">
+                    Punto de partida
+                  </span>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setNewFlowTemplate('general')}
+                      className={`rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                        newFlowTemplate === 'general'
+                          ? 'border-brand bg-sky-50 text-brand-dark'
+                          : 'border-border-subtle bg-white text-ink-muted hover:bg-slate-50'
+                      }`}
+                    >
+                      <p className="text-[12.5px] font-bold">Plantilla base</p>
+                      <p className="text-[11px] opacity-80">Menú con piezas listas</p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNewFlowTemplate('blank')}
+                      className={`rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                        newFlowTemplate === 'blank'
+                          ? 'border-brand bg-sky-50 text-brand-dark'
+                          : 'border-border-subtle bg-white text-ink-muted hover:bg-slate-50'
+                      }`}
+                    >
+                      <p className="text-[12.5px] font-bold">En blanco</p>
+                      <p className="text-[11px] opacity-80">Solo pieza de inicio</p>
+                    </button>
+                  </div>
+                </div>
+
+                <label className="flex items-start gap-2.5 rounded-xl border border-border-subtle bg-slate-50 px-3.5 py-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={newFlowActivate}
+                    onChange={(e) => setNewFlowActivate(e.target.checked)}
+                    className="w-4 h-4 mt-0.5 accent-brand rounded cursor-pointer"
+                  />
+                  <span className="text-[12.5px] text-brand-dark leading-snug">
+                    <strong className="font-semibold">Activar inmediatamente</strong> en el chat público (desactivará cualquier otro flujo activo).
+                  </span>
+                </label>
+              </div>
+
+              <div className="px-5 py-3.5 bg-slate-50 border-t border-border-subtle flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCreateModal(false)}
+                  className="rounded-xl border border-border-subtle bg-white hover:bg-slate-100 text-ink-muted text-[13px] font-semibold px-4 py-2 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving || !newFlowName.trim()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-brand hover:bg-brand-dark disabled:opacity-60 text-white text-[13px] font-semibold px-4 py-2 cursor-pointer"
+                >
+                  {saving ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Plus className="w-4 h-4" />
+                  )}
+                  <span>Crear y abrir editor</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  /* VIEW 2: VISUAL DRAGGABLE PIECE CANVAS EDITOR */
   const paletteTemplates: Array<{
     kind: PieceTemplateKind;
     label: string;
@@ -648,27 +1173,54 @@ export default function EmpresaFlowBuilderPanel({ token }: EmpresaFlowBuilderPan
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-slate-50">
-      {/* Top Toolbar */}
+      {/* Top Editor Toolbar with Back to Library + Editable Flow Name + Single-Active Switch */}
       <div className="px-4 sm:px-6 py-3 bg-white border-b border-border-subtle flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div className="min-w-0">
-          <h1 className="font-display text-[18px] sm:text-[20px] font-bold text-brand-dark tracking-tight leading-tight">
-            Flujos de Chats
-          </h1>
-          <p className="text-[12.5px] text-ink-muted truncate">
-            Arrastra piezas al lienzo, deslízalas para ordenar y conecta sus puntos azules.
-          </p>
+        <div className="flex items-center gap-3 min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={() => {
+              setEditingFlowId(null);
+              setFeedback(null);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-border-subtle bg-slate-50 hover:bg-slate-100 text-brand-dark text-[12.5px] font-semibold px-3 py-2 shrink-0 transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Mis flujos</span>
+          </button>
+
+          <div className="min-w-0 flex-1 max-w-md">
+            <input
+              type="text"
+              value={editingName}
+              onChange={(e) => setEditingName(e.target.value)}
+              maxLength={80}
+              aria-label="Nombre del flujo"
+              placeholder="Nombre del flujo"
+              className="w-full font-display text-[16px] sm:text-[18px] font-bold text-brand-dark bg-transparent border border-transparent hover:border-border-subtle focus:border-brand focus:bg-white rounded-lg px-2 py-0.5 focus:outline-none truncate"
+            />
+            <p className="text-[12px] text-ink-muted px-2 truncate">
+              Arrastra piezas al lienzo, deslízalas para ordenar y conecta sus puntos azules.
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-border-subtle bg-slate-50 cursor-pointer select-none">
+          <label
+            title="Solo 1 flujo puede estar activo a la vez"
+            className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border cursor-pointer select-none ${
+              flowEnabled
+                ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                : 'border-border-subtle bg-slate-50 text-brand-dark'
+            }`}
+          >
             <input
               type="checkbox"
               checked={flowEnabled}
               onChange={(e) => setFlowEnabled(e.target.checked)}
-              className="w-4 h-4 accent-brand rounded cursor-pointer"
+              className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
             />
-            <span className="text-[12.5px] font-semibold text-brand-dark">
-              {flowEnabled ? 'Flujo activo' : 'Flujo pausado'}
+            <span className="text-[12.5px] font-semibold">
+              {flowEnabled ? 'Flujo activo (único)' : 'Flujo inactivo'}
             </span>
           </label>
 

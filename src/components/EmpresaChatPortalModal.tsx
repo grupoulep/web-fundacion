@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowLeft,
   Building2,
+  CheckCheck,
   CheckCircle2,
   Eye,
   EyeOff,
@@ -14,6 +15,7 @@ import {
   Menu,
   MessageCircle,
   MessageSquare,
+  MessageSquareLock,
   PanelLeftClose,
   PanelLeftOpen,
   Phone,
@@ -24,11 +26,15 @@ import {
   Search,
   Send,
   Settings,
+  Smile,
   Trash2,
   User,
+  UserRound,
   X,
+  Zap,
 } from 'lucide-react';
 import {
+  addEmpresaInternalNote,
   buildWhatsappRedirectUrl,
   createPublicChatSession,
   deleteEmpresaSession,
@@ -36,11 +42,13 @@ import {
   fetchEmpresaLineData,
   fetchEmpresaSessionMessages,
   fetchEmpresaSessions,
+  fetchEmpresaShortcuts,
   loginEmpresaAccount,
   logoutEmpresaAccount,
   markEmpresaSessionRead,
   openEmpresaEventSource,
   saveEmpresaLineData,
+  saveEmpresaShortcuts,
   sendEmpresaReply,
   sendPublicVisitorMessage,
   setupPrimaryEmpresaAccount,
@@ -48,14 +56,18 @@ import {
 } from '../security/empresaChatApi';
 import {
   DEFAULT_CHAT_FLOW,
+  DEFAULT_CHAT_SHORTCUTS,
+  type ChatQuickShortcut,
   type EmpresaChatMessageDTO,
   type EmpresaChatSessionDTO,
   type EmpresaLineStats,
   type EmpresaOperatorProfile,
+  type InternalChatNote,
   type PublicChatConfig,
 } from '../types/empresaChat';
 import EmpresaFlowBuilderPanel from './EmpresaFlowBuilderPanel';
 import EmpresaConfigUsersPanel from './EmpresaConfigUsersPanel';
+import EmpresaChatSidePanel from './EmpresaChatSidePanel';
 
 interface EmpresaChatPortalModalProps {
   isOpen: boolean;
@@ -91,6 +103,21 @@ function getFirstAllowedPanel(user: EmpresaOperatorProfile): EmpresaPanelId {
   if (user.permFlujos) return 'flujos';
   return 'configuracion';
 }
+
+function mergeSessionWithPrivate(
+  existing: EmpresaChatSessionDTO | undefined,
+  incoming: EmpresaChatSessionDTO
+): EmpresaChatSessionDTO {
+  if (!existing) return incoming;
+  return {
+    ...existing,
+    ...incoming,
+    contact: incoming.contact ?? existing.contact,
+    internalNotes: incoming.internalNotes ?? existing.internalNotes,
+  };
+}
+
+const QUICK_EMOJIS = ['😊', '👋', '👍', '🙏', '✅', '📋', '📞', '✨'];
 
 export default function EmpresaChatPortalModal({
   isOpen,
@@ -152,7 +179,24 @@ export default function EmpresaChatPortalModal({
   const [creatingTestChat, setCreatingTestChat] = useState(false);
   const [simulatingVisitor, setSimulatingVisitor] = useState(false);
 
+  // Panel 2: Quick shortcuts, internal comment composer & side panel
+  const [shortcuts, setShortcuts] = useState<ChatQuickShortcut[]>(DEFAULT_CHAT_SHORTCUTS);
+  const [showShortcutManager, setShowShortcutManager] = useState(false);
+  const [newShortcutTrigger, setNewShortcutTrigger] = useState('');
+  const [newShortcutTitle, setNewShortcutTitle] = useState('');
+  const [newShortcutText, setNewShortcutText] = useState('');
+  const [savingShortcuts, setSavingShortcuts] = useState(false);
+  const [shortcutError, setShortcutError] = useState('');
+  const [composerMode, setComposerMode] = useState<'reply' | 'note'>('reply');
+  const [savingNoteFromComposer, setSavingNoteFromComposer] = useState(false);
+  const [showComposerEmojis, setShowComposerEmojis] = useState(false);
+  const [sidePanelOpen, setSidePanelOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1280 : true
+  );
+  const [sidePanelTab, setSidePanelTab] = useState<'datos' | 'notas'>('datos');
+
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const replyTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const selectedSessionIdRef = useRef<string | null>(null);
   selectedSessionIdRef.current = selectedSessionId;
 
@@ -230,6 +274,12 @@ export default function EmpresaChatPortalModal({
             err instanceof Error ? err.message : 'No se pudieron cargar las conversaciones.'
           );
         }
+        try {
+          const loadedShortcuts = await fetchEmpresaShortcuts(token);
+          setShortcuts(loadedShortcuts);
+        } catch {
+          // Keep defaults if shortcuts fail to load
+        }
       }
     },
     []
@@ -291,8 +341,10 @@ export default function EmpresaChatPortalModal({
             if (payload.session) {
               const updatedSess = payload.session;
               setSessions((prev) => {
+                const existing = prev.find((s) => s.sessionId === updatedSess.sessionId);
+                const merged = mergeSessionWithPrivate(existing, updatedSess);
                 const rest = prev.filter((s) => s.sessionId !== updatedSess.sessionId);
-                return [updatedSess, ...rest];
+                return [merged, ...rest];
               });
             }
             if (
@@ -315,7 +367,11 @@ export default function EmpresaChatPortalModal({
             if (!payload.session) return;
             const updatedSess = payload.session;
             setSessions((prev) =>
-              prev.map((s) => (s.sessionId === updatedSess.sessionId ? updatedSess : s))
+              prev.map((s) =>
+                s.sessionId === updatedSess.sessionId
+                  ? mergeSessionWithPrivate(s, updatedSess)
+                  : s
+              )
             );
           } catch {
             // Ignore
@@ -358,13 +414,19 @@ export default function EmpresaChatPortalModal({
       .then((data) => {
         if (!active) return;
         setMessages(data.messages);
-        if (data.session.unreadByCompany > 0) {
+        const shouldMarkRead = data.session.unreadByCompany > 0;
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.sessionId === selectedSessionId
+              ? {
+                  ...mergeSessionWithPrivate(s, data.session),
+                  unreadByCompany: shouldMarkRead ? 0 : data.session.unreadByCompany,
+                }
+              : s
+          )
+        );
+        if (shouldMarkRead) {
           void markEmpresaSessionRead(authToken, selectedSessionId).catch(() => undefined);
-          setSessions((prev) =>
-            prev.map((s) =>
-              s.sessionId === selectedSessionId ? { ...s, unreadByCompany: 0 } : s
-            )
-          );
         }
       })
       .catch((err) => {
@@ -380,16 +442,57 @@ export default function EmpresaChatPortalModal({
     };
   }, [isOpen, authToken, selectedSessionId]);
 
-  // Auto-scroll active chat
-  useEffect(() => {
-    if (!selectedSessionId) return;
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [selectedSessionId, messages.length]);
-
   const selectedSession = useMemo(
     () => sessions.find((s) => s.sessionId === selectedSessionId) ?? null,
     [sessions, selectedSessionId]
   );
+
+  const timelineItems = useMemo(() => {
+    const items: Array<
+      | { kind: 'message'; id: string; createdAt: string; message: EmpresaChatMessageDTO }
+      | { kind: 'note'; id: string; createdAt: string; note: InternalChatNote }
+    > = messages.map((message) => ({
+      kind: 'message',
+      id: `msg_${message.id}`,
+      createdAt: message.createdAt,
+      message,
+    }));
+
+    const notes = selectedSession?.internalNotes ?? [];
+    for (const note of notes) {
+      items.push({
+        kind: 'note',
+        id: `note_${note.id}`,
+        createdAt: note.createdAt,
+        note,
+      });
+    }
+
+    items.sort((a, b) => {
+      const ta = new Date(a.createdAt).getTime();
+      const tb = new Date(b.createdAt).getTime();
+      return (Number.isNaN(ta) ? 0 : ta) - (Number.isNaN(tb) ? 0 : tb);
+    });
+    return items;
+  }, [messages, selectedSession?.internalNotes]);
+
+  // Auto-scroll active chat
+  useEffect(() => {
+    if (!selectedSessionId) return;
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [selectedSessionId, timelineItems.length]);
+
+  const slashMatches = useMemo(() => {
+    if (composerMode !== 'reply') return [];
+    const trimmed = replyDraft.trimStart();
+    if (!trimmed.startsWith('/') || trimmed.includes('\n') || trimmed.includes(' ')) {
+      return [];
+    }
+    const q = trimmed.toLowerCase();
+    return shortcuts.filter(
+      (sc) => sc.trigger.toLowerCase().startsWith(q) || sc.title.toLowerCase().includes(q.slice(1))
+    );
+  }, [composerMode, replyDraft, shortcuts]);
 
   const filteredSessions = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -400,7 +503,11 @@ export default function EmpresaChatPortalModal({
       return (
         s.visitorName.toLowerCase().includes(q) ||
         s.topic.toLowerCase().includes(q) ||
-        s.lastMessageText.toLowerCase().includes(q)
+        s.lastMessageText.toLowerCase().includes(q) ||
+        (s.contact?.phone ?? '').toLowerCase().includes(q) ||
+        (s.contact?.documentId ?? '').toLowerCase().includes(q) ||
+        (s.contact?.email ?? '').toLowerCase().includes(q) ||
+        (s.contact?.city ?? '').toLowerCase().includes(q)
       );
     });
   }, [sessions, searchTerm, filterMode]);
@@ -511,23 +618,128 @@ export default function EmpresaChatPortalModal({
   };
 
   // Chat handlers
-  const handleSendReply = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (!authToken || !selectedSession || !replyDraft.trim() || sendingReply) return;
+  const handleSessionPrivateUpdated = (updated: EmpresaChatSessionDTO) => {
+    setSessions((prev) =>
+      prev.map((s) =>
+        s.sessionId === updated.sessionId ? mergeSessionWithPrivate(s, updated) : s
+      )
+    );
+  };
 
+  const handleApplyShortcut = (shortcut: ChatQuickShortcut) => {
+    setComposerMode('reply');
+    setReplyDraft(shortcut.text);
+    setShowComposerEmojis(false);
+    window.requestAnimationFrame(() => replyTextareaRef.current?.focus());
+  };
+
+  const handleInsertEmoji = (emoji: string) => {
+    setReplyDraft((prev) => (prev ? `${prev} ${emoji}` : emoji));
+    window.requestAnimationFrame(() => replyTextareaRef.current?.focus());
+  };
+
+  const handleAddCustomShortcut = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!authToken || savingShortcuts) return;
+    const rawTrigger = newShortcutTrigger.trim().replace(/^\/+/, '').replace(/\s+/g, '');
+    const title = newShortcutTitle.trim();
+    const text = newShortcutText.trim();
+    if (!rawTrigger || !title || !text) {
+      setShortcutError('Completa el comando, el nombre corto y el texto del atajo.');
+      return;
+    }
+    setSavingShortcuts(true);
+    setShortcutError('');
+    try {
+      const next: ChatQuickShortcut[] = [
+        ...shortcuts,
+        {
+          id: `sc_${Date.now().toString(36)}`,
+          trigger: `/${rawTrigger.toLowerCase()}`,
+          title,
+          text,
+        },
+      ];
+      const saved = await saveEmpresaShortcuts(authToken, next);
+      setShortcuts(saved);
+      setNewShortcutTrigger('');
+      setNewShortcutTitle('');
+      setNewShortcutText('');
+    } catch (err) {
+      setShortcutError(
+        err instanceof Error ? err.message : 'No se pudo guardar el atajo.'
+      );
+    } finally {
+      setSavingShortcuts(false);
+    }
+  };
+
+  const handleDeleteCustomShortcut = async (shortcutId: string) => {
+    if (!authToken || savingShortcuts) return;
+    setSavingShortcuts(true);
+    setShortcutError('');
+    try {
+      const next = shortcuts.filter((sc) => sc.id !== shortcutId);
+      const saved = await saveEmpresaShortcuts(authToken, next);
+      setShortcuts(saved);
+    } catch (err) {
+      setShortcutError(
+        err instanceof Error ? err.message : 'No se pudo eliminar el atajo.'
+      );
+    } finally {
+      setSavingShortcuts(false);
+    }
+  };
+
+  const handleComposerSubmit = async (e?: React.FormEvent, closeAfter = false) => {
+    if (e) e.preventDefault();
+    if (!authToken || !selectedSession || !replyDraft.trim()) return;
+
+    if (composerMode === 'note') {
+      if (savingNoteFromComposer) return;
+      const text = replyDraft.trim();
+      setReplyDraft('');
+      setSavingNoteFromComposer(true);
+      setSessionsError('');
+      try {
+        const res = await addEmpresaInternalNote(authToken, selectedSession.sessionId, text);
+        handleSessionPrivateUpdated(res.session);
+      } catch (err) {
+        setReplyDraft(text);
+        setSessionsError(
+          err instanceof Error ? err.message : 'No se pudo guardar el comentario interno.'
+        );
+      } finally {
+        setSavingNoteFromComposer(false);
+      }
+      return;
+    }
+
+    if (sendingReply) return;
     const text = replyDraft.trim();
     setReplyDraft('');
     setSendingReply(true);
     setSessionsError('');
     try {
       const res = await sendEmpresaReply(authToken, selectedSession.sessionId, text);
-      setSessions((prev) => {
-        const rest = prev.filter((s) => s.sessionId !== res.session.sessionId);
-        return [res.session, ...rest];
-      });
+      let latestSession = res.session;
       setMessages((prev) =>
         prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]
       );
+      if (closeAfter && selectedSession.status === 'OPEN') {
+        const closedRes = await updateEmpresaSessionStatus(
+          authToken,
+          selectedSession.sessionId,
+          'CLOSED'
+        );
+        latestSession = closedRes.session;
+      }
+      setSessions((prev) => {
+        const existing = prev.find((s) => s.sessionId === latestSession.sessionId);
+        const merged = mergeSessionWithPrivate(existing, latestSession);
+        const rest = prev.filter((s) => s.sessionId !== latestSession.sessionId);
+        return [merged, ...rest];
+      });
     } catch (err) {
       setReplyDraft(text);
       setSessionsError(err instanceof Error ? err.message : 'No se pudo enviar la respuesta.');
@@ -548,7 +760,11 @@ export default function EmpresaChatPortalModal({
         nextStatus
       );
       setSessions((prev) =>
-        prev.map((s) => (s.sessionId === res.session.sessionId ? res.session : s))
+        prev.map((s) =>
+          s.sessionId === res.session.sessionId
+            ? mergeSessionWithPrivate(s, res.session)
+            : s
+        )
       );
     } catch (err) {
       setSessionsError(err instanceof Error ? err.message : 'No se pudo actualizar el estado.');
@@ -622,8 +838,10 @@ export default function EmpresaChatPortalModal({
         text,
       });
       setSessions((prev) => {
+        const existing = prev.find((s) => s.sessionId === res.session.sessionId);
+        const merged = mergeSessionWithPrivate(existing, res.session);
         const rest = prev.filter((s) => s.sessionId !== res.session.sessionId);
-        return [res.session, ...rest];
+        return [merged, ...rest];
       });
       setMessages((prev) =>
         prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]
@@ -1407,6 +1625,10 @@ export default function EmpresaChatPortalModal({
                       ) : (
                         filteredSessions.map((session) => {
                           const isSelected = session.sessionId === selectedSessionId;
+                          const noteCount = session.internalNotes?.length ?? 0;
+                          const hasContact = Boolean(
+                            session.contact?.phone || session.contact?.documentId || session.contact?.email
+                          );
                           return (
                             <button
                               key={session.sessionId}
@@ -1433,14 +1655,28 @@ export default function EmpresaChatPortalModal({
                                 <span className="text-[11.5px] font-medium text-brand truncate">
                                   {session.topic}
                                 </span>
-                                <span
-                                  className={`text-[10.5px] font-bold uppercase shrink-0 ${
-                                    session.status === 'OPEN'
-                                      ? 'text-emerald-700'
-                                      : 'text-ink-muted'
-                                  }`}
-                                >
-                                  {session.status === 'OPEN' ? 'Abierto' : 'Cerrado'}
+                                <span className="flex items-center gap-1.5 shrink-0">
+                                  {hasContact && (
+                                    <UserRound
+                                      className="w-3 h-3 text-emerald-600"
+                                      aria-label="Tiene datos guardados"
+                                    />
+                                  )}
+                                  {noteCount > 0 && (
+                                    <span className="inline-flex items-center gap-0.5 text-[10.5px] font-bold text-amber-700 tabular-nums">
+                                      <Lock className="w-2.5 h-2.5" />
+                                      {noteCount}
+                                    </span>
+                                  )}
+                                  <span
+                                    className={`text-[10.5px] font-bold uppercase ${
+                                      session.status === 'OPEN'
+                                        ? 'text-emerald-700'
+                                        : 'text-ink-muted'
+                                    }`}
+                                  >
+                                    {session.status === 'OPEN' ? 'Abierto' : 'Cerrado'}
+                                  </span>
                                 </span>
                               </div>
                               <div className="flex items-center justify-between gap-2">
@@ -1461,204 +1697,556 @@ export default function EmpresaChatPortalModal({
                     </div>
                   </div>
 
-                  {/* Active Chat Thread */}
+                  {/* Active Chat Thread + Right Side Panel (Datos personales & Comentarios internos) */}
                   <div
                     className={`${
                       selectedSessionId ? 'flex' : 'hidden md:flex'
-                    } flex-1 flex-col bg-white min-w-0 min-h-0`}
+                    } flex-1 min-w-0 min-h-0 relative overflow-hidden bg-white`}
                   >
-                    {!selectedSession ? (
-                      <div className="flex-1 flex flex-col items-center justify-center text-center px-6 py-12 space-y-3 bg-slate-50/40">
-                        <div className="w-12 h-12 rounded-2xl bg-sky-50 border border-brand/15 flex items-center justify-center text-brand">
-                          <MessageSquare className="w-6 h-6" />
+                    <div className="flex-1 flex flex-col bg-white min-w-0 min-h-0">
+                      {!selectedSession ? (
+                        <div className="flex-1 flex flex-col items-center justify-center text-center px-6 py-12 space-y-3 bg-slate-50/40">
+                          <div className="w-12 h-12 rounded-2xl bg-sky-50 border border-brand/15 flex items-center justify-center text-brand">
+                            <MessageSquare className="w-6 h-6" />
+                          </div>
+                          <h2 className="font-display text-[17px] font-bold text-brand-dark">
+                            Selecciona una conversación
+                          </h2>
+                          <p className="text-[13.5px] text-ink-muted max-w-sm leading-relaxed">
+                            Elige un chat de la columna izquierda para responder con atajos, guardar datos de la persona o dejar comentarios internos.
+                          </p>
+                          <button
+                            type="button"
+                            disabled={creatingTestChat}
+                            onClick={() => void handleCreateTestChat()}
+                            className="inline-flex items-center gap-2 rounded-xl bg-brand hover:bg-brand-dark disabled:opacity-60 text-white text-[13px] font-semibold px-4 py-2.5 transition-colors cursor-pointer"
+                          >
+                            {creatingTestChat ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <FlaskConical className="w-4 h-4" />
+                            )}
+                            <span>Abrir chat de prueba</span>
+                          </button>
                         </div>
-                        <h2 className="font-display text-[17px] font-bold text-brand-dark">
-                          Selecciona una conversación
-                        </h2>
-                        <p className="text-[13.5px] text-ink-muted max-w-sm leading-relaxed">
-                          Elige un chat de la columna izquierda para leer los mensajes del visitante y responder en tiempo real, o crea un chat de prueba.
-                        </p>
-                        <button
-                          type="button"
-                          disabled={creatingTestChat}
-                          onClick={() => void handleCreateTestChat()}
-                          className="inline-flex items-center gap-2 rounded-xl bg-brand hover:bg-brand-dark disabled:opacity-60 text-white text-[13px] font-semibold px-4 py-2.5 transition-colors cursor-pointer"
-                        >
-                          {creatingTestChat ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                          ) : (
-                            <FlaskConical className="w-4 h-4" />
-                          )}
-                          <span>Abrir chat de prueba</span>
-                        </button>
-                      </div>
-                    ) : (
-                      <>
-                        <div className="px-4 sm:px-6 py-3.5 border-b border-border-subtle bg-white flex flex-wrap items-center justify-between gap-3 shrink-0">
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <button
-                              type="button"
-                              onClick={() => setSelectedSessionId(null)}
-                              aria-label="Volver a la lista"
-                              className="md:hidden w-8 h-8 rounded-lg border border-border-subtle flex items-center justify-center text-brand-dark cursor-pointer shrink-0"
-                            >
-                              <ArrowLeft className="w-4 h-4" />
-                            </button>
-                            <div className="min-w-0">
-                              <h2 className="font-display text-[15.5px] font-bold text-brand-dark truncate">
-                                {selectedSession.visitorName}
-                              </h2>
-                              <p className="text-[12px] text-ink-muted truncate">
-                                {selectedSession.topic} · Iniciado{' '}
-                                {formatDateTimeShort(selectedSession.createdAt)}
-                              </p>
+                      ) : (
+                        <>
+                          {/* Active Chat Header */}
+                          <div className="px-4 sm:px-5 py-3 border-b border-border-subtle bg-white flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedSessionId(null)}
+                                aria-label="Volver a la lista"
+                                className="md:hidden w-8 h-8 rounded-lg border border-border-subtle flex items-center justify-center text-brand-dark cursor-pointer shrink-0"
+                              >
+                                <ArrowLeft className="w-4 h-4" />
+                              </button>
+                              <div className="min-w-0">
+                                <h2 className="font-display text-[15.5px] font-bold text-brand-dark truncate">
+                                  {selectedSession.visitorName}
+                                </h2>
+                                <p className="text-[12px] text-ink-muted truncate">
+                                  {selectedSession.topic}
+                                  {selectedSession.contact?.phone
+                                    ? ` · ${selectedSession.contact.phone}`
+                                    : ''}
+                                  {` · ${formatDateTimeShort(selectedSession.createdAt)}`}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              {selectedSession.topic === 'Chat de prueba' &&
+                                selectedSession.status === 'OPEN' && (
+                                  <button
+                                    type="button"
+                                    disabled={simulatingVisitor}
+                                    onClick={() => void handleSimulateVisitorMessage()}
+                                    className="inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[12px] font-semibold border border-brand/25 bg-sky-50 text-brand-dark hover:bg-sky-100 disabled:opacity-60 transition-colors cursor-pointer"
+                                  >
+                                    {simulatingVisitor ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin text-brand" />
+                                    ) : (
+                                      <FlaskConical className="w-3.5 h-3.5 text-brand" />
+                                    )}
+                                    <span className="hidden sm:inline">Simular visitante</span>
+                                  </button>
+                                )}
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (sidePanelOpen && sidePanelTab === 'datos') {
+                                    setSidePanelOpen(false);
+                                  } else {
+                                    setSidePanelTab('datos');
+                                    setSidePanelOpen(true);
+                                  }
+                                }}
+                                className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[12px] font-semibold border transition-colors cursor-pointer ${
+                                  sidePanelOpen && sidePanelTab === 'datos'
+                                    ? 'border-brand bg-sky-50 text-brand-dark'
+                                    : 'border-border-subtle bg-white text-brand-dark hover:bg-slate-50'
+                                }`}
+                              >
+                                <UserRound className="w-3.5 h-3.5 text-brand" />
+                                <span>Datos</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (sidePanelOpen && sidePanelTab === 'notas') {
+                                    setSidePanelOpen(false);
+                                  } else {
+                                    setSidePanelTab('notas');
+                                    setSidePanelOpen(true);
+                                  }
+                                }}
+                                className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[12px] font-semibold border transition-colors cursor-pointer ${
+                                  sidePanelOpen && sidePanelTab === 'notas'
+                                    ? 'border-amber-300 bg-amber-50 text-amber-900'
+                                    : 'border-border-subtle bg-white text-brand-dark hover:bg-slate-50'
+                                }`}
+                              >
+                                <MessageSquareLock className="w-3.5 h-3.5 text-amber-600" />
+                                <span>
+                                  Interno
+                                  {(selectedSession.internalNotes?.length ?? 0) > 0
+                                    ? ` (${selectedSession.internalNotes?.length})`
+                                    : ''}
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleChatStatus()}
+                                disabled={updatingStatus}
+                                className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[12px] font-semibold border transition-colors cursor-pointer ${
+                                  selectedSession.status === 'OPEN'
+                                    ? 'border-border-subtle bg-white text-brand-dark hover:bg-slate-50'
+                                    : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                                }`}
+                              >
+                                {updatingStatus ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : selectedSession.status === 'OPEN' ? (
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                ) : (
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                )}
+                                <span>
+                                  {selectedSession.status === 'OPEN' ? 'Cerrar' : 'Reabrir'}
+                                </span>
+                              </button>
+
+                              {confirmDeleteId === selectedSession.sessionId ? (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={deleting}
+                                    onClick={() => void handleDeleteChat(selectedSession.sessionId)}
+                                    className="rounded-xl bg-red-600 hover:bg-red-700 text-white text-[12px] font-semibold px-2.5 py-1.5 cursor-pointer"
+                                  >
+                                    {deleting ? 'Eliminando...' : 'Confirmar'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(null)}
+                                    className="rounded-xl border border-border-subtle bg-white text-ink-muted text-[12px] font-semibold px-2.5 py-1.5 cursor-pointer"
+                                  >
+                                    Cancelar
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(selectedSession.sessionId)}
+                                  aria-label="Eliminar conversación"
+                                  className="w-8 h-8 rounded-xl border border-border-subtle text-ink-muted hover:text-red-600 hover:border-red-200 hover:bg-red-50 flex items-center justify-center cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-2 shrink-0">
-                            {selectedSession.topic === 'Chat de prueba' &&
-                              selectedSession.status === 'OPEN' && (
-                                <button
-                                  type="button"
-                                  disabled={simulatingVisitor}
-                                  onClick={() => void handleSimulateVisitorMessage()}
-                                  className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12.5px] font-semibold border border-brand/25 bg-sky-50 text-brand-dark hover:bg-sky-100 disabled:opacity-60 transition-colors cursor-pointer"
-                                >
-                                  {simulatingVisitor ? (
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin text-brand" />
-                                  ) : (
-                                    <FlaskConical className="w-3.5 h-3.5 text-brand" />
-                                  )}
-                                  <span>Simular visitante</span>
-                                </button>
-                              )}
+                          {/* Messages + Private Internal Comments Timeline */}
+                          <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-3 bg-slate-50/50">
+                            {timelineItems.map((item) => {
+                              if (item.kind === 'note') {
+                                return (
+                                  <div key={item.id} className="flex justify-center">
+                                    <div className="w-full max-w-[88%] rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-amber-950 shadow-2xs">
+                                      <div className="flex items-center justify-between gap-2 mb-1">
+                                        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-900">
+                                          <Lock className="w-3 h-3 text-amber-700 shrink-0" />
+                                          <span>Comentario interno · Solo visible aquí</span>
+                                        </span>
+                                        <span className="text-[10.5px] font-semibold text-amber-800/80 tabular-nums">
+                                          {item.note.authorName} ·{' '}
+                                          {formatDateTimeShort(item.note.createdAt)}
+                                        </span>
+                                      </div>
+                                      <p className="text-[13px] leading-relaxed whitespace-pre-wrap break-words text-amber-950">
+                                        {item.note.text}
+                                      </p>
+                                    </div>
+                                  </div>
+                                );
+                              }
 
-                            <button
-                              type="button"
-                              onClick={() => void handleToggleChatStatus()}
-                              disabled={updatingStatus}
-                              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12.5px] font-semibold border transition-colors cursor-pointer ${
-                                selectedSession.status === 'OPEN'
-                                  ? 'border-border-subtle bg-white text-brand-dark hover:bg-slate-50'
-                                  : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                              }`}
-                            >
-                              {updatingStatus ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              ) : selectedSession.status === 'OPEN' ? (
-                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                              ) : (
-                                <RotateCcw className="w-3.5 h-3.5" />
-                              )}
-                              <span>
-                                {selectedSession.status === 'OPEN' ? 'Cerrar chat' : 'Reabrir chat'}
-                              </span>
-                            </button>
-
-                            {confirmDeleteId === selectedSession.sessionId ? (
-                              <div className="inline-flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  disabled={deleting}
-                                  onClick={() => void handleDeleteChat(selectedSession.sessionId)}
-                                  className="rounded-xl bg-red-600 hover:bg-red-700 text-white text-[12px] font-semibold px-2.5 py-1.5 cursor-pointer"
-                                >
-                                  {deleting ? 'Eliminando...' : 'Confirmar'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteId(null)}
-                                  className="rounded-xl border border-border-subtle bg-white text-ink-muted text-[12px] font-semibold px-2.5 py-1.5 cursor-pointer"
-                                >
-                                  Cancelar
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(selectedSession.sessionId)}
-                                aria-label="Eliminar conversación"
-                                className="w-8 h-8 rounded-xl border border-border-subtle text-ink-muted hover:text-red-600 hover:border-red-200 hover:bg-red-50 flex items-center justify-center cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-3 bg-slate-50/50">
-                          {messages.map((msg) => {
-                            if (msg.sender === 'bot') {
+                              const msg = item.message;
+                              if (msg.sender === 'bot') {
+                                return (
+                                  <div key={item.id} className="text-center px-3">
+                                    <span className="inline-block rounded-lg bg-slate-200/80 text-ink-muted text-[12px] px-3 py-1">
+                                      {msg.text}
+                                    </span>
+                                  </div>
+                                );
+                              }
+                              const isCompany = msg.sender === 'company';
                               return (
-                                <div key={msg.id} className="text-center px-3">
-                                  <span className="inline-block rounded-lg bg-slate-200/80 text-ink-muted text-[12px] px-3 py-1">
-                                    {msg.text}
+                                <div
+                                  key={item.id}
+                                  className={`flex flex-col ${isCompany ? 'items-end' : 'items-start'}`}
+                                >
+                                  <div
+                                    className={`max-w-[82%] sm:max-w-[74%] rounded-2xl px-4 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap break-words ${
+                                      isCompany
+                                        ? 'bg-brand-dark text-white rounded-br-sm'
+                                        : 'bg-white border border-border-subtle text-ink rounded-bl-sm shadow-2xs'
+                                    }`}
+                                  >
+                                    <p
+                                      className={`text-[11px] font-bold mb-0.5 ${
+                                        isCompany ? 'text-accent' : 'text-brand'
+                                      }`}
+                                    >
+                                      {msg.senderName}
+                                    </p>
+                                    <p>{msg.text}</p>
+                                  </div>
+                                  <span className="mt-1 px-1 text-[11px] text-ink-muted tabular-nums">
+                                    {formatDateTimeShort(msg.createdAt)}
                                   </span>
                                 </div>
                               );
-                            }
-                            const isCompany = msg.sender === 'company';
-                            return (
-                              <div
-                                key={msg.id}
-                                className={`flex flex-col ${isCompany ? 'items-end' : 'items-start'}`}
-                              >
-                                <div
-                                  className={`max-w-[82%] sm:max-w-[72%] rounded-2xl px-4 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap break-words ${
-                                    isCompany
-                                      ? 'bg-brand-dark text-white rounded-br-sm'
-                                      : 'bg-white border border-border-subtle text-ink rounded-bl-sm shadow-2xs'
+                            })}
+                            <div ref={messagesEndRef} />
+                          </div>
+
+                          {/* Shortcuts Bar + Manage Shortcuts Popover + Smart Composer */}
+                          <div className="bg-white border-t border-border-subtle shrink-0 relative">
+                            {/* Slash Command Autocomplete Popup */}
+                            {slashMatches.length > 0 && (
+                              <div className="absolute bottom-full left-3 right-3 mb-1.5 rounded-xl border border-border-subtle bg-white shadow-xl overflow-hidden z-20 max-h-56 overflow-y-auto">
+                                <div className="px-3 py-1.5 bg-slate-50 border-b border-border-subtle text-[11px] font-bold text-ink-muted flex items-center justify-between">
+                                  <span>Atajos rápidos (Enter para insertar)</span>
+                                  <span>{slashMatches.length}</span>
+                                </div>
+                                {slashMatches.map((sc) => (
+                                  <button
+                                    key={sc.id}
+                                    type="button"
+                                    onClick={() => handleApplyShortcut(sc)}
+                                    className="w-full text-left px-3 py-2 hover:bg-sky-50 transition-colors border-b border-border-subtle/50 last:border-b-0 cursor-pointer"
+                                  >
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-[12px] font-bold text-brand font-mono">
+                                        {sc.trigger}
+                                      </span>
+                                      <span className="text-[12px] font-semibold text-brand-dark">
+                                        {sc.title}
+                                      </span>
+                                    </div>
+                                    <p className="text-[12px] text-ink-muted truncate mt-0.5">
+                                      {sc.text}
+                                    </p>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+
+                            {/* Custom Shortcuts Manager Drawer */}
+                            {showShortcutManager && (
+                              <div className="p-3.5 bg-slate-50 border-b border-border-subtle space-y-3 max-h-[260px] overflow-y-auto">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-1.5 text-brand-dark">
+                                    <Zap className="w-4 h-4 text-brand" />
+                                    <span className="text-[12.5px] font-bold">
+                                      Atajos del equipo ({shortcuts.length}/25)
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowShortcutManager(false)}
+                                    aria-label="Cerrar gestor de atajos"
+                                    className="w-7 h-7 rounded-lg hover:bg-slate-200 flex items-center justify-center text-ink-muted cursor-pointer"
+                                  >
+                                    <X className="w-4 h-4" />
+                                  </button>
+                                </div>
+
+                                {shortcutError && (
+                                  <p className="text-[12px] text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                                    {shortcutError}
+                                  </p>
+                                )}
+
+                                <form
+                                  onSubmit={(e) => void handleAddCustomShortcut(e)}
+                                  className="grid grid-cols-1 sm:grid-cols-12 gap-2"
+                                >
+                                  <input
+                                    type="text"
+                                    value={newShortcutTrigger}
+                                    onChange={(e) => setNewShortcutTrigger(e.target.value)}
+                                    maxLength={24}
+                                    placeholder="/ubicacion"
+                                    className="sm:col-span-3 rounded-lg border border-border-subtle bg-white px-2.5 py-1.5 text-[12.5px] text-ink focus:outline-none focus:ring-2 focus:ring-brand"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={newShortcutTitle}
+                                    onChange={(e) => setNewShortcutTitle(e.target.value)}
+                                    maxLength={32}
+                                    placeholder="Nombre corto"
+                                    className="sm:col-span-3 rounded-lg border border-border-subtle bg-white px-2.5 py-1.5 text-[12.5px] text-ink focus:outline-none focus:ring-2 focus:ring-brand"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={newShortcutText}
+                                    onChange={(e) => setNewShortcutText(e.target.value)}
+                                    maxLength={600}
+                                    placeholder="Texto completo de la respuesta rápida..."
+                                    className="sm:col-span-4 rounded-lg border border-border-subtle bg-white px-2.5 py-1.5 text-[12.5px] text-ink focus:outline-none focus:ring-2 focus:ring-brand"
+                                  />
+                                  <button
+                                    type="submit"
+                                    disabled={savingShortcuts}
+                                    className="sm:col-span-2 inline-flex items-center justify-center gap-1 rounded-lg bg-brand hover:bg-brand-dark disabled:opacity-60 text-white text-[12px] font-semibold px-2.5 py-1.5 cursor-pointer"
+                                  >
+                                    <Plus className="w-3.5 h-3.5" />
+                                    <span>Agregar</span>
+                                  </button>
+                                </form>
+
+                                <div className="space-y-1.5">
+                                  {shortcuts.map((sc) => (
+                                    <div
+                                      key={sc.id}
+                                      className="flex items-center justify-between gap-2 rounded-lg bg-white border border-border-subtle px-2.5 py-1.5 text-[12px]"
+                                    >
+                                      <div className="min-w-0">
+                                        <span className="font-mono font-bold text-brand mr-2">
+                                          {sc.trigger}
+                                        </span>
+                                        <span className="font-semibold text-brand-dark mr-2">
+                                          {sc.title}
+                                        </span>
+                                        <span className="text-ink-muted truncate">{sc.text}</span>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        disabled={savingShortcuts}
+                                        onClick={() => void handleDeleteCustomShortcut(sc.id)}
+                                        aria-label={`Eliminar atajo ${sc.title}`}
+                                        className="text-ink-muted hover:text-red-600 p-1 shrink-0 cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Mode Switch + Quick Shortcuts Strip */}
+                            <div className="px-3.5 sm:px-4 pt-2.5 pb-1.5 flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle/60 bg-slate-50/60">
+                              <div className="inline-flex items-center rounded-lg bg-slate-200/70 p-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setComposerMode('reply')}
+                                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-bold transition-colors cursor-pointer ${
+                                    composerMode === 'reply'
+                                      ? 'bg-white text-brand-dark shadow-2xs'
+                                      : 'text-ink-muted hover:text-brand-dark'
                                   }`}
                                 >
-                                  <p
-                                    className={`text-[11px] font-bold mb-0.5 ${
-                                      isCompany ? 'text-accent' : 'text-brand'
-                                    }`}
-                                  >
-                                    {msg.senderName}
-                                  </p>
-                                  <p>{msg.text}</p>
-                                </div>
-                                <span className="mt-1 px-1 text-[11px] text-ink-muted tabular-nums">
-                                  {formatDateTimeShort(msg.createdAt)}
-                                </span>
+                                  <MessageSquare className="w-3 h-3" />
+                                  <span>Responder al visitante</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setComposerMode('note')}
+                                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-bold transition-colors cursor-pointer ${
+                                    composerMode === 'note'
+                                      ? 'bg-amber-600 text-white shadow-2xs'
+                                      : 'text-amber-900/80 hover:text-amber-950'
+                                  }`}
+                                >
+                                  <Lock className="w-3 h-3" />
+                                  <span>Comentario interno</span>
+                                </button>
                               </div>
-                            );
-                          })}
-                          <div ref={messagesEndRef} />
-                        </div>
 
-                        <form
-                          onSubmit={handleSendReply}
-                          className="p-3.5 sm:p-4 bg-white border-t border-border-subtle flex items-end gap-2.5 shrink-0"
-                        >
-                          <textarea
-                            rows={2}
-                            value={replyDraft}
-                            onChange={(e) => setReplyDraft(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' && !e.shiftKey) {
-                                e.preventDefault();
-                                void handleSendReply();
-                              }
-                            }}
-                            maxLength={1000}
-                            placeholder="Escribe tu respuesta como La Fundación ULEP..."
-                            className="flex-1 rounded-xl border border-border-subtle bg-slate-50 px-3.5 py-2.5 text-[14px] text-ink resize-none focus:outline-none focus:ring-2 focus:ring-brand focus:bg-white"
-                          />
-                          <button
-                            type="submit"
-                            disabled={sendingReply || !replyDraft.trim()}
-                            className="inline-flex items-center justify-center gap-2 rounded-xl bg-brand hover:bg-brand-dark disabled:opacity-45 text-white font-semibold text-[14px] px-4 py-3 transition-colors shrink-0 cursor-pointer"
-                          >
-                            {sendingReply ? (
-                              <Loader2 className="w-4 h-4 animate-spin" />
-                            ) : (
-                              <Send className="w-4 h-4" />
+                              {composerMode === 'reply' && (
+                                <div className="flex items-center gap-1.5 overflow-x-auto max-w-full py-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowShortcutManager((prev) => !prev)}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-brand/25 bg-sky-50 hover:bg-sky-100 text-brand-dark text-[11.5px] font-bold px-2 py-1 shrink-0 cursor-pointer"
+                                  >
+                                    <Zap className="w-3 h-3 text-brand" />
+                                    <span>Atajos</span>
+                                  </button>
+                                  {shortcuts.slice(0, 6).map((sc) => (
+                                    <button
+                                      key={sc.id}
+                                      type="button"
+                                      title={`${sc.trigger}: ${sc.text}`}
+                                      onClick={() => handleApplyShortcut(sc)}
+                                      className="rounded-lg border border-border-subtle bg-white hover:border-brand/40 hover:bg-sky-50/60 text-brand-dark text-[11.5px] font-semibold px-2 py-1 shrink-0 transition-colors cursor-pointer"
+                                    >
+                                      {sc.title}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Quick Emoji Row (optional toggle) */}
+                            {showComposerEmojis && (
+                              <div className="px-3.5 sm:px-4 pt-2 flex items-center gap-1.5 flex-wrap">
+                                {QUICK_EMOJIS.map((em) => (
+                                  <button
+                                    key={em}
+                                    type="button"
+                                    onClick={() => handleInsertEmoji(em)}
+                                    className="w-8 h-8 rounded-lg hover:bg-slate-100 text-[16px] flex items-center justify-center cursor-pointer"
+                                  >
+                                    {em}
+                                  </button>
+                                ))}
+                              </div>
                             )}
-                            <span className="hidden sm:inline">Enviar</span>
-                          </button>
-                        </form>
+
+                            <form
+                              onSubmit={(e) => void handleComposerSubmit(e, false)}
+                              className={`p-3 sm:p-3.5 flex items-end gap-2 ${
+                                composerMode === 'note' ? 'bg-amber-50/40' : 'bg-white'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => setShowComposerEmojis((prev) => !prev)}
+                                aria-label="Insertar emoji rápido"
+                                title="Emojis rápidos"
+                                className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                                  showComposerEmojis
+                                    ? 'border-brand bg-sky-50 text-brand'
+                                    : 'border-border-subtle bg-slate-50 text-ink-muted hover:text-brand-dark'
+                                }`}
+                              >
+                                <Smile className="w-4 h-4" />
+                              </button>
+
+                              <textarea
+                                ref={replyTextareaRef}
+                                rows={2}
+                                value={replyDraft}
+                                onChange={(e) => setReplyDraft(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' && !e.shiftKey) {
+                                    e.preventDefault();
+                                    if (slashMatches.length === 1) {
+                                      handleApplyShortcut(slashMatches[0]);
+                                      return;
+                                    }
+                                    void handleComposerSubmit(undefined, false);
+                                  }
+                                }}
+                                maxLength={1000}
+                                placeholder={
+                                  composerMode === 'note'
+                                    ? 'Escribe un comentario interno (el visitante nunca lo verá)...'
+                                    : 'Escribe tu respuesta o usa / para atajos rápidos...'
+                                }
+                                className={`flex-1 rounded-xl border px-3.5 py-2 text-[14px] text-ink resize-none focus:outline-none focus:ring-2 ${
+                                  composerMode === 'note'
+                                    ? 'border-amber-300 bg-white focus:ring-amber-500'
+                                    : 'border-border-subtle bg-slate-50 focus:ring-brand focus:bg-white'
+                                }`}
+                              />
+
+                              {composerMode === 'reply' && selectedSession.status === 'OPEN' && (
+                                <button
+                                  type="button"
+                                  disabled={sendingReply || !replyDraft.trim()}
+                                  onClick={() => void handleComposerSubmit(undefined, true)}
+                                  title="Enviar respuesta y cerrar conversación"
+                                  className="hidden sm:inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-45 text-emerald-800 font-semibold text-[12.5px] px-3 py-2.5 transition-colors shrink-0 cursor-pointer"
+                                >
+                                  <CheckCheck className="w-4 h-4" />
+                                  <span>Enviar y cerrar</span>
+                                </button>
+                              )}
+
+                              <button
+                                type="submit"
+                                disabled={
+                                  (composerMode === 'note'
+                                    ? savingNoteFromComposer
+                                    : sendingReply) || !replyDraft.trim()
+                                }
+                                className={`inline-flex items-center justify-center gap-1.5 rounded-xl disabled:opacity-45 text-white font-semibold text-[13.5px] px-4 py-2.5 transition-colors shrink-0 cursor-pointer ${
+                                  composerMode === 'note'
+                                    ? 'bg-amber-600 hover:bg-amber-700'
+                                    : 'bg-brand hover:bg-brand-dark'
+                                }`}
+                              >
+                                {composerMode === 'note' ? (
+                                  savingNoteFromComposer ? (
+                                    <Loader2 className="w-4 h-4 animate-spin" />
+                                  ) : (
+                                    <Lock className="w-4 h-4" />
+                                  )
+                                ) : sendingReply ? (
+                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                ) : (
+                                  <Send className="w-4 h-4" />
+                                )}
+                                <span className="hidden sm:inline">
+                                  {composerMode === 'note' ? 'Guardar nota' : 'Enviar'}
+                                </span>
+                              </button>
+                            </form>
+                          </div>
+                        </>
+                      )}
+                    </div>
+
+                    {/* Right Side Panel: Datos personales & Comentarios internos */}
+                    {selectedSession && sidePanelOpen && (
+                      <>
+                        {/* Backdrop on smaller viewports */}
+                        <div
+                          onClick={() => setSidePanelOpen(false)}
+                          className="xl:hidden fixed inset-0 z-20 bg-brand-dark/30"
+                        />
+                        <div className="fixed xl:static inset-y-0 right-0 z-30 w-[320px] sm:w-[340px] shrink-0 h-full shadow-2xl xl:shadow-none">
+                          <EmpresaChatSidePanel
+                            token={authToken}
+                            session={selectedSession}
+                            activeTab={sidePanelTab}
+                            onTabChange={setSidePanelTab}
+                            onSessionUpdated={handleSessionPrivateUpdated}
+                            onCloseMobile={() => setSidePanelOpen(false)}
+                          />
+                        </div>
                       </>
                     )}
                   </div>
