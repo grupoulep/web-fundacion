@@ -3,11 +3,14 @@ import {
   AlertCircle,
   AlertTriangle,
   CalendarOff,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   CreditCard,
   Download,
   FileSpreadsheet,
+  Link2,
   Pencil,
   Percent,
   Plus,
@@ -142,6 +145,7 @@ export default function AdminPagosSection({
   importing,
   notice,
   boldPayments,
+  boldConfig,
   loadingBoldPayments,
   syncingBoldId,
   billingSettings,
@@ -174,6 +178,7 @@ export default function AdminPagosSection({
   // Bold payments sub-tab state
   const [boldFilter, setBoldFilter] = useState<BoldStatusFilterKey>('todos');
   const [boldSearch, setBoldSearch] = useState('');
+  const [copiedWebhookUrl, setCopiedWebhookUrl] = useState(false);
 
   // Person-by-person registration form state
   const [pCedula, setPCedula] = useState('');
@@ -1038,6 +1043,52 @@ export default function AdminPagosSection({
       {/* =================================================================== */}
       {subTab === 'pagos-bold' && (
         <div className="space-y-5">
+          {/* Official Bold Webhook Endpoint Card */}
+          {boldConfig?.webhookUrl && (
+            <div className="rounded-xl border border-border-subtle bg-surface-secondary/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-2 text-xs font-bold text-brand-dark">
+                  <Link2 className="w-4 h-4 text-brand shrink-0" />
+                  <span>URL Webhook para Panel Bold (POST · firma HMAC-SHA256)</span>
+                </div>
+                <p className="text-xs font-mono text-ink bg-surface border border-border-subtle rounded-lg px-2.5 py-1.5 break-all select-all">
+                  {boldConfig.webhookUrl}
+                </p>
+                <p className="text-[11px] text-ink-muted">
+                  Registra esta URL en tu panel de Bold → Integraciones → Webhooks para recibir
+                  confirmaciones automáticas (<code>SALE_APPROVED</code>,{' '}
+                  <code>SALE_REJECTED</code>, <code>VOID_APPROVED</code>,{' '}
+                  <code>VOID_REJECTED</code>).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard
+                    ?.writeText(boldConfig.webhookUrl)
+                    .then(() => {
+                      setCopiedWebhookUrl(true);
+                      window.setTimeout(() => setCopiedWebhookUrl(false), 2200);
+                    })
+                    .catch(() => {});
+                }}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-border-subtle bg-surface hover:bg-surface-secondary text-xs font-semibold text-ink transition-colors cursor-pointer shrink-0 self-start sm:self-center"
+              >
+                {copiedWebhookUrl ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-700" />
+                    <span className="text-emerald-700">Copiada</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5 text-brand" />
+                    <span>Copiar URL</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+
           {/* Bold Filter Tabs, Search & Refresh */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">

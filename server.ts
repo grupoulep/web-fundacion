@@ -936,6 +936,7 @@ function upsertFallbackBoldConfirmation(input: {
   invoiceId: string;
   cedula: string;
   reference: string;
+  description?: string;
   status: 'APPROVED' | 'REJECTED' | 'VOIDED' | 'PENDING';
   eventType: string;
   boldPaymentId: string;
@@ -955,12 +956,16 @@ function upsertFallbackBoldConfirmation(input: {
   }
 
   const nowIso = new Date().toISOString();
+  const cleanEventType = (input.eventType || 'UNKNOWN').trim().toUpperCase();
   const formattedCop =
     input.amountCop > 0 ? `$${Math.round(input.amountCop).toLocaleString('es-CO')}` : '';
   const existing = findFallbackBoldByCandidates(input.candidates);
   if (existing) {
-    existing.status = input.status;
-    existing.eventType = input.eventType || existing.eventType;
+    // Per Bold Webhook docs, VOID_REJECTED means an attempted void failed; keep the prior sale status.
+    if (cleanEventType !== 'VOID_REJECTED') {
+      existing.status = input.status;
+    }
+    existing.eventType = cleanEventType || existing.eventType;
     existing.boldPaymentId = input.boldPaymentId || existing.boldPaymentId;
     existing.boldSubject = input.boldSubject || existing.boldSubject;
     existing.paymentMethod = input.paymentMethod || existing.paymentMethod;
@@ -970,6 +975,9 @@ function upsertFallbackBoldConfirmation(input: {
     if (input.invoiceId && !existing.invoiceId) existing.invoiceId = input.invoiceId;
     if (input.cedula && !existing.cedula) existing.cedula = input.cedula;
     if (input.reference && !existing.reference) existing.reference = input.reference;
+    if (input.description && !existing.concept) {
+      existing.concept = input.description.slice(0, 200);
+    }
     if (input.amountCop > 0) {
       existing.amountCop = Math.round(input.amountCop);
       if (!existing.amountDisplay) existing.amountDisplay = formattedCop;
@@ -990,12 +998,12 @@ function upsertFallbackBoldConfirmation(input: {
     storageMode: 'multi',
     cedula: input.cedula.slice(0, 15),
     reference: (input.reference || primaryLinkId || input.boldPaymentId).slice(0, 80),
-    concept: 'Pago confirmado vía Bold',
+    concept: (input.description || 'Pago recibido vía Webhook Bold').slice(0, 200),
     amountDisplay: formattedCop,
     amountCop: Math.max(0, Math.round(input.amountCop)),
     currency: (input.currency || 'COP').slice(0, 10),
     status: input.status,
-    eventType: input.eventType || 'UNKNOWN',
+    eventType: cleanEventType,
     boldPaymentId: input.boldPaymentId.slice(0, 120),
     boldSubject: input.boldSubject.slice(0, 80),
     paymentMethod: input.paymentMethod.slice(0, 60),
@@ -1348,6 +1356,7 @@ async function mirrorConfirmedBoldToSupabase(params: {
   invoiceId?: string;
   cedula?: string;
   reference: string;
+  description?: string;
   status: 'APPROVED' | 'REJECTED' | 'VOIDED' | 'PENDING';
   eventType: string;
   boldPaymentId: string;
@@ -1397,10 +1406,29 @@ async function mirrorConfirmedBoldToSupabase(params: {
     // Keep public.payments.is_paid unchanged here; admin confirms final paid status from Panel Admin.
     supabasePaymentUpdated = false;
 
+    const cleanEventType = (params.eventType || 'UNKNOWN').trim().toUpperCase();
     const formattedCop =
       params.amountCop > 0 ? `$${Math.round(params.amountCop).toLocaleString('es-CO')}` : '';
 
     if (pendingMatch) {
+      const patchPayload: Record<string, unknown> = {
+        invoice_id: resolvedInvoiceId || undefined,
+        cedula: resolvedCedula || undefined,
+        reference: resolvedReference || undefined,
+        event_type: cleanEventType,
+        bold_payment_id: params.boldPaymentId || undefined,
+        bold_subject: params.boldSubject || undefined,
+        payment_method: params.paymentMethod || undefined,
+        card_brand: params.cardBrand || undefined,
+        webhook_event_id: params.webhookEventId || undefined,
+        transaction_date: params.transactionDate || new Date().toISOString(),
+        amount_cop: params.amountCop > 0 ? String(params.amountCop) : undefined,
+        amount_display: formattedCop || undefined,
+        firestore_synced: supabasePaymentUpdated,
+      };
+      if (cleanEventType !== 'VOID_REJECTED') {
+        patchPayload.status = params.status;
+      }
       await fetch(`${sb.url}/rest/v1/bold_payments?id=eq.${pendingMatch.id}`, {
         method: 'PATCH',
         headers: {
@@ -1408,22 +1436,7 @@ async function mirrorConfirmedBoldToSupabase(params: {
           Authorization: `Bearer ${sb.serviceKey}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          invoice_id: resolvedInvoiceId || undefined,
-          cedula: resolvedCedula || undefined,
-          reference: resolvedReference || undefined,
-          status: params.status,
-          event_type: params.eventType || 'UNKNOWN',
-          bold_payment_id: params.boldPaymentId || undefined,
-          bold_subject: params.boldSubject || undefined,
-          payment_method: params.paymentMethod || undefined,
-          card_brand: params.cardBrand || undefined,
-          webhook_event_id: params.webhookEventId || undefined,
-          transaction_date: params.transactionDate || new Date().toISOString(),
-          amount_cop: params.amountCop > 0 ? String(params.amountCop) : undefined,
-          amount_display: formattedCop || undefined,
-          firestore_synced: supabasePaymentUpdated,
-        }),
+        body: JSON.stringify(patchPayload),
         signal: AbortSignal.timeout(6000),
       });
     } else {
@@ -1442,12 +1455,12 @@ async function mirrorConfirmedBoldToSupabase(params: {
           invoice_id: resolvedInvoiceId,
           cedula: resolvedCedula,
           reference: resolvedReference || primaryLinkId || params.boldPaymentId,
-          concept: 'Pago confirmado vía Bold',
+          concept: (params.description || 'Pago recibido vía Webhook Bold').slice(0, 200),
           amount_display: formattedCop,
           amount_cop: String(Math.max(0, Math.round(params.amountCop))),
           currency: params.currency || 'COP',
           status: params.status,
-          event_type: params.eventType || 'UNKNOWN',
+          event_type: cleanEventType,
           bold_payment_id: params.boldPaymentId,
           bold_subject: params.boldSubject,
           payment_method: params.paymentMethod,
@@ -1471,6 +1484,70 @@ async function mirrorConfirmedBoldToSupabase(params: {
   };
 }
 
+function parseBoldWebhookTimestamp(
+  dataObj: Record<string, unknown>,
+  event: Record<string, unknown>
+): string {
+  // 1. Official Bold CloudEvents data.created_at (ISO-8601) or legacy transaction_date
+  const explicitDate = String(
+    dataObj.created_at || dataObj.transaction_date || event.transaction_date || ''
+  ).trim();
+  if (explicitDate) {
+    return explicitDate.slice(0, 80);
+  }
+
+  // 2. Official Bold CloudEvents top-level `time` (Unix epoch in nanoseconds, e.g. 1761060600000000000)
+  const rawTime = event.time;
+  if (typeof rawTime === 'string' && rawTime.trim()) {
+    const trimmed = rawTime.trim();
+    if (/^\d{9,22}$/.test(trimmed)) {
+      try {
+        const big = BigInt(trimmed);
+        let ms: number;
+        if (trimmed.length >= 17) {
+          ms = Number(big / 1_000_000n);
+        } else if (trimmed.length >= 14) {
+          ms = Number(big / 1_000n);
+        } else if (trimmed.length >= 11) {
+          ms = Number(big);
+        } else {
+          ms = Number(big * 1_000n);
+        }
+        const d = new Date(ms);
+        if (!Number.isNaN(d.getTime())) return d.toISOString();
+      } catch {
+        // fall through to ISO parse
+      }
+    }
+    const parsedMs = Date.parse(trimmed);
+    if (!Number.isNaN(parsedMs)) {
+      return new Date(parsedMs).toISOString();
+    }
+  } else if (typeof rawTime === 'number' && Number.isFinite(rawTime) && rawTime > 0) {
+    let ms = rawTime;
+    if (rawTime >= 1e17) {
+      ms = Math.floor(rawTime / 1_000_000);
+    } else if (rawTime >= 1e14) {
+      ms = Math.floor(rawTime / 1_000);
+    } else if (rawTime < 1e11) {
+      ms = Math.floor(rawTime * 1_000);
+    }
+    const d = new Date(ms);
+    if (!Number.isNaN(d.getTime())) return d.toISOString();
+  }
+
+  return new Date().toISOString();
+}
+
+function getSyncBoldWebhookSecretCandidates(): string[] {
+  const candidates = [
+    normalizeBoldSecretValue(process.env.BOLD_WEBHOOK_SECRET),
+    normalizeBoldSecretValue(process.env.BOLD_SECRET_KEY),
+    normalizeBoldSecretValue(process.env.BOLD_API_KEY || process.env.VITE_BOLD_API_KEY),
+  ].filter((val) => Boolean(val) && !/^https?:\/\//i.test(val));
+  return Array.from(new Set(candidates));
+}
+
 function verifyBoldWebhookSignature(
   rawBody: Buffer,
   receivedSignatureHeader: string,
@@ -1482,7 +1559,8 @@ function verifyBoldWebhookSignature(
   }
   const receivedBuf = Buffer.from(receivedHex, 'hex');
 
-  // 1. Bold official spec: HMAC-SHA256 over Base64-encoded raw JSON payload
+  // 1. Bold official spec (https://developers.bold.co/webhook):
+  //    Base64-encode exact raw body UTF-8 bytes, then compute HMAC-SHA256 hex digest.
   const base64Payload = rawBody.toString('base64');
   const computedBase64Hex = crypto
     .createHmac('sha256', secretKey)
@@ -1570,7 +1648,15 @@ async function startServer() {
     res.status(200).json({ ok: true });
   });
 
-  // Bold Webhook MUST run BEFORE express.json() so raw request bytes stay intact for HMAC-SHA256 verification
+  // Bold only sends POST requests to the webhook URL
+  app.get('/api/bold/webhook', (_req: Request, res: Response) => {
+    res.setHeader('Allow', 'POST');
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(405).json({ error: 'Method Not Allowed. Bold Webhook solo acepta peticiones POST.' });
+  });
+
+  // Bold Webhook MUST run BEFORE express.json() so raw request bytes stay intact for HMAC-SHA256 verification.
+  // Per https://developers.bold.co/webhook, this endpoint MUST respond HTTP 200 within 2 seconds.
   app.post(
     '/api/bold/webhook',
     express.raw({ type: '*/*', limit: '256kb' }),
@@ -1581,24 +1667,8 @@ async function startServer() {
           ? req.headers['x-bold-signature']
           : '';
 
-      const resolvedCreds = await resolveBoldCredentials();
-      const rawWebhookSecret = normalizeBoldSecretValue(process.env.BOLD_WEBHOOK_SECRET);
-      const rawSecretKey = normalizeBoldSecretValue(process.env.BOLD_SECRET_KEY);
-      const rawApiKey = normalizeBoldSecretValue(
-        process.env.BOLD_API_KEY || process.env.VITE_BOLD_API_KEY
-      );
-      const secretCandidates = Array.from(
-        new Set(
-          [
-            resolvedCreds.webhookSecret,
-            resolvedCreds.secretKey,
-            resolvedCreds.apiKey,
-            rawWebhookSecret && !/^https?:\/\//i.test(rawWebhookSecret) ? rawWebhookSecret : '',
-            rawSecretKey,
-            rawApiKey,
-          ].filter(Boolean)
-        )
-      );
+      // Read secret keys synchronously from process.env (zero external network probes before verifying)
+      const secretCandidates = getSyncBoldWebhookSecretCandidates();
       const sandboxMode = process.env.BOLD_SANDBOX_MODE?.trim().toLowerCase() === 'true';
 
       if (secretCandidates.length === 0 && !sandboxMode) {
@@ -1617,6 +1687,7 @@ async function startServer() {
         ? req.body
         : Buffer.from(typeof req.body === 'string' ? req.body : '', 'utf8');
 
+      // Official Bold spec: production uses the account secret key; sandbox signs with an empty string "".
       const verified =
         secretCandidates.some((secret) =>
           verifyBoldWebhookSignature(rawBody, signatureHeader, secret)
@@ -1643,9 +1714,10 @@ async function startServer() {
         return;
       }
 
+      // Parse official Bold CloudEvents 1.0 schema
       const eventType = typeof event.type === 'string' ? event.type.trim().toUpperCase() : '';
-      const webhookEventId = typeof event.id === 'string' ? event.id.trim() : '';
-      const boldSubject = typeof event.subject === 'string' ? event.subject.trim() : '';
+      const webhookEventId = typeof event.id === 'string' ? event.id.trim().slice(0, 120) : '';
+      const boldSubject = typeof event.subject === 'string' ? event.subject.trim().slice(0, 80) : '';
       const dataObj =
         event.data && typeof event.data === 'object' && !Array.isArray(event.data)
           ? (event.data as Record<string, unknown>)
@@ -1680,6 +1752,7 @@ async function startServer() {
           : {};
       const cardObj = { ...topCardObj, ...nestedCardObj };
 
+      // Official Bold event types: SALE_APPROVED, SALE_REJECTED, VOID_APPROVED, VOID_REJECTED
       let mappedStatus: 'APPROVED' | 'REJECTED' | 'VOIDED' | 'PENDING' = 'PENDING';
       if (eventType === 'SALE_APPROVED' || eventType === 'APPROVED' || eventType === 'PAID') {
         mappedStatus = 'APPROVED';
@@ -1703,6 +1776,9 @@ async function startServer() {
       const descRef = descRefMatch?.[1]?.trim() || '';
       const descCedula = descCedulaMatch?.[1]?.trim() || '';
 
+      const boldPaymentId = String(dataObj.payment_id || event.payment_id || '')
+        .trim()
+        .slice(0, 120);
       const candidateRefs = Array.from(
         new Set(
           [
@@ -1712,116 +1788,116 @@ async function startServer() {
             String(dataObj.reference || event.reference || '').trim(),
             descRef,
             boldSubject,
-            String(dataObj.payment_id || event.payment_id || '').trim(),
+            boldPaymentId,
           ].filter(Boolean)
         )
       );
-      const metadataReference = candidateRefs[0] || '';
-      const boldPaymentId = String(dataObj.payment_id || event.payment_id || '').trim();
-      const paymentMethod = String(dataObj.payment_method || event.payment_method || '').trim();
-      const cardBrand = String(cardObj.franchise || cardObj.brand || '').trim();
+      const metadataReference = candidateRefs[0] || boldSubject || boldPaymentId;
+      const paymentMethod = String(dataObj.payment_method || event.payment_method || '')
+        .trim()
+        .slice(0, 60);
+      const cardBrand = String(cardObj.franchise || cardObj.brand || '')
+        .trim()
+        .slice(0, 60);
       const rawTotal = Number(
         amountObj.total ?? amountObj.total_amount ?? dataObj.total ?? event.total ?? 0
       );
       const amountCop = Number.isFinite(rawTotal) && rawTotal > 0 ? Math.round(rawTotal) : 0;
-      const currency = String(amountObj.currency || 'COP').trim().toUpperCase() || 'COP';
-      const transactionDate = String(
-        dataObj.transaction_date || event.transaction_date || ''
-      ).trim();
+      const currency = String(amountObj.currency || 'COP').trim().toUpperCase().slice(0, 10) || 'COP';
+      const transactionDate = parseBoldWebhookTimestamp(dataObj, event);
       const parsedOrder = candidateRefs.map(parseUlepOrderId).find(Boolean) || null;
+      const auditContext = extractAuditContext(req);
 
-      if (!isSqlConfigured) {
-        const fallbackSession = findFallbackBoldByCandidates(candidateRefs);
-        const sbResult = await mirrorConfirmedBoldToSupabase({
-          candidates: candidateRefs,
-          invoiceId: fallbackSession?.invoiceId || '',
-          cedula: fallbackSession?.cedula || parsedOrder?.cedula || descCedula || '',
-          reference:
-            fallbackSession?.reference ||
-            descRef ||
-            parsedOrder?.refSlug ||
-            metadataReference ||
-            boldSubject,
-          status: mappedStatus,
-          eventType: eventType || 'UNKNOWN',
-          boldPaymentId,
-          boldSubject,
-          paymentMethod,
-          cardBrand,
-          webhookEventId,
-          amountCop,
-          currency,
-          transactionDate,
-          updatedBy: 'bold-webhook',
-        });
+      // Step 1 (synchronous, <2ms): immediately persist into fast local ledger for durability & idempotency
+      const fallbackSession = findFallbackBoldByCandidates(candidateRefs);
+      const initialCedula = fallbackSession?.cedula || parsedOrder?.cedula || descCedula || '';
+      const initialRef =
+        fallbackSession?.reference ||
+        descRef ||
+        parsedOrder?.refSlug ||
+        metadataReference ||
+        boldSubject;
+      const initialInvoiceId = fallbackSession?.invoiceId || '';
 
-        const { duplicate } = upsertFallbackBoldConfirmation({
-          candidates: candidateRefs,
-          invoiceId: sbResult.invoiceId || fallbackSession?.invoiceId || '',
-          cedula:
-            sbResult.cedula || fallbackSession?.cedula || parsedOrder?.cedula || descCedula || '',
-          reference:
-            sbResult.reference ||
-            fallbackSession?.reference ||
-            descRef ||
-            parsedOrder?.refSlug ||
-            metadataReference,
-          status: mappedStatus,
-          eventType: eventType || 'UNKNOWN',
-          boldPaymentId,
-          boldSubject,
-          paymentMethod,
-          cardBrand,
-          webhookEventId,
-          amountCop,
-          currency,
-          transactionDate,
-          firestoreSynced: sbResult.supabasePaymentUpdated,
-        });
+      const localUpsert = upsertFallbackBoldConfirmation({
+        candidates: candidateRefs,
+        invoiceId: initialInvoiceId,
+        cedula: initialCedula,
+        reference: initialRef,
+        description: descriptionText,
+        status: mappedStatus,
+        eventType: eventType || 'UNKNOWN',
+        boldPaymentId,
+        boldSubject,
+        paymentMethod,
+        cardBrand,
+        webhookEventId,
+        amountCop,
+        currency,
+        transactionDate,
+        firestoreSynced: Boolean(fallbackSession?.firestoreSynced),
+      });
 
-        console.log(
-          `[Bold Webhook] Evento verificado (${eventType || 'UNKNOWN'}): ref=${
-            sbResult.reference || metadataReference || 'N/A'
-          } cedula=${sbResult.cedula || 'N/A'} estado=${mappedStatus} invoicePaid=${
-            sbResult.supabasePaymentUpdated
-          }`
-        );
-        res.status(200).json({
-          received: true,
-          status: mappedStatus,
-          invoicePaid: sbResult.supabasePaymentUpdated,
-          invoiceId: sbResult.invoiceId || fallbackSession?.invoiceId || '',
-          reference: sbResult.reference || fallbackSession?.reference || descRef || metadataReference,
-          duplicate,
-        });
-        return;
-      }
+      // Step 2: run PostgreSQL + Supabase + Audit persistence asynchronously, bounded by a 1200ms
+      // response budget so Bold ALWAYS receives HTTP 200 within its 2-second requirement.
+      type PersistOutcome = {
+        status: string;
+        invoicePaid: boolean;
+        invoiceId: string;
+        reference: string;
+        duplicate: boolean;
+      };
 
-      try {
-        const { row, duplicate } = await recordBoldWebhookEvent({
-          webhookEventId,
-          eventType: eventType || 'UNKNOWN',
-          status: mappedStatus,
-          boldPaymentId,
-          boldSubject,
-          metadataReference,
-          paymentMethod,
-          cardBrand,
-          amountCop,
-          currency,
-          transactionDate,
-        });
+      const persistTask: Promise<PersistOutcome> = (async () => {
+        let resolvedStatus: string = localUpsert.item.status;
+        let resolvedCedula = initialCedula;
+        let resolvedRef = initialRef;
+        let resolvedInvoiceId = initialInvoiceId;
+        let invoiceMarkedPaid = Boolean(localUpsert.item.firestoreSynced);
+        let duplicate = localUpsert.duplicate;
+        let sqlSaved = false;
 
-        const resolvedCedula = row.cedula || parsedOrder?.cedula || descCedula || '';
-        const resolvedRef = row.reference || descRef || parsedOrder?.refSlug || metadataReference;
-        let invoiceMarkedPaid = Boolean(row.firestoreSynced);
+        if (isSqlConfigured) {
+          try {
+            const sqlRes = await recordBoldWebhookEvent({
+              webhookEventId,
+              eventType: eventType || 'UNKNOWN',
+              status: mappedStatus,
+              boldPaymentId,
+              boldSubject,
+              metadataReference,
+              candidateRefs,
+              cedula: initialCedula,
+              invoiceId: initialInvoiceId,
+              description: descriptionText,
+              paymentMethod,
+              cardBrand,
+              amountCop,
+              currency,
+              transactionDate,
+            });
+            sqlSaved = true;
+            duplicate = sqlRes.duplicate;
+            resolvedStatus = sqlRes.row.status;
+            resolvedCedula = sqlRes.row.cedula || resolvedCedula;
+            resolvedRef = sqlRes.row.reference || resolvedRef;
+            resolvedInvoiceId = sqlRes.row.invoiceId || resolvedInvoiceId;
+            invoiceMarkedPaid = Boolean(sqlRes.row.firestoreSynced);
+          } catch (sqlErr) {
+            console.error(
+              '[Bold Webhook] PostgreSQL unavailable, using fallback/Supabase persistence:',
+              sqlErr instanceof Error ? sqlErr.message : String(sqlErr)
+            );
+          }
+        }
 
-        if (!duplicate || (mappedStatus === 'APPROVED' && !row.firestoreSynced)) {
+        if (!duplicate || (mappedStatus === 'APPROVED' && !invoiceMarkedPaid)) {
           const sbResult = await mirrorConfirmedBoldToSupabase({
             candidates: candidateRefs,
-            invoiceId: row.invoiceId,
+            invoiceId: resolvedInvoiceId,
             cedula: resolvedCedula,
             reference: resolvedRef,
+            description: descriptionText,
             status: mappedStatus,
             eventType: eventType || 'UNKNOWN',
             boldPaymentId,
@@ -1834,54 +1910,104 @@ async function startServer() {
             transactionDate,
             updatedBy: 'bold-webhook',
           });
-          if (sbResult.supabasePaymentUpdated) {
-            invoiceMarkedPaid = true;
-          }
+          if (sbResult.invoiceId) resolvedInvoiceId = sbResult.invoiceId;
+          if (sbResult.cedula) resolvedCedula = sbResult.cedula;
+          if (sbResult.reference) resolvedRef = sbResult.reference;
+          if (sbResult.supabasePaymentUpdated) invoiceMarkedPaid = true;
+
+          // Keep local ledger enriched with any resolved Supabase metadata
           upsertFallbackBoldConfirmation({
             candidates: candidateRefs,
-            invoiceId: sbResult.invoiceId || row.invoiceId,
-            cedula: sbResult.cedula || resolvedCedula,
-            reference: sbResult.reference || resolvedRef,
+            invoiceId: resolvedInvoiceId,
+            cedula: resolvedCedula,
+            reference: resolvedRef,
+            description: descriptionText,
             status: mappedStatus,
             eventType: eventType || 'UNKNOWN',
             boldPaymentId,
             boldSubject,
             paymentMethod,
             cardBrand,
-            webhookEventId,
+            webhookEventId: '',
             amountCop,
             currency,
             transactionDate,
-            firestoreSynced: sbResult.supabasePaymentUpdated,
+            firestoreSynced: invoiceMarkedPaid,
           });
         }
 
-        if (mappedStatus === 'APPROVED') {
-          if (!duplicate) {
+        if (mappedStatus === 'APPROVED' && !duplicate && sqlSaved) {
+          try {
             await recordAuditLog({
               action: 'CAMBIAR_ESTADO',
               module: 'PAGOS',
-              targetKey: resolvedCedula || resolvedRef || row.paymentLinkId || 'Bold',
+              targetKey: resolvedCedula || resolvedRef || boldPaymentId || 'Bold',
               actor: 'webhook-bold',
-              summary: `Pago confirmado vía Webhook Bold (${resolvedRef || row.paymentLinkId})`,
+              summary: `Pago confirmado vía Webhook Bold (${resolvedRef || boldPaymentId})`,
               details: `Estado: ${eventType} · Método: ${paymentMethod || 'Bold'}${
                 amountCop > 0 ? ` · Valor: $${amountCop.toLocaleString('es-CO')} ${currency}` : ''
               } · ID Bold: ${boldPaymentId || boldSubject || 'N/A'}`,
-              ...extractAuditContext(req),
+              ...auditContext,
             });
+          } catch (auditErr) {
+            console.error('[Bold Webhook] Audit log failed:', auditErr);
           }
         }
 
+        console.log(
+          `[Bold Webhook] Evento procesado (${eventType || 'UNKNOWN'}): id=${
+            webhookEventId || 'N/A'
+          } ref=${resolvedRef || 'N/A'} cedula=${resolvedCedula || 'N/A'} estado=${resolvedStatus} sql=${sqlSaved}`
+        );
+
+        return {
+          status: resolvedStatus,
+          invoicePaid: invoiceMarkedPaid,
+          invoiceId: resolvedInvoiceId,
+          reference: resolvedRef,
+          duplicate,
+        };
+      })();
+
+      // Never allow unhandled rejections if background completion runs after HTTP 200
+      persistTask.catch((bgErr) => {
+        console.error('[Bold Webhook] Background persistence error:', bgErr);
+      });
+
+      const FAST_ACK_BUDGET_MS = 1200;
+      const raceResult = await Promise.race<
+        { done: true; outcome: PersistOutcome } | { done: false }
+      >([
+        persistTask.then((outcome) => ({ done: true as const, outcome })),
+        new Promise<{ done: false }>((resolve) =>
+          setTimeout(() => resolve({ done: false }), FAST_ACK_BUDGET_MS)
+        ),
+      ]);
+
+      if (raceResult.done) {
         res.status(200).json({
           received: true,
-          status: row.status,
-          invoicePaid: invoiceMarkedPaid,
-          duplicate,
+          eventId: webhookEventId,
+          eventType: eventType || 'UNKNOWN',
+          status: raceResult.outcome.status,
+          invoicePaid: raceResult.outcome.invoicePaid,
+          invoiceId: raceResult.outcome.invoiceId,
+          reference: raceResult.outcome.reference,
+          duplicate: raceResult.outcome.duplicate,
         });
-      } catch (error) {
-        console.error('Bold webhook persistence error:', error);
-        res.status(500).json({ error: 'Error interno procesando el webhook de Bold.' });
+        return;
       }
+
+      // Respond 200 OK before Bold's 2-second deadline while persistence finishes cleanly in background
+      res.status(200).json({
+        received: true,
+        queued: true,
+        eventId: webhookEventId,
+        eventType: eventType || 'UNKNOWN',
+        status: localUpsert.item.status,
+        reference: initialRef,
+        duplicate: localUpsert.duplicate,
+      });
     }
   );
 

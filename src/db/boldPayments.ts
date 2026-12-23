@@ -1,4 +1,4 @@
-import { and, desc, eq, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, or } from 'drizzle-orm';
 import { db } from './index.ts';
 import { boldPayments } from './schema.ts';
 
@@ -24,6 +24,10 @@ export interface UpsertBoldWebhookInput {
   boldPaymentId: string;
   boldSubject: string;
   metadataReference: string;
+  candidateRefs?: string[];
+  cedula?: string;
+  invoiceId?: string;
+  description?: string;
   paymentMethod: string;
   cardBrand: string;
   amountCop: number;
@@ -59,8 +63,13 @@ export async function recordBoldWebhookEvent(
 ): Promise<{ row: BoldPaymentRow; duplicate: boolean }> {
   const now = new Date();
   const cleanEventId = input.webhookEventId.trim().slice(0, 120);
+  const cleanEventType = input.eventType.trim().toUpperCase().slice(0, 60);
   const cleanRef = input.metadataReference.trim().slice(0, 120);
   const cleanBoldPaymentId = input.boldPaymentId.trim().slice(0, 120);
+  const cleanSubject = input.boldSubject.trim().slice(0, 80);
+  const cleanCedula = (input.cedula || '').trim().slice(0, 15);
+  const cleanInvoiceId = (input.invoiceId || '').trim().slice(0, 128);
+  const cleanDescription = (input.description || '').trim().slice(0, 200);
 
   // Idempotency guard: if this exact webhook event ID was already processed, return it
   if (cleanEventId) {
@@ -74,27 +83,36 @@ export async function recordBoldWebhookEvent(
     }
   }
 
-  // Locate matching checkout session created via /api/bold/create-link
+  const allCandidates = Array.from(
+    new Set(
+      [
+        ...(input.candidateRefs ?? []),
+        cleanRef,
+        cleanBoldPaymentId,
+        cleanSubject,
+      ]
+        .map((c) => c.trim().slice(0, 120))
+        .filter(Boolean)
+    )
+  ).slice(0, 10);
+
+  // Locate matching checkout session across all Bold candidate identifiers
   let matched: BoldPaymentRow | undefined;
-  if (cleanRef) {
-    const byLinkOrRef = await db
+  if (allCandidates.length > 0) {
+    const byCandidate = await db
       .select()
       .from(boldPayments)
       .where(
-        or(eq(boldPayments.paymentLinkId, cleanRef), eq(boldPayments.reference, cleanRef))
+        or(
+          inArray(boldPayments.paymentLinkId, allCandidates),
+          inArray(boldPayments.reference, allCandidates),
+          inArray(boldPayments.boldPaymentId, allCandidates),
+          inArray(boldPayments.boldSubject, allCandidates)
+        )
       )
       .orderBy(desc(boldPayments.createdAt))
       .limit(1);
-    matched = byLinkOrRef[0];
-  }
-
-  if (!matched && cleanBoldPaymentId) {
-    const byPaymentId = await db
-      .select()
-      .from(boldPayments)
-      .where(eq(boldPayments.boldPaymentId, cleanBoldPaymentId))
-      .limit(1);
-    matched = byPaymentId[0];
+    matched = byCandidate[0];
   }
 
   const formattedCop =
@@ -103,18 +121,25 @@ export async function recordBoldWebhookEvent(
       : '';
 
   if (matched) {
+    // Per Bold Webhook docs, VOID_REJECTED means an attempted void failed; keep the prior sale status.
+    const nextStatus =
+      cleanEventType === 'VOID_REJECTED' ? matched.status : input.status;
     const shouldResetSync =
-      input.status === 'APPROVED' && matched.status !== 'APPROVED'
+      nextStatus === 'APPROVED' && matched.status !== 'APPROVED'
         ? false
         : matched.firestoreSynced;
 
     const updated = await db
       .update(boldPayments)
       .set({
-        status: input.status,
-        eventType: input.eventType.slice(0, 60),
+        status: nextStatus,
+        eventType: cleanEventType || matched.eventType,
+        invoiceId: matched.invoiceId || cleanInvoiceId,
+        cedula: matched.cedula || cleanCedula,
+        reference: matched.reference || cleanRef || cleanSubject || cleanBoldPaymentId,
+        concept: matched.concept || cleanDescription || 'Pago recibido vía Webhook Bold',
         boldPaymentId: cleanBoldPaymentId || matched.boldPaymentId,
-        boldSubject: input.boldSubject.slice(0, 80) || matched.boldSubject,
+        boldSubject: cleanSubject || matched.boldSubject,
         paymentMethod: input.paymentMethod.slice(0, 60) || matched.paymentMethod,
         cardBrand: input.cardBrand.slice(0, 60) || matched.cardBrand,
         amountCop:
@@ -131,24 +156,27 @@ export async function recordBoldWebhookEvent(
     return { row: updated[0], duplicate: false };
   }
 
+  const primaryLinkId =
+    allCandidates.find((c) => c.startsWith('LNK_') || c.startsWith('ULEP-')) || '';
+
   // Record standalone Bold webhook payment even if initiated outside /api/bold/create-link
   const inserted = await db
     .insert(boldPayments)
     .values({
-      paymentLinkId: cleanRef.startsWith('LNK_') ? cleanRef : '',
+      paymentLinkId: primaryLinkId.slice(0, 120),
       checkoutUrl: '',
-      invoiceId: '',
+      invoiceId: cleanInvoiceId,
       storageMode: 'multi',
-      cedula: '',
-      reference: cleanRef || input.boldSubject.slice(0, 80) || cleanBoldPaymentId,
-      concept: 'Pago recibido vía pasarela Bold',
+      cedula: cleanCedula,
+      reference: (cleanRef || cleanSubject || cleanBoldPaymentId).slice(0, 80),
+      concept: cleanDescription || 'Pago recibido vía Webhook Bold',
       amountDisplay: formattedCop,
       amountCop: String(Math.max(0, Math.round(input.amountCop))),
       currency: (input.currency || 'COP').slice(0, 10),
       status: input.status,
-      eventType: input.eventType.slice(0, 60),
+      eventType: cleanEventType || 'UNKNOWN',
       boldPaymentId: cleanBoldPaymentId,
-      boldSubject: input.boldSubject.slice(0, 80),
+      boldSubject: cleanSubject,
       paymentMethod: input.paymentMethod.slice(0, 60),
       cardBrand: input.cardBrand.slice(0, 60),
       webhookEventId: cleanEventId,

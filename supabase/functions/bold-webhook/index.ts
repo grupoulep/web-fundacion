@@ -37,24 +37,68 @@ async function verifyBoldSignature(
   secret: string
 ): Promise<boolean> {
   const cleanSig = signatureHeader.trim().toLowerCase();
-  if (!cleanSig || !secret) return false;
+  if (!/^[a-f0-9]{64}$/.test(cleanSig)) return false;
 
   const encoder = new TextEncoder();
+  // RFC 2104: HMAC-SHA256 with empty key "" (used by Bold Sandbox) is identical to a 64-byte all-zero key.
+  // Web Crypto rejects a 0-length raw HMAC key, so use 64 zero bytes when secret === "".
+  const keyBytes = secret.length === 0 ? new Uint8Array(64) : encoder.encode(secret);
   const key = await crypto.subtle.importKey(
     'raw',
-    encoder.encode(secret),
+    keyBytes,
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign']
   );
 
-  // Bold signs the base64-encoded raw request body (and some integrations verify raw bytes)
+  // 1. Official Bold spec (https://developers.bold.co/webhook): HMAC-SHA256 over Base64-encoded raw body
   const b64Bytes = encoder.encode(toBase64(rawBody));
   const sigFromBase64 = toHex(new Uint8Array(await crypto.subtle.sign('HMAC', key, b64Bytes)));
   if (timingSafeEqualStr(cleanSig, sigFromBase64)) return true;
 
+  // 2. Compatibility fallback: HMAC-SHA256 over raw UTF-8 bytes
   const sigFromRaw = toHex(new Uint8Array(await crypto.subtle.sign('HMAC', key, rawBody)));
   return timingSafeEqualStr(cleanSig, sigFromRaw);
+}
+
+function parseBoldWebhookTimestamp(
+  dataObj: Record<string, unknown>,
+  event: Record<string, unknown>
+): string {
+  const explicitDate = String(
+    dataObj.created_at ?? dataObj.transaction_date ?? event.transaction_date ?? ''
+  ).trim();
+  if (explicitDate) return explicitDate.slice(0, 80);
+
+  const rawTime = event.time;
+  if (typeof rawTime === 'string' && rawTime.trim()) {
+    const trimmed = rawTime.trim();
+    if (/^\d{9,22}$/.test(trimmed)) {
+      try {
+        const big = BigInt(trimmed);
+        let ms: number;
+        if (trimmed.length >= 17) ms = Number(big / 1_000_000n);
+        else if (trimmed.length >= 14) ms = Number(big / 1_000n);
+        else if (trimmed.length >= 11) ms = Number(big);
+        else ms = Number(big * 1_000n);
+        const d = new Date(ms);
+        if (!Number.isNaN(d.getTime())) return d.toISOString();
+      } catch {
+        // fall through
+      }
+    }
+    const parsedMs = Date.parse(trimmed);
+    if (!Number.isNaN(parsedMs)) return new Date(parsedMs).toISOString();
+  } else if (typeof rawTime === 'number' && Number.isFinite(rawTime) && rawTime > 0) {
+    let ms = rawTime;
+    if (rawTime >= 1e17) ms = Math.floor(rawTime / 1_000_000);
+    else if (rawTime >= 1e14) ms = Math.floor(rawTime / 1_000);
+    else if (rawTime < 1e11) ms = Math.floor(rawTime * 1_000);
+    const d = new Date(ms);
+    if (!Number.isNaN(d.getTime())) return d.toISOString();
+  }
+
+  return new Date().toISOString();
 }
 
 function parseCopAmount(raw: string): number {
@@ -76,7 +120,7 @@ Deno.serve(async (req: Request) => {
   if (req.method !== 'POST') {
     return new Response(JSON.stringify({ error: 'Method Not Allowed' }), {
       status: 405,
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Allow: 'POST' },
     });
   }
 
@@ -110,26 +154,27 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  if (secretCandidates.length > 0) {
-    if (!signatureHeader) {
-      return new Response(JSON.stringify({ error: 'Missing x-bold-signature header.' }), {
-        status: 401,
-        headers: { 'Content-Type': 'application/json' },
-      });
+  if (!signatureHeader) {
+    return new Response(JSON.stringify({ error: 'Missing x-bold-signature header.' }), {
+      status: 401,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  // Always verify signature: try configured secrets, and in sandbox mode also try "" per Bold docs
+  const keysToVerify = sandboxMode ? [...secretCandidates, ''] : secretCandidates;
+  let valid = false;
+  for (const secret of keysToVerify) {
+    if (await verifyBoldSignature(rawBuffer, signatureHeader, secret)) {
+      valid = true;
+      break;
     }
-    let valid = false;
-    for (const secret of secretCandidates) {
-      if (await verifyBoldSignature(rawBuffer, signatureHeader, secret)) {
-        valid = true;
-        break;
-      }
-    }
-    if (!valid) {
-      return new Response(JSON.stringify({ error: 'Invalid Bold webhook signature.' }), {
-        status: 401,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }
+  }
+  if (!valid) {
+    return new Response(JSON.stringify({ error: 'Invalid Bold webhook signature.' }), {
+      status: 401,
+      headers: { 'Content-Type': 'application/json' },
+    });
   }
 
   let event: Record<string, unknown>;
@@ -194,10 +239,8 @@ Deno.serve(async (req: Request) => {
     amountObj.total ?? amountObj.total_amount ?? dataObj.total ?? event.total ?? 0
   );
   const amountCop = Number.isFinite(rawTotal) && rawTotal > 0 ? Math.round(rawTotal) : 0;
-  const currency = String(amountObj.currency ?? 'COP').trim().toUpperCase() || 'COP';
-  const transactionDate = String(dataObj.transaction_date ?? event.transaction_date ?? '')
-    .trim()
-    .slice(0, 80);
+  const currency = String(amountObj.currency ?? 'COP').trim().toUpperCase().slice(0, 10) || 'COP';
+  const transactionDate = parseBoldWebhookTimestamp(dataObj, event);
   const formattedCop = amountCop > 0 ? `$${amountCop.toLocaleString('es-CO')}` : '';
 
   const candidateRefs = Array.from(
@@ -250,6 +293,7 @@ Deno.serve(async (req: Request) => {
     invoice_id: string;
     cedula: string;
     reference: string;
+    status: string;
   } | null = null;
   if (candidateRefs.length > 0) {
     const orClauses = candidateRefs
@@ -258,7 +302,7 @@ Deno.serve(async (req: Request) => {
       .join(',');
     const { data: pendingRows } = await supabase
       .from('bold_payments')
-      .select('id, invoice_id, cedula, reference')
+      .select('id, invoice_id, cedula, reference, status')
       .or(orClauses)
       .order('created_at', { ascending: false })
       .limit(1);
@@ -268,6 +312,7 @@ Deno.serve(async (req: Request) => {
         invoice_id: string;
         cedula: string;
         reference: string;
+        status: string;
       };
     }
   }
@@ -385,27 +430,34 @@ Deno.serve(async (req: Request) => {
   }
 
   const targetRowId = existingDuplicateId ?? existingPending?.id ?? null;
+  const effectiveStatus =
+    eventType === 'VOID_REJECTED' && existingPending?.status
+      ? existingPending.status
+      : mappedStatus;
   let dbErr: unknown = null;
   if (targetRowId !== null) {
+    const updatePayload: Record<string, unknown> = {
+      invoice_id: matchedInvoiceId || existingPending?.invoice_id || undefined,
+      cedula: matchedCedula || existingPending?.cedula || undefined,
+      reference: matchedRef || existingPending?.reference || undefined,
+      amount_display: formattedCop || undefined,
+      amount_cop: amountCop > 0 ? String(amountCop) : undefined,
+      currency,
+      event_type: eventType || 'UNKNOWN',
+      bold_payment_id: boldPaymentId || undefined,
+      bold_subject: boldSubject || undefined,
+      payment_method: paymentMethod || undefined,
+      card_brand: cardBrand || undefined,
+      webhook_event_id: webhookEventId || undefined,
+      transaction_date: transactionDate || new Date().toISOString(),
+      firestore_synced: paymentAlreadyConfirmed,
+    };
+    if (eventType !== 'VOID_REJECTED') {
+      updatePayload.status = mappedStatus;
+    }
     const { error } = await supabase
       .from('bold_payments')
-      .update({
-        invoice_id: matchedInvoiceId || existingPending?.invoice_id || undefined,
-        cedula: matchedCedula || existingPending?.cedula || undefined,
-        reference: matchedRef || existingPending?.reference || undefined,
-        amount_display: formattedCop || undefined,
-        amount_cop: amountCop > 0 ? String(amountCop) : undefined,
-        currency,
-        status: mappedStatus,
-        event_type: eventType || 'UNKNOWN',
-        bold_payment_id: boldPaymentId || undefined,
-        bold_subject: boldSubject || undefined,
-        payment_method: paymentMethod || undefined,
-        card_brand: cardBrand || undefined,
-        webhook_event_id: webhookEventId || undefined,
-        transaction_date: transactionDate || new Date().toISOString(),
-        firestore_synced: paymentAlreadyConfirmed,
-      })
+      .update(updatePayload)
       .eq('id', targetRowId);
     dbErr = error;
   } else {
@@ -420,7 +472,7 @@ Deno.serve(async (req: Request) => {
       amount_display: formattedCop,
       amount_cop: String(amountCop),
       currency,
-      status: mappedStatus,
+      status: effectiveStatus,
       event_type: eventType || 'UNKNOWN',
       bold_payment_id: boldPaymentId,
       bold_subject: boldSubject,
@@ -444,7 +496,9 @@ Deno.serve(async (req: Request) => {
   return new Response(
     JSON.stringify({
       received: true,
-      status: mappedStatus,
+      eventId: webhookEventId,
+      eventType: eventType || 'UNKNOWN',
+      status: effectiveStatus,
       invoiceId: matchedInvoiceId,
       reference: matchedRef,
       duplicate: existingDuplicateId !== null,
