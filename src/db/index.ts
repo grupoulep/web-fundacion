@@ -12,24 +12,34 @@ export const isSqlConfigured = Boolean(
 
 export const createPool = () => {
   if (!global._postgresPool) {
+    const sqlHost = process.env.SQL_HOST?.trim();
     const databaseUrl = process.env.DATABASE_URL?.trim();
-    global._postgresPool = databaseUrl
+    global._postgresPool = sqlHost
       ? new Pool({
-          connectionString: databaseUrl,
-          ssl: /localhost|127\.0\.0\.1/i.test(databaseUrl)
-            ? false
-            : { rejectUnauthorized: false },
-          max: 10,
-          connectionTimeoutMillis: 15000,
-        })
-      : new Pool({
-          host: process.env.SQL_HOST,
+          host: sqlHost,
           user: process.env.SQL_USER,
           password: process.env.SQL_PASSWORD,
           database: process.env.SQL_DB_NAME,
           max: 10,
-          connectionTimeoutMillis: 15000,
-        });
+          connectionTimeoutMillis: 45000,
+        })
+      : databaseUrl
+        ? new Pool({
+            connectionString: databaseUrl,
+            ssl: /localhost|127\.0\.0\.1/i.test(databaseUrl)
+              ? false
+              : { rejectUnauthorized: false },
+            max: 10,
+            connectionTimeoutMillis: 45000,
+          })
+        : new Pool({
+            host: process.env.SQL_HOST,
+            user: process.env.SQL_USER,
+            password: process.env.SQL_PASSWORD,
+            database: process.env.SQL_DB_NAME,
+            max: 10,
+            connectionTimeoutMillis: 45000,
+          });
 
     global._postgresPool.on('error', (err) => {
       console.error('Unexpected error on idle SQL pool client:', err);

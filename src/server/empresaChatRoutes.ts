@@ -18,6 +18,7 @@ import {
   getLineStats,
   getPublicChatConfig,
   getSavedFlowsCatalog,
+  isEmpresaChatUsingFallback,
   isValidUsername,
   listAllChatSessions,
   listEmpresaUsers,
@@ -59,6 +60,9 @@ function getTokenSigningKey(): Buffer {
     process.env.ADMIN_PASSWORD?.trim() ||
     process.env.SQL_PASSWORD?.trim() ||
     process.env.DATABASE_URL?.trim() ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+    process.env.BOLD_SECRET_KEY?.trim() ||
+    process.env.BOLD_WEBHOOK_SECRET?.trim() ||
     '';
   if (!seed) return EPHEMERAL_FALLBACK_KEY;
   return crypto.createHash('sha256').update(`ulep-empresa-token-v1:${seed}`, 'utf8').digest();
@@ -127,18 +131,6 @@ function pruneRevokedTokens(): void {
   }
 }
 
-async function withTransientDbRetry<T>(fn: () => Promise<T>): Promise<T> {
-  try {
-    return await fn();
-  } catch (err) {
-    // Cloud SQL Developer Edition scales to zero; retry once after brief wake-up delay
-    await new Promise((resolve) => setTimeout(resolve, 450));
-    return await fn().catch(() => {
-      throw err;
-    });
-  }
-}
-
 function getEnvOwnerCredentials(): { username: string; password: string; source: 'empresa' | 'admin' } | null {
   const eu = process.env.EMPRESA_CHAT_USERNAME?.trim() || '';
   const ep = process.env.EMPRESA_CHAT_PASSWORD?.trim() || '';
@@ -195,14 +187,24 @@ function extractBearer(req: Request): string | null {
 
 function issueEmpresaToken(
   userId: number | 'env-owner',
-  username: string,
-  versionIso?: string
+  profile: Pick<
+    EmpresaOperatorProfile,
+    'username' | 'displayName' | 'isOwner' | 'permLinea' | 'permChat' | 'permFlujos' | 'permConfig' | 'updatedAt'
+  >
 ): string {
   return signPayload({
     k: 'auth',
     uid: userId,
-    u: normalizeUsername(username),
-    v: versionIso ?? '',
+    u: normalizeUsername(profile.username),
+    dn: profile.displayName,
+    own: profile.isOwner ? 1 : 0,
+    p: [
+      profile.permLinea ? 1 : 0,
+      profile.permChat ? 1 : 0,
+      profile.permFlujos ? 1 : 0,
+      profile.permConfig ? 1 : 0,
+    ],
+    v: userId === 'env-owner' ? '' : profile.updatedAt,
     exp: Date.now() + TOKEN_TTL_MS,
   });
 }
@@ -236,6 +238,9 @@ async function resolveUserFromToken(token: string): Promise<EmpresaOperatorProfi
     k?: string;
     uid?: number | 'env-owner';
     u?: string;
+    dn?: string;
+    own?: number;
+    p?: number[];
     v?: string;
     exp: number;
   }>(token);
@@ -251,13 +256,37 @@ async function resolveUserFromToken(token: string): Promise<EmpresaOperatorProfi
     return null;
   }
 
-  const user = await withTransientDbRetry(() => getEmpresaUserById(claims.uid as number));
-  if (!user || !user.isActive) return null;
-  if (claims.v && user.updatedAt !== claims.v) {
-    // Password or permissions changed after token issuance
-    return null;
+  const user = await getEmpresaUserById(claims.uid);
+  if (user) {
+    if (!user.isActive) return null;
+    if (claims.v && user.updatedAt !== claims.v) {
+      // Password or permissions changed after token issuance
+      return null;
+    }
+    return user;
   }
-  return user;
+
+  // In non-SQL fallback mode on multi-instance hosts, a fresh instance may not yet
+  // hold the local fallback file; honor the cryptographically verified HMAC claims.
+  if (isEmpresaChatUsingFallback() && typeof claims.u === 'string' && claims.u.trim()) {
+    const perms = Array.isArray(claims.p) ? claims.p : [];
+    const now = new Date().toISOString();
+    return {
+      id: claims.uid,
+      username: normalizeUsername(claims.u),
+      displayName: typeof claims.dn === 'string' && claims.dn.trim() ? claims.dn : claims.u,
+      isOwner: claims.own === 1,
+      isActive: true,
+      permLinea: claims.own === 1 || perms[0] === 1,
+      permChat: claims.own === 1 || perms[1] === 1,
+      permFlujos: claims.own === 1 || perms[2] === 1,
+      permConfig: claims.own === 1 || perms[3] === 1,
+      createdAt: claims.v || now,
+      updatedAt: claims.v || now,
+    };
+  }
+
+  return null;
 }
 
 function writeSseEvent(res: Response, eventName: string, payload: unknown): void {
@@ -505,15 +534,7 @@ export function createEmpresaChatRouter() {
     res.setHeader('Cache-Control', 'no-store');
     try {
       const envCreds = getEnvOwnerCredentials();
-      let dbUserCount = 0;
-      try {
-        dbUserCount = await withTransientDbRetry(() => countEmpresaChatUsers());
-      } catch (dbErr) {
-        if (!envCreds) {
-          throw dbErr;
-        }
-        console.warn('countEmpresaChatUsers skipped during cold start (env creds active):', dbErr);
-      }
+      const dbUserCount = await countEmpresaChatUsers();
       const configured = Boolean(envCreds) || dbUserCount > 0;
 
       const token = extractBearer(req);
@@ -542,7 +563,7 @@ export function createEmpresaChatRouter() {
     res.setHeader('Cache-Control', 'no-store');
     try {
       const envCreds = getEnvOwnerCredentials();
-      const existingCount = await withTransientDbRetry(() => countEmpresaChatUsers());
+      const existingCount = await countEmpresaChatUsers();
       if (envCreds || existingCount > 0) {
         res.status(409).json({
           error: 'El acceso a Modo Empresa ya está configurado. Inicia sesión con tus credenciales.',
@@ -571,19 +592,17 @@ export function createEmpresaChatRouter() {
         return;
       }
 
-      const owner = await withTransientDbRetry(() =>
-        claimPrimaryEmpresaOwner({
-          username,
-          displayName,
-          password,
-        })
-      );
+      const owner = await claimPrimaryEmpresaOwner({
+        username,
+        displayName,
+        password,
+      });
       if (!owner) {
         res.status(409).json({ error: 'El acceso inicial ya fue configurado.' });
         return;
       }
 
-      const token = issueEmpresaToken(owner.id, owner.username, owner.updatedAt);
+      const token = issueEmpresaToken(owner.id, owner);
       res.status(201).json({ ok: true, token, user: owner });
     } catch (error) {
       console.error('Empresa setup failed:', error);
@@ -621,23 +640,16 @@ export function createEmpresaChatRouter() {
       ) {
         loginRateMap.delete(ip);
         const profile = buildEnvOwnerProfile(empresaEnvUser);
-        const token = issueEmpresaToken('env-owner', profile.username);
+        const token = issueEmpresaToken('env-owner', profile);
         res.json({ ok: true, token, user: profile });
         return;
       }
 
-      // 2. Authenticate against PostgreSQL empresa_chat_users (with cold-start retry)
-      let dbUser: EmpresaOperatorProfile | null = null;
-      let dbError: unknown = null;
-      try {
-        dbUser = await withTransientDbRetry(() => authenticateEmpresaUser(rawUsername, password));
-      } catch (err) {
-        dbError = err;
-      }
-
+      // 2. Authenticate against PostgreSQL (or server fallback store)
+      const dbUser = await authenticateEmpresaUser(rawUsername, password);
       if (dbUser) {
         loginRateMap.delete(ip);
-        const token = issueEmpresaToken(dbUser.id, dbUser.username, dbUser.updatedAt);
+        const token = issueEmpresaToken(dbUser.id, dbUser);
         res.json({ ok: true, token, user: dbUser });
         return;
       }
@@ -655,13 +667,9 @@ export function createEmpresaChatRouter() {
       ) {
         loginRateMap.delete(ip);
         const profile = buildEnvOwnerProfile(adminEnvUser);
-        const token = issueEmpresaToken('env-owner', profile.username);
+        const token = issueEmpresaToken('env-owner', profile);
         res.json({ ok: true, token, user: profile });
         return;
-      }
-
-      if (dbError) {
-        throw dbError;
       }
 
       res.status(401).json({ error: 'Usuario o contraseña incorrectos, o cuenta desactivada.' });
