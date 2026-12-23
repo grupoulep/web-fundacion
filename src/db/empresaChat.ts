@@ -29,7 +29,7 @@ import {
 } from '../types/empresaChat.ts';
 
 const GLOBAL_SETTINGS_KEY = 'global';
-const USERNAME_REGEX = /^[a-z0-9._-]{3,50}$/;
+const USERNAME_REGEX = /^[a-z0-9._@+-]{3,80}$/;
 
 function clampSingleLine(value: unknown, maxLen: number): string {
   return String(value ?? '')

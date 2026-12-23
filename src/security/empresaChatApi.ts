@@ -75,7 +75,9 @@ async function apiJson<T>(
     body?: unknown;
   } = {}
 ): Promise<T> {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
@@ -83,20 +85,41 @@ async function apiJson<T>(
     headers.Authorization = `Bearer ${options.token}`;
   }
 
-  const res = await fetch(resolveApiUrl(path), {
-    method: options.method ?? 'GET',
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-  });
+  let res: Response;
+  try {
+    res = await fetch(resolveApiUrl(path), {
+      method: options.method ?? 'GET',
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    });
+  } catch {
+    throw new Error(
+      'No se pudo conectar con el servidor de Modo Empresa. Verifica tu conexión o la URL del servidor.'
+    );
+  }
 
-  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  const isJson = contentType.includes('application/json');
+  const data = isJson
+    ? ((await res.json().catch(() => ({}))) as Record<string, unknown>)
+    : {};
+
   if (!res.ok) {
     const errMsg =
       typeof data.error === 'string' && data.error.trim()
         ? data.error
-        : 'Ocurrió un error al comunicarse con el servidor.';
+        : !isJson && (res.status === 404 || res.status === 405)
+          ? 'El servicio de Modo Empresa no está activo en este dominio estático. Configura VITE_API_BASE_URL con la URL del servidor desplegado.'
+          : 'Ocurrió un error al comunicarse con el servidor.';
     throw new Error(errMsg);
   }
+
+  if (!isJson) {
+    throw new Error(
+      'El servidor devolvió una respuesta no válida (HTML en lugar de API). Si desplegaste el sitio estático, configura VITE_API_BASE_URL.'
+    );
+  }
+
   return data as T;
 }
 

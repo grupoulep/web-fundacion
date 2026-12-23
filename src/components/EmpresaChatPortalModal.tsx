@@ -199,48 +199,45 @@ export default function EmpresaChatPortalModal({
   const replyTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const selectedSessionIdRef = useRef<string | null>(null);
   selectedSessionIdRef.current = selectedSessionId;
+  const authTokenRef = useRef<string | null>(null);
+  authTokenRef.current = authToken;
 
-  // Check server auth configuration & existing memory token when modal opens
-  useEffect(() => {
-    if (!isOpen) return;
-    let active = true;
+  const checkServerAuthStatus = useCallback(async () => {
     setAuthChecking(true);
     setAuthError('');
+    const existingToken = authTokenRef.current;
+    try {
+      const res = await fetchEmpresaAuthStatus(existingToken);
+      setConfigured(Boolean(res.configured));
+      if (res.authenticated && res.user) {
+        setCurrentUser(res.user);
+        setActivePanel((prev) => {
+          const allowed =
+            res.user!.isOwner ||
+            (prev === 'linea' && res.user!.permLinea) ||
+            (prev === 'chat' && res.user!.permChat) ||
+            (prev === 'flujos' && res.user!.permFlujos) ||
+            (prev === 'configuracion' && res.user!.permConfig);
+          return allowed ? prev : getFirstAllowedPanel(res.user!);
+        });
+      } else {
+        setCurrentUser(null);
+        if (existingToken) setAuthToken(null);
+      }
+    } catch (err) {
+      setAuthError(
+        err instanceof Error ? err.message : 'No se pudo conectar con Modo Empresa.'
+      );
+    } finally {
+      setAuthChecking(false);
+    }
+  }, []);
 
-    void fetchEmpresaAuthStatus(authToken)
-      .then((res) => {
-        if (!active) return;
-        setConfigured(res.configured);
-        if (res.authenticated && res.user) {
-          setCurrentUser(res.user);
-          setActivePanel((prev) => {
-            const allowed =
-              res.user!.isOwner ||
-              (prev === 'linea' && res.user!.permLinea) ||
-              (prev === 'chat' && res.user!.permChat) ||
-              (prev === 'flujos' && res.user!.permFlujos) ||
-              (prev === 'configuracion' && res.user!.permConfig);
-            return allowed ? prev : getFirstAllowedPanel(res.user!);
-          });
-        } else {
-          setCurrentUser(null);
-          if (authToken) setAuthToken(null);
-        }
-      })
-      .catch((err) => {
-        if (!active) return;
-        setAuthError(
-          err instanceof Error ? err.message : 'No se pudo conectar con Modo Empresa.'
-        );
-      })
-      .finally(() => {
-        if (active) setAuthChecking(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [isOpen, authToken]);
+  // Check server auth configuration & existing memory token only when modal opens
+  useEffect(() => {
+    if (!isOpen) return;
+    void checkServerAuthStatus();
+  }, [isOpen, checkServerAuthStatus]);
 
   // Lock background scroll when open
   useEffect(() => {
@@ -558,7 +555,14 @@ export default function EmpresaChatPortalModal({
             password,
           });
 
+      if (!res?.token || !res?.user) {
+        throw new Error(
+          'El servidor no devolvió una sesión válida. Intenta nuevamente en unos segundos.'
+        );
+      }
+
       setConfigured(true);
+      authTokenRef.current = res.token;
       setAuthToken(res.token);
       setCurrentUser(res.user);
       setActivePanel(getFirstAllowedPanel(res.user));
@@ -975,9 +979,18 @@ export default function EmpresaChatPortalModal({
               </div>
 
               {authError && (
-                <div className="flex items-start gap-2.5 rounded-xl bg-red-50 border border-red-200 px-3.5 py-3 text-[13px] text-red-700">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{authError}</span>
+                <div className="flex items-start justify-between gap-2.5 rounded-xl bg-red-50 border border-red-200 px-3.5 py-3 text-[13px] text-red-700">
+                  <div className="flex items-start gap-2 min-w-0">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{authError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void checkServerAuthStatus()}
+                    className="text-[12px] font-bold text-red-800 underline shrink-0 cursor-pointer"
+                  >
+                    Reintentar
+                  </button>
                 </div>
               )}
 
@@ -1017,8 +1030,8 @@ export default function EmpresaChatPortalModal({
                     autoComplete="username"
                     value={usernameInput}
                     onChange={(e) => setUsernameInput(e.target.value)}
-                    maxLength={50}
-                    placeholder="Ej. admin.ulep"
+                    maxLength={80}
+                    placeholder="Ej. admin.ulep o correo"
                     required
                     className="w-full rounded-xl border border-border-subtle bg-white pl-10 pr-3.5 py-2.5 text-[14px] text-ink focus:outline-none focus:ring-2 focus:ring-brand"
                   />

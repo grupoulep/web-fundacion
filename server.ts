@@ -713,6 +713,17 @@ const DEFAULT_ALLOWED_FRONTEND_ORIGINS = [
 
 function getAllowedCorsOrigins(): Set<string> {
   const allowed = new Set<string>(DEFAULT_ALLOWED_FRONTEND_ORIGINS);
+  const appUrl = process.env.APP_URL?.trim() || '';
+  if (appUrl) {
+    try {
+      const parsed = new URL(appUrl);
+      if (parsed.protocol === 'https:') {
+        allowed.add(parsed.origin.toLowerCase());
+      }
+    } catch {
+      // Ignore malformed APP_URL
+    }
+  }
   const rawExtra = process.env.CORS_ALLOWED_ORIGINS?.trim() || '';
   if (rawExtra) {
     for (const entry of rawExtra.split(',')) {
@@ -4128,7 +4139,11 @@ async function startServer() {
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
-    app.use((_req, res) => {
+    app.use((req, res) => {
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({ error: 'Ruta de API no encontrada.' });
+        return;
+      }
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
