@@ -291,7 +291,16 @@ export default function BoldDonationWidget({
           checkout.open();
           return;
         } catch {
-          // Fall through to hosted Bold Payment Link below
+          try {
+            const redirectCheckout = new window.BoldCheckout({
+              ...checkoutParams,
+              renderMode: 'redirect',
+            });
+            redirectCheckout.open();
+            return;
+          } catch {
+            // Fall through to hosted Bold Payment Link below
+          }
         }
       }
 

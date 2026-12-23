@@ -2315,12 +2315,25 @@ async function startServer() {
       } | null;
 
       if (!boldResponse.ok || !boldData?.payload?.url || !boldData?.payload?.payment_link) {
-        console.error('[Bold create-link] Error HTTP', boldResponse.status, boldData);
         const firstErr = Array.isArray(boldData?.errors)
           ? typeof boldData.errors[0] === 'string'
             ? boldData.errors[0]
             : boldData.errors[0]?.message
           : boldData?.message;
+
+        if (boldResponse.status === 403) {
+          console.warn(
+            '[Bold create-link] La llave Bold actual no tiene habilitada la API de Links de Pago (HTTP 403); usa Botón de Pagos.'
+          );
+          res.status(403).json({
+            code: 'BOLD_LINK_API_FORBIDDEN',
+            error:
+              'Tu cuenta Bold usa Botón de Pagos y no tiene habilitada la API de Links de Pago. Desactiva bloqueadores de scripts en el navegador para abrir el Botón de Pagos Bold.',
+          });
+          return;
+        }
+
+        console.warn('[Bold create-link] Respuesta no exitosa HTTP', boldResponse.status);
         res.status(502).json({
           error:
             firstErr ||
@@ -2605,12 +2618,25 @@ async function startServer() {
       } | null;
 
       if (!boldResponse.ok || !boldData?.payload?.url || !boldData?.payload?.payment_link) {
-        console.error('[Bold donation-link] Error HTTP', boldResponse.status, boldData);
         const firstErr = Array.isArray(boldData?.errors)
           ? typeof boldData.errors[0] === 'string'
             ? boldData.errors[0]
             : boldData.errors[0]?.message
           : boldData?.message;
+
+        if (boldResponse.status === 403) {
+          console.warn(
+            '[Bold donation-link] La llave Bold actual no tiene habilitada la API de Links de Pago (HTTP 403); usa Botón de Pagos.'
+          );
+          res.status(403).json({
+            code: 'BOLD_LINK_API_FORBIDDEN',
+            error:
+              'Tu cuenta Bold usa Botón de Pagos y no tiene habilitada la API de Links de Pago. Desactiva bloqueadores de scripts en el navegador para abrir el Botón de Pagos Bold.',
+          });
+          return;
+        }
+
+        console.warn('[Bold donation-link] Respuesta no exitosa HTTP', boldResponse.status);
         res.status(502).json({
           error:
             firstErr ||
