@@ -334,6 +334,7 @@ export default function BoldDonationWidget({
 
       if (
         !resolvedResult.ok &&
+        data.code !== 'BOLD_WRONG_KEY_SCOPE' &&
         (resolvedResult.status === 503 || data.code === 'BOLD_NOT_CONFIGURED') &&
         (await tryOpenPublicDonationCheckout())
       ) {
@@ -382,33 +383,43 @@ export default function BoldDonationWidget({
             redirectCheckout.open();
             return;
           } catch {
-            // Fall through to hosted Bold Payment Link below
+            // Fall through to hosted Bold Payment Link below if backend Link API is enabled
           }
         }
       }
 
-      // Fallback to hosted Bold Payment Link if browser blocks third-party checkout script
-      const linkRes = await fetch(resolveApiUrl('/api/bold/donation-link'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
+      // Only attempt hosted Link fallback if the browser could not load/execute boldPaymentButton.js
+      try {
+        const linkRes = await fetch(resolveApiUrl('/api/bold/donation-link'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
 
-      const linkData = (await linkRes.json().catch(() => null)) as {
-        url?: string;
-        error?: string;
-      } | null;
+        const contentType = (linkRes.headers.get('content-type') || '').toLowerCase();
+        const linkData = contentType.includes('application/json')
+          ? ((await linkRes.json().catch(() => null)) as {
+              url?: string;
+              code?: string;
+              error?: string;
+            } | null)
+          : null;
 
-      if (!linkRes.ok || !linkData?.url || !isAllowedBoldUrl(linkData.url)) {
+        if (!linkRes.ok || !linkData?.url || !isAllowedBoldUrl(linkData.url)) {
+          setErrorMsg(
+            linkData?.error ||
+              'No se pudo abrir el Botón de Pagos Bold en tu navegador. Desactiva bloqueadores de scripts o ventanas emergentes e intenta nuevamente.'
+          );
+          return;
+        }
+
+        setFallbackUrl(linkData.url);
+        openBoldExternalUrl(linkData.url);
+      } catch {
         setErrorMsg(
-          linkData?.error ||
-            'No se pudo abrir la pasarela de Bold en tu navegador. Desactiva bloqueadores e intenta nuevamente.'
+          'No se pudo abrir el Botón de Pagos Bold en tu navegador. Verifica tu conexión o desactiva bloqueadores de scripts e intenta nuevamente.'
         );
-        return;
       }
-
-      setFallbackUrl(linkData.url);
-      openBoldExternalUrl(linkData.url);
     } catch {
       setErrorMsg('Error de conexión al conectar con Bold. Intenta nuevamente.');
     } finally {

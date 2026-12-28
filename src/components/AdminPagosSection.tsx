@@ -73,6 +73,10 @@ export interface BoldConfigStatus {
   webhookSecretConfigured: boolean;
   sandboxMode: boolean;
   webhookUrl: string;
+  buttonReady?: boolean;
+  apiScope?: string;
+  webhookLooksLikeUrl?: boolean;
+  keyWarning?: string;
 }
 
 export interface SavePaymentInput {
@@ -1046,6 +1050,130 @@ export default function AdminPagosSection({
       {/* =================================================================== */}
       {subTab === 'pagos-bold' && (
         <div className="space-y-5">
+          {/* Bold Botón de Pagos Diagnostic Alerts */}
+          {boldConfig &&
+            (boldConfig.apiScope === 'online_api_only' || boldConfig.buttonReady === false) && (
+              <div
+                role="alert"
+                className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs sm:text-sm text-red-900 space-y-2"
+              >
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                  <div className="space-y-1.5">
+                    <p className="font-bold text-red-950">
+                      Llaves incompatibles con Botón de Pagos Bold
+                    </p>
+                    <p className="text-xs leading-relaxed text-red-800">
+                      {boldConfig.keyWarning ||
+                        'Bold rechazó la llave actual (HTTP 403) porque pertenece a "API de Pagos en Línea" y no al "Botón de pagos". Por eso las sesiones quedan pendientes y el checkout no procesa el pago.'}
+                    </p>
+                    <ol className="list-decimal list-inside text-xs text-red-900 space-y-0.5 pt-1">
+                      <li>
+                        Entra a tu panel de <strong>Bold → Integraciones → Botón de pagos</strong>.
+                      </li>
+                      <li>
+                        Copia la <strong>Llave de identidad</strong> (<code>BOLD_API_KEY</code>) y la{' '}
+                        <strong>Llave secreta</strong> (<code>BOLD_SECRET_KEY</code>).
+                      </li>
+                      <li>
+                        Actualiza esos secretos en el servidor y en{' '}
+                        <strong>GitHub → Settings → Secrets</strong> (<code>BOLD_API_KEY</code>,{' '}
+                        <code>BOLD_SECRET_KEY</code>) y vuelve a desplegar.
+                      </li>
+                    </ol>
+                  </div>
+                </div>
+              </div>
+            )}
+
+          {boldConfig?.webhookLooksLikeUrl && !boldConfig.webhookSecretConfigured && (
+            <div
+              role="alert"
+              className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900 flex items-start gap-2.5"
+            >
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="font-bold text-amber-950">
+                  BOLD_WEBHOOK_SECRET contiene una URL y falta la Llave secreta
+                </p>
+                <p className="text-amber-800 leading-relaxed">
+                  Bold Webhooks no genera una llave aparte: verifica las firmas con tu{' '}
+                  <strong>Llave secreta</strong> (<code>BOLD_SECRET_KEY</code>) de Botón de pagos.
+                  Configura <code>BOLD_SECRET_KEY</code> y no pegues la URL{' '}
+                  <code>https://...</code> en <code>BOLD_WEBHOOK_SECRET</code>.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {boldConfig && !boldConfig.apiKeyConfigured && (
+            <div
+              role="alert"
+              className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900 flex items-start gap-2.5"
+            >
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold text-amber-950">Faltan llaves de Botón de Pagos Bold</p>
+                <p className="text-amber-800">
+                  Configura <code>BOLD_API_KEY</code> y <code>BOLD_SECRET_KEY</code> desde{' '}
+                  <strong>Bold → Integraciones → Botón de pagos</strong>.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {boldConfig && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-semibold ${
+                  boldConfig.apiKeyConfigured && boldConfig.buttonReady !== false
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-red-50 border-red-200 text-red-800'
+                }`}
+              >
+                {boldConfig.apiKeyConfigured && boldConfig.buttonReady !== false ? (
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                ) : (
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {boldConfig.apiKeyConfigured && boldConfig.buttonReady !== false
+                    ? 'Botón de Pagos listo'
+                    : boldConfig.apiScope === 'online_api_only'
+                    ? 'Llave de API en Línea (requiere Botón de Pagos)'
+                    : 'Botón de Pagos sin configurar'}
+                </span>
+              </span>
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-semibold ${
+                  boldConfig.webhookSecretConfigured
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-red-50 border-red-200 text-red-800'
+                }`}
+              >
+                {boldConfig.webhookSecretConfigured ? (
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                ) : (
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {boldConfig.webhookSecretConfigured
+                    ? 'Firma Webhook lista (Llave secreta Bold)'
+                    : 'Falta Llave secreta para Webhook'}
+                </span>
+              </span>
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-semibold ${
+                  boldConfig.sandboxMode
+                    ? 'bg-amber-50 border-amber-200 text-amber-800'
+                    : 'bg-surface-secondary border-border-subtle text-ink'
+                }`}
+              >
+                <span>{boldConfig.sandboxMode ? 'Ambiente: Pruebas (Sandbox)' : 'Ambiente: Producción'}</span>
+              </span>
+            </div>
+          )}
+
           {/* Official Bold Webhook Endpoint Card */}
           {boldConfig?.webhookUrl && (
             <div className="rounded-xl border border-border-subtle bg-surface-secondary/70 p-4 space-y-3">
@@ -1059,8 +1187,10 @@ export default function AdminPagosSection({
                     {boldConfig.webhookUrl}
                   </p>
                   <p className="text-[11px] text-ink-muted">
-                    Registra esta URL en tu panel de Bold → Integraciones → Webhooks para recibir
-                    confirmaciones automáticas (<code>SALE_APPROVED</code>,{' '}
+                    Registra solo esta URL en tu panel de Bold → Integraciones → Webhooks (Bold no
+                    genera una clave aparte para webhooks: firma <code>x-bold-signature</code> con tu{' '}
+                    <strong>Llave secreta</strong> de Botón de pagos, o cadena vacía en pruebas) para
+                    recibir confirmaciones automáticas (<code>SALE_APPROVED</code>,{' '}
                     <code>SALE_REJECTED</code>, <code>VOID_APPROVED</code>,{' '}
                     <code>VOID_REJECTED</code>).
                   </p>

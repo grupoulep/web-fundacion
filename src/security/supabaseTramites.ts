@@ -797,6 +797,10 @@ export interface EdgeBoldLedgerConfig {
   webhookSecretConfigured: boolean;
   sandboxMode: boolean;
   webhookUrl: string;
+  buttonReady?: boolean;
+  apiScope?: string;
+  webhookLooksLikeUrl?: boolean;
+  keyWarning?: string;
 }
 
 export async function fetchAdminBoldLedgerViaEdge(options: {

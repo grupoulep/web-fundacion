@@ -13,8 +13,145 @@ const INVOICE_ID_REGEX = /^[A-Za-z0-9._:-]{1,120}$/;
 const BOLD_TX_ID_REGEX = /^[A-Za-z0-9_-]{4,120}$/;
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BOLD_LINK_API_URL = 'https://integrations.api.bold.co/online/link/v1';
+const BOLD_PAYMENT_METHODS_URL = 'https://integrations.api.bold.co/online/link/v1/payment_methods';
 const BOLD_PAYMENT_VOUCHER_URL = 'https://payments.api.bold.co/v2/payment-voucher';
 const BOLD_ONLINE_API_URL = 'https://api.online.payments.bold.co';
+
+type BoldScope = 'link_and_online' | 'boton_only' | 'online_api_only' | 'unconfigured';
+
+interface BoldButtonScopeProbe {
+  scope: BoldScope;
+  buttonReady: boolean;
+  warning: string;
+  status: number;
+}
+
+let cachedBoldScopeProbe: {
+  key: string;
+  expiresAt: number;
+  value: BoldButtonScopeProbe;
+} | null = null;
+
+async function probeBoldButtonScope(boldApiKey: string): Promise<BoldButtonScopeProbe> {
+  if (!boldApiKey || /^https?:\/\//i.test(boldApiKey)) {
+    return {
+      scope: 'unconfigured',
+      buttonReady: false,
+      warning: 'Falta configurar BOLD_API_KEY con la Llave de identidad de Botón de pagos.',
+      status: 0,
+    };
+  }
+
+  if (
+    cachedBoldScopeProbe &&
+    cachedBoldScopeProbe.key === boldApiKey &&
+    Date.now() < cachedBoldScopeProbe.expiresAt
+  ) {
+    return cachedBoldScopeProbe.value;
+  }
+
+  let result: BoldButtonScopeProbe = {
+    scope: 'boton_only',
+    buttonReady: true,
+    warning: '',
+    status: 0,
+  };
+
+  try {
+    const linkRes = await fetch(BOLD_PAYMENT_METHODS_URL, {
+      method: 'GET',
+      headers: {
+        Authorization: `x-api-key ${boldApiKey}`,
+        Accept: 'application/json',
+      },
+      signal: AbortSignal.timeout(4000),
+    });
+
+    if (linkRes.ok) {
+      result = {
+        scope: 'link_and_online',
+        buttonReady: true,
+        warning: '',
+        status: linkRes.status,
+      };
+    } else if (linkRes.status === 403 || linkRes.status === 401) {
+      let voucherStatus = 0;
+      try {
+        const voucherRes = await fetch(`${BOLD_PAYMENT_VOUCHER_URL}/ULEP-PROBE-0`, {
+          method: 'GET',
+          headers: {
+            Authorization: `x-api-key ${boldApiKey}`,
+            Accept: 'application/json',
+          },
+          signal: AbortSignal.timeout(4000),
+        });
+        voucherStatus = voucherRes.status;
+      } catch {
+        // Ignore transient voucher probe error
+      }
+
+      if (voucherStatus !== 0 && voucherStatus !== 401 && voucherStatus !== 403) {
+        result = {
+          scope: 'boton_only',
+          buttonReady: true,
+          warning: '',
+          status: voucherStatus,
+        };
+      } else {
+        let onlineStatus = 0;
+        try {
+          const onlineRes = await fetch(`${BOLD_ONLINE_API_URL}/v1/payment-intent/ULEP-PROBE-0`, {
+            method: 'GET',
+            headers: {
+              Authorization: `x-api-key ${boldApiKey}`,
+              Accept: 'application/json',
+            },
+            signal: AbortSignal.timeout(4000),
+          });
+          onlineStatus = onlineRes.status;
+        } catch {
+          // Ignore transient online API probe error
+        }
+
+        if (
+          onlineStatus !== 0 &&
+          onlineStatus !== 401 &&
+          onlineStatus !== 403 &&
+          (voucherStatus === 401 || voucherStatus === 403)
+        ) {
+          result = {
+            scope: 'online_api_only',
+            buttonReady: false,
+            warning:
+              'La llave configurada en BOLD_API_KEY pertenece a "API de Pagos en Línea" y Bold la rechaza (HTTP 403) en el Botón de Pagos. Reemplaza BOLD_API_KEY y BOLD_SECRET_KEY por las llaves de "Botón de pagos" desde tu panel de Bold.',
+            status: voucherStatus,
+          };
+        } else {
+          result = {
+            scope: 'boton_only',
+            buttonReady: true,
+            warning: '',
+            status: voucherStatus || linkRes.status,
+          };
+        }
+      }
+    }
+  } catch {
+    result = {
+      scope: 'boton_only',
+      buttonReady: true,
+      warning: '',
+      status: 0,
+    };
+  }
+
+  cachedBoldScopeProbe = {
+    key: boldApiKey,
+    expiresAt: Date.now() + (result.buttonReady ? 10 * 60 * 1000 : 30 * 1000),
+    value: result,
+  };
+  return result;
+}
 
 function resolveAllowedOrigin(req: Request): string {
   const origin = (req.headers.get('origin') ?? '').trim().replace(/\/+$/, '');
@@ -518,9 +655,25 @@ Deno.serve(async (req: Request) => {
         );
       }
 
-      const webhookSecret = normalizeSecret(Deno.env.get('BOLD_WEBHOOK_SECRET'));
+      const rawWebhookSecret = normalizeSecret(Deno.env.get('BOLD_WEBHOOK_SECRET'));
+      const webhookLooksLikeUrl = /^https?:\/\//i.test(rawWebhookSecret);
+      const webhookSecret = webhookLooksLikeUrl ? '' : rawWebhookSecret;
       const sandboxMode =
-        (Deno.env.get('BOLD_SANDBOX') ?? '').trim().toLowerCase() === 'true';
+        (Deno.env.get('BOLD_SANDBOX_MODE') ?? Deno.env.get('BOLD_SANDBOX') ?? '')
+          .trim()
+          .toLowerCase() === 'true';
+      const hasButtonPair = Boolean(boldApiKey && boldSecretKey && boldApiKey !== boldSecretKey);
+      const scopeProbe = hasButtonPair
+        ? await probeBoldButtonScope(boldApiKey)
+        : {
+            scope: 'unconfigured' as BoldScope,
+            buttonReady: false,
+            warning:
+              boldApiKey && boldSecretKey && boldApiKey === boldSecretKey
+                ? 'BOLD_API_KEY y BOLD_SECRET_KEY tienen la misma llave pegada. Reemplaza BOLD_API_KEY por tu Llave de identidad.'
+                : '',
+            status: 0,
+          };
 
       return new Response(
         JSON.stringify({
@@ -528,10 +681,14 @@ Deno.serve(async (req: Request) => {
             ? rows.map((row) => mapBoldPaymentLedgerRow(row as Record<string, unknown>))
             : [],
           config: {
-            apiKeyConfigured: Boolean(boldApiKey),
-            webhookSecretConfigured: Boolean(webhookSecret || boldSecretKey),
+            apiKeyConfigured: hasButtonPair,
+            webhookSecretConfigured: Boolean(webhookSecret || boldSecretKey || sandboxMode),
             sandboxMode,
             webhookUrl: `${supabaseUrl}/functions/v1/bold-webhook`,
+            buttonReady: hasButtonPair && scopeProbe.buttonReady,
+            apiScope: hasButtonPair ? scopeProbe.scope : 'unconfigured',
+            webhookLooksLikeUrl,
+            keyWarning: scopeProbe.warning || undefined,
           },
         }),
         { status: 200, headers }
@@ -746,6 +903,29 @@ Deno.serve(async (req: Request) => {
         error: 'No se encontró una transacción Bold con ese identificador.',
       }),
       { status: 404, headers }
+    );
+  }
+
+  if (boldApiKey === boldSecretKey) {
+    return new Response(
+      JSON.stringify({
+        code: 'BOLD_INVALID_KEYS',
+        error:
+          'Error de configuración de Bold: BOLD_API_KEY tiene la misma Llave secreta que BOLD_SECRET_KEY. Reemplaza BOLD_API_KEY por la Llave de identidad de Bold.',
+      }),
+      { status: 503, headers }
+    );
+  }
+
+  const scopeProbe = await probeBoldButtonScope(boldApiKey);
+  if (scopeProbe.scope === 'online_api_only' && !scopeProbe.buttonReady) {
+    return new Response(
+      JSON.stringify({
+        code: 'BOLD_WRONG_KEY_SCOPE',
+        error:
+          'La llave de Bold configurada pertenece a "API de Pagos en Línea" y no al "Botón de pagos". Actualiza BOLD_API_KEY y BOLD_SECRET_KEY con las llaves de Botón de pagos desde tu panel de Bold.',
+      }),
+      { status: 403, headers }
     );
   }
 
