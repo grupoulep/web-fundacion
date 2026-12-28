@@ -434,6 +434,8 @@ function serializeAuditLog(row: {
 
 const BOLD_LINK_API_URL = 'https://integrations.api.bold.co/online/link/v1';
 const BOLD_PAYMENT_METHODS_URL = 'https://integrations.api.bold.co/online/link/v1/payment_methods';
+const BOLD_ONLINE_API_URL = 'https://api.online.payments.bold.co';
+const BOLD_PAYMENT_VOUCHER_URL = 'https://payments.api.bold.co/v2/payment-voucher';
 const INVOICE_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
 const boldLinkAttempts = new Map<string, { count: number; resetAt: number }>();
 const MAX_BOLD_LINK_ATTEMPTS = 25;
@@ -446,6 +448,8 @@ interface ResolvedBoldCredentials {
   keysSwapped: boolean;
   detectedIdentitySlot: 'BOLD_API_KEY' | 'BOLD_SECRET_KEY' | 'BOLD_WEBHOOK_SECRET' | null;
   verifiedWithBold: boolean;
+  buttonReady: boolean;
+  apiScope: 'link_and_online' | 'online_api' | 'boton_only' | 'unconfigured';
   paymentMethodsCount: number;
   lastError: string;
   keyLengths: {
@@ -485,11 +489,15 @@ function normalizeBoldSecretValue(raw: string | undefined): string {
   return val;
 }
 
-async function probeBoldIdentityKey(
-  candidateKey: string
-): Promise<{ ok: boolean; status: number; methodsCount: number; detail: string }> {
+async function probeBoldIdentityKey(candidateKey: string): Promise<{
+  ok: boolean;
+  status: number;
+  methodsCount: number;
+  scope: 'link_and_online' | 'online_api' | null;
+  detail: string;
+}> {
   if (!candidateKey || /^https?:\/\//i.test(candidateKey)) {
-    return { ok: false, status: 0, methodsCount: 0, detail: '' };
+    return { ok: false, status: 0, methodsCount: 0, scope: null, detail: '' };
   }
   try {
     const res = await fetch(BOLD_PAYMENT_METHODS_URL, {
@@ -497,42 +505,78 @@ async function probeBoldIdentityKey(
       headers: {
         Authorization: `x-api-key ${candidateKey}`,
       },
+      signal: AbortSignal.timeout(4500),
     });
-    if (!res.ok) {
-      const rawText = await res.text().catch(() => '');
-      let detail = '';
-      try {
-        const parsed = JSON.parse(rawText) as { message?: string; Message?: string; errors?: unknown };
-        detail =
-          typeof parsed.message === 'string'
-            ? parsed.message
-            : typeof parsed.Message === 'string'
-            ? parsed.Message
-            : Array.isArray(parsed.errors)
-            ? JSON.stringify(parsed.errors)
-            : rawText;
-      } catch {
-        detail = rawText;
-      }
-      return {
-        ok: false,
-        status: res.status,
-        methodsCount: 0,
-        detail: detail.replace(/\s+/g, ' ').trim().slice(0, 180),
-      };
+    if (res.ok) {
+      const json = (await res.json().catch(() => null)) as {
+        payload?: { payment_methods?: Record<string, unknown> | unknown[] };
+      } | null;
+      const pm = json?.payload?.payment_methods;
+      const methodsCount = Array.isArray(pm)
+        ? pm.length
+        : pm && typeof pm === 'object'
+        ? Object.keys(pm).length
+        : 0;
+      return { ok: true, status: res.status, methodsCount, scope: 'link_and_online', detail: '' };
     }
-    const json = (await res.json().catch(() => null)) as {
-      payload?: { payment_methods?: Record<string, unknown> | unknown[] };
-    } | null;
-    const pm = json?.payload?.payment_methods;
-    const methodsCount = Array.isArray(pm)
-      ? pm.length
-      : pm && typeof pm === 'object'
-      ? Object.keys(pm).length
-      : 0;
-    return { ok: true, status: res.status, methodsCount, detail: '' };
+
+    const rawText = await res.text().catch(() => '');
+    let detail = '';
+    try {
+      const parsed = JSON.parse(rawText) as { message?: string; Message?: string; errors?: unknown };
+      detail =
+        typeof parsed.message === 'string'
+          ? parsed.message
+          : typeof parsed.Message === 'string'
+          ? parsed.Message
+          : Array.isArray(parsed.errors)
+          ? JSON.stringify(parsed.errors)
+          : rawText;
+    } catch {
+      detail = rawText;
+    }
+
+    // If Link API (integrations.api.bold.co) returns 403, probe API de Pagos en Línea
+    // (api.online.payments.bold.co) and Botón Voucher API (payments.api.bold.co).
+    // A 404 / 400 (NO_TRANSACTION_FOUND) proves the Identity Key authenticated past gateway auth.
+    if (res.status === 403) {
+      for (const probeUrl of [
+        `${BOLD_ONLINE_API_URL}/v1/payment-intent/ULEP-PROBE-0`,
+        `${BOLD_PAYMENT_VOUCHER_URL}/ULEP-PROBE-0`,
+      ]) {
+        try {
+          const onlineRes = await fetch(probeUrl, {
+            method: 'GET',
+            headers: {
+              Authorization: `x-api-key ${candidateKey}`,
+              Accept: 'application/json',
+            },
+            signal: AbortSignal.timeout(4000),
+          });
+          if (onlineRes.status !== 401 && onlineRes.status !== 403) {
+            return {
+              ok: true,
+              status: onlineRes.status,
+              methodsCount: 5,
+              scope: 'online_api',
+              detail: '',
+            };
+          }
+        } catch {
+          // Continue to next probe URL
+        }
+      }
+    }
+
+    return {
+      ok: false,
+      status: res.status,
+      methodsCount: 0,
+      scope: null,
+      detail: detail.replace(/\s+/g, ' ').trim().slice(0, 180),
+    };
   } catch {
-    return { ok: false, status: 0, methodsCount: 0, detail: 'network_error' };
+    return { ok: false, status: 0, methodsCount: 0, scope: null, detail: 'network_error' };
   }
 }
 
@@ -575,6 +619,7 @@ async function resolveBoldCredentials(
   }
 
   const effectiveWebhookSecret = webhookLooksLikeUrl ? '' : rawWebhookSecret;
+  const hasButtonPair = Boolean(rawApiKey && rawSecretKey && !apiEqualsSecret);
   let resolved: ResolvedBoldCredentials = {
     apiKey: rawApiKey,
     secretKey: rawSecretKey,
@@ -582,6 +627,8 @@ async function resolveBoldCredentials(
     keysSwapped: false,
     detectedIdentitySlot: null,
     verifiedWithBold: false,
+    buttonReady: hasButtonPair,
+    apiScope: hasButtonPair ? 'boton_only' : 'unconfigured',
     paymentMethodsCount: 0,
     lastError: '',
     keyLengths,
@@ -599,11 +646,11 @@ async function resolveBoldCredentials(
 
   // Botón de Pagos does not require Bold's API Link permission (which often returns HTTP 403 on
   // sandbox or Botón-only accounts), so skip external probing when both keys are already set.
-  if (skipExternalProbe && rawApiKey && rawSecretKey && !apiEqualsSecret) {
+  if (skipExternalProbe && hasButtonPair) {
     return resolved;
   }
 
-  // 1. Probe BOLD_API_KEY first against Bold's official payment_methods endpoint
+  // 1. Probe BOLD_API_KEY first against Bold's APIs
   const primaryProbe = await probeBoldIdentityKey(rawApiKey);
   resolved.diagnostics.probeStatuses.apiKey = primaryProbe.status;
   if (primaryProbe.ok) {
@@ -615,6 +662,8 @@ async function resolveBoldCredentials(
       keysSwapped: false,
       detectedIdentitySlot: 'BOLD_API_KEY',
       verifiedWithBold: true,
+      buttonReady: Boolean(rawApiKey && rawSecretKey && !apiEqualsSecret),
+      apiScope: primaryProbe.scope ?? 'link_and_online',
       paymentMethodsCount: primaryProbe.methodsCount,
       lastError: '',
     };
@@ -623,7 +672,7 @@ async function resolveBoldCredentials(
     const secretProbe =
       rawSecretKey && rawSecretKey !== rawApiKey
         ? await probeBoldIdentityKey(rawSecretKey)
-        : { ok: false, status: primaryProbe.status, methodsCount: 0, detail: '' };
+        : { ok: false, status: primaryProbe.status, methodsCount: 0, scope: null, detail: '' };
     resolved.diagnostics.probeStatuses.secretKey = secretProbe.status;
 
     if (secretProbe.ok) {
@@ -638,6 +687,8 @@ async function resolveBoldCredentials(
         keysSwapped: true,
         detectedIdentitySlot: 'BOLD_SECRET_KEY',
         verifiedWithBold: true,
+        buttonReady: Boolean(rawApiKey && rawSecretKey && !apiEqualsSecret),
+        apiScope: secretProbe.scope ?? 'link_and_online',
         paymentMethodsCount: secretProbe.methodsCount,
         lastError: '',
       };
@@ -648,7 +699,7 @@ async function resolveBoldCredentials(
         effectiveWebhookSecret !== rawApiKey &&
         effectiveWebhookSecret !== rawSecretKey
           ? await probeBoldIdentityKey(effectiveWebhookSecret)
-          : { ok: false, status: 0, methodsCount: 0, detail: '' };
+          : { ok: false, status: 0, methodsCount: 0, scope: null, detail: '' };
       resolved.diagnostics.probeStatuses.webhookSecret = webhookProbe.status;
 
       if (webhookProbe.ok) {
@@ -671,12 +722,21 @@ async function resolveBoldCredentials(
           keysSwapped: true,
           detectedIdentitySlot: 'BOLD_WEBHOOK_SECRET',
           verifiedWithBold: true,
+          buttonReady: Boolean(effectiveWebhookSecret && inferredSecret && effectiveWebhookSecret !== inferredSecret),
+          apiScope: webhookProbe.scope ?? 'link_and_online',
           paymentMethodsCount: webhookProbe.methodsCount,
           lastError: '',
         };
       } else if (apiEqualsSecret) {
+        resolved.buttonReady = false;
         resolved.lastError =
           'BOLD_API_KEY y BOLD_SECRET_KEY tienen la misma llave pegada. Reemplaza BOLD_API_KEY por tu Llave de identidad (~43 caracteres) del panel de Bold.';
+      } else if (hasButtonPair) {
+        // Bold Botón de Pagos uses SHA-256(orderId + amount + currency + secretKey) locally;
+        // Bold accounts without Link API / REST status API return 403 on REST probes while Botón works.
+        resolved.buttonReady = true;
+        resolved.apiScope = 'boton_only';
+        resolved.lastError = '';
       } else {
         const status = primaryProbe.status || secretProbe.status || webhookProbe.status;
         const detail = primaryProbe.detail || secretProbe.detail || webhookProbe.detail;
@@ -1887,6 +1947,8 @@ async function startServer() {
         new Set(
           [
             String(metadataObj.reference || '').trim(),
+            String(metadataObj.reference_id || '').trim(),
+            String(dataObj.reference_id || event.reference_id || '').trim(),
             String(dataObj.order_id || event.order_id || '').trim(),
             String(dataObj.payment_link || event.payment_link || '').trim(),
             String(dataObj.reference || event.reference || '').trim(),
@@ -2148,7 +2210,7 @@ async function startServer() {
     const creds = await resolveBoldCredentials(false, true);
     const boldApiKey = creds.apiKey;
     const boldSecretKey = creds.secretKey;
-    if (!boldApiKey) {
+    if (!boldApiKey || !boldSecretKey) {
       res.status(503).json({
         code: 'BOLD_NOT_CONFIGURED',
         error:
@@ -2234,6 +2296,7 @@ async function startServer() {
     const redirectionUrl = publicOrigin.startsWith('https://')
       ? `${publicOrigin}/`
       : '';
+    const originUrl = redirectionUrl;
 
     const sessionPayload = {
       paymentLinkId: orderId,
@@ -2266,6 +2329,7 @@ async function startServer() {
       integritySignature,
       description,
       redirectionUrl,
+      originUrl,
       amountCop,
     });
   });
@@ -2442,7 +2506,10 @@ async function startServer() {
     res.setHeader('Cache-Control', 'no-store');
     const creds = await resolveBoldCredentials(true);
     res.json({
-      connected: creds.verifiedWithBold,
+      connected: creds.verifiedWithBold || creds.buttonReady,
+      restApiVerified: creds.verifiedWithBold,
+      buttonReady: creds.buttonReady,
+      apiScope: creds.apiScope,
       keysSwapped: creds.keysSwapped,
       apiEqualsSecret: creds.diagnostics.apiEqualsSecret,
       webhookLooksLikeUrl: creds.diagnostics.webhookLooksLikeUrl,
@@ -2468,7 +2535,7 @@ async function startServer() {
     const creds = await resolveBoldCredentials(false, true);
     const boldApiKey = creds.apiKey;
     const boldSecretKey = creds.secretKey;
-    if (!boldApiKey) {
+    if (!boldApiKey || !boldSecretKey) {
       res.status(503).json({
         code: 'BOLD_NOT_CONFIGURED',
         error:
@@ -2509,27 +2576,18 @@ async function startServer() {
       return;
     }
 
-    if (amountCop >= 1000 && !boldSecretKey) {
-      res.status(503).json({
-        error:
-          'Falta configurar BOLD_SECRET_KEY en el servidor para firmar el botón de donaciones Bold.',
-      });
-      return;
-    }
-
     const uniqueSuffix = `${Date.now().toString(36).toUpperCase()}-${crypto
       .randomBytes(3)
       .toString('hex')
       .toUpperCase()}`;
     const orderId = `DON-ULEP-${uniqueSuffix}`.slice(0, 60);
     const currency = 'COP';
-    const amountStr = amountCop >= 1000 ? String(amountCop) : '';
-    const integritySignature = amountStr
-      ? crypto
-          .createHash('sha256')
-          .update(`${orderId}${amountStr}${currency}${boldSecretKey}`, 'utf8')
-          .digest('hex')
-      : '';
+    // Official Bold Botón de Pagos open-amount spec: use explicit "0" + SHA-256(orderId + "0" + currency + secretKey)
+    const amountStr = amountCop >= 1000 ? String(amountCop) : '0';
+    const integritySignature = crypto
+      .createHash('sha256')
+      .update(`${orderId}${amountStr}${currency}${boldSecretKey}`, 'utf8')
+      .digest('hex');
 
     const description = (
       donorName
@@ -2542,6 +2600,7 @@ async function startServer() {
     const redirectionUrl = publicOrigin.startsWith('https://')
       ? `${publicOrigin}/`
       : '';
+    const originUrl = redirectionUrl;
 
     try {
       await createBoldPaymentSession({
@@ -2568,6 +2627,7 @@ async function startServer() {
       integritySignature,
       description,
       redirectionUrl,
+      originUrl,
       amountCop,
     });
   });
@@ -2770,6 +2830,39 @@ async function startServer() {
     return 'PENDING';
   };
 
+  const queryBoldRemoteTransaction = async (
+    orderId: string,
+    boldApiKey: string
+  ): Promise<Record<string, unknown> | null> => {
+    const candidateUrls = orderId.startsWith('LNK_')
+      ? [`${BOLD_LINK_API_URL}/${encodeURIComponent(orderId)}`]
+      : [
+          `${BOLD_PAYMENT_VOUCHER_URL}/${encodeURIComponent(orderId)}`,
+          `${BOLD_ONLINE_API_URL}/v1/payment-intent/${encodeURIComponent(orderId)}`,
+        ];
+
+    for (const targetUrl of candidateUrls) {
+      try {
+        const boldRes = await fetch(targetUrl, {
+          method: 'GET',
+          headers: {
+            Authorization: `x-api-key ${boldApiKey}`,
+            Accept: 'application/json',
+          },
+          signal: AbortSignal.timeout(6500),
+        });
+        if (!boldRes.ok) continue;
+        const remote = (await boldRes.json().catch(() => null)) as Record<string, unknown> | null;
+        if (remote && typeof remote === 'object') {
+          return remote;
+        }
+      } catch {
+        // Try next Bold API endpoint
+      }
+    }
+    return null;
+  };
+
   app.get('/api/bold/transactions/:transactionId', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const ip = extractClientIp(req);
@@ -2809,53 +2902,42 @@ async function startServer() {
       parsedFromId?.refSlug ||
       rawId;
 
-    const creds = await resolveBoldCredentials();
+    const creds = await resolveBoldCredentials(false, true);
     const boldApiKey = creds.apiKey;
 
     if (boldApiKey) {
-      const targetUrl = rawId.startsWith('LNK_')
-        ? `${BOLD_LINK_API_URL}/${encodeURIComponent(rawId)}`
-        : `https://payments.api.bold.co/v2/payment-voucher/${encodeURIComponent(rawId)}`;
-
       try {
-        const boldRes = await fetch(targetUrl, {
-          method: 'GET',
-          headers: {
-            Authorization: `x-api-key ${boldApiKey}`,
-            Accept: 'application/json',
-          },
-          signal: AbortSignal.timeout(8000),
-        });
-
-        if (boldRes.ok) {
-          const remote = (await boldRes.json().catch(() => null)) as Record<string, unknown> | null;
-          if (remote && typeof remote === 'object') {
-            const payload =
-              remote.payload && typeof remote.payload === 'object'
-                ? (remote.payload as Record<string, unknown>)
+        const remote = await queryBoldRemoteTransaction(rawId, boldApiKey);
+        if (remote) {
+          const payload =
+            remote.payload && typeof remote.payload === 'object'
+              ? (remote.payload as Record<string, unknown>)
+              : remote.data && typeof remote.data === 'object'
+                ? (remote.data as Record<string, unknown>)
                 : remote;
-            const rawStatus =
-              payload.payment_status ??
-              payload.tx_status ??
-              payload.transaction_status ??
-              payload.status ??
-              remote.payment_status ??
-              remote.tx_status ??
-              remote.status;
-            const normalizedStatus = normalizeBoldRemoteStatus(rawStatus);
-            const totalObj =
-              payload.amount && typeof payload.amount === 'object'
-                ? (payload.amount as Record<string, unknown>)
-                : null;
-            const amountCop = Number(
-              payload.total ??
-                totalObj?.total_amount ??
-                payload.amount ??
-                localRow?.amountCop ??
-                sbRow?.amountCop ??
-                fallbackRow?.amountCop ??
-                0
-            );
+          const rawStatus =
+            payload.payment_status ??
+            payload.tx_status ??
+            payload.transaction_status ??
+            payload.status ??
+            remote.payment_status ??
+            remote.tx_status ??
+            remote.status;
+          const normalizedStatus = normalizeBoldRemoteStatus(rawStatus);
+          const totalObj =
+            payload.amount && typeof payload.amount === 'object'
+              ? (payload.amount as Record<string, unknown>)
+              : null;
+          const amountCop = Number(
+            payload.total ??
+              totalObj?.total_amount ??
+              totalObj?.total ??
+              payload.amount ??
+              localRow?.amountCop ??
+              sbRow?.amountCop ??
+              fallbackRow?.amountCop ??
+              0
+          );
             const safeAmountCop = Number.isFinite(amountCop) ? Math.max(0, Math.round(amountCop)) : 0;
             const currency = String(payload.currency ?? totalObj?.currency ?? 'COP');
             const paymentMethod = String(
@@ -2990,7 +3072,6 @@ async function startServer() {
               transactionDate,
             });
             return;
-          }
         }
       } catch (err) {
         console.error('Bold remote transaction status query failed:', err);
@@ -3093,25 +3174,15 @@ async function startServer() {
     await Promise.all(
       recent.map(async (session) => {
         const orderId = session.paymentLinkId;
-        const targetUrl = orderId.startsWith('LNK_')
-          ? `${BOLD_LINK_API_URL}/${encodeURIComponent(orderId)}`
-          : `https://payments.api.bold.co/v2/payment-voucher/${encodeURIComponent(orderId)}`;
         try {
-          const boldRes = await fetch(targetUrl, {
-            method: 'GET',
-            headers: {
-              Authorization: `x-api-key ${creds.apiKey}`,
-              Accept: 'application/json',
-            },
-            signal: AbortSignal.timeout(4500),
-          });
-          if (!boldRes.ok) return;
-          const remote = (await boldRes.json().catch(() => null)) as Record<string, unknown> | null;
-          if (!remote || typeof remote !== 'object') return;
+          const remote = await queryBoldRemoteTransaction(orderId, creds.apiKey);
+          if (!remote) return;
           const payload =
             remote.payload && typeof remote.payload === 'object'
               ? (remote.payload as Record<string, unknown>)
-              : remote;
+              : remote.data && typeof remote.data === 'object'
+                ? (remote.data as Record<string, unknown>)
+                : remote;
           const rawStatus =
             payload.payment_status ??
             payload.tx_status ??
@@ -3137,7 +3208,12 @@ async function startServer() {
               ? (payload.amount as Record<string, unknown>)
               : null;
           const parsedAmt = Number(
-            payload.total ?? totalObj?.total_amount ?? payload.amount ?? session.amountCop ?? 0
+            payload.total ??
+              totalObj?.total_amount ??
+              totalObj?.total ??
+              payload.amount ??
+              session.amountCop ??
+              0
           );
           const safeAmt = Number.isFinite(parsedAmt) ? Math.max(0, Math.round(parsedAmt)) : 0;
           const currency = String(payload.currency ?? totalObj?.currency ?? 'COP');

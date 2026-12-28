@@ -12,7 +12,11 @@ import { getBillingSettingsFromFirestore } from '../security/firestoreTramites';
 import { getBillingSettingsFromSupabase } from '../security/supabaseTramites';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { sanitizeBoldPublicApiKey } from '../utils/billingCalc';
-import { resolveApiUrl, resolveSupabaseEdgeFunction } from '../lib/apiUrl';
+import {
+  resolveApiUrl,
+  resolveSupabaseEdgeFunction,
+  shouldUseSameOriginApi,
+} from '../lib/apiUrl';
 
 const BOLD_BUTTON_SCRIPT_SRC = 'https://checkout.bold.co/library/boldPaymentButton.js';
 const PRESET_AMOUNTS = [20_000, 50_000, 100_000, 200_000];
@@ -27,6 +31,7 @@ interface BoldDonationCheckoutConfig {
   integritySignature?: string;
   description?: string;
   redirectionUrl?: string;
+  originUrl?: string;
   renderMode?: 'embedded' | 'redirect';
 }
 
@@ -180,12 +185,97 @@ export default function BoldDonationWidget({
         donorName: donorName.trim().slice(0, 60),
       };
 
-      const [configRes, scriptLoaded] = await Promise.all([
-        fetch(resolveApiUrl('/api/bold/donation-config'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        }),
+      const parseJsonResult = async (res: Response) => {
+        const contentType = res.headers.get('content-type') || '';
+        if (!contentType.toLowerCase().includes('application/json')) {
+          return { ok: false, isJson: false, status: res.status, data: null };
+        }
+        const json = (await res.json()) as {
+          code?: string;
+          apiKey?: string;
+          orderId?: string;
+          amount?: string;
+          currency?: string;
+          integritySignature?: string;
+          description?: string;
+          redirectionUrl?: string;
+          originUrl?: string;
+          error?: string;
+        };
+        return { ok: res.ok, isJson: true, status: res.status, data: json };
+      };
+
+      const edgeFn = resolveSupabaseEdgeFunction('bold-checkout-config');
+      const preferSupabaseEdge = !shouldUseSameOriginApi() && Boolean(edgeFn);
+
+      const fetchPrimaryDonationConfig = async () => {
+        try {
+          const configRes = await fetch(resolveApiUrl('/api/bold/donation-config'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          return await parseJsonResult(configRes);
+        } catch {
+          return { ok: false, isJson: false, status: 0, data: null };
+        }
+      };
+
+      const fetchSupabaseEdgeDonationConfig = async () => {
+        if (!edgeFn) return { ok: false, isJson: false, status: 0, data: null };
+        try {
+          const edgeRes = await fetch(edgeFn.url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              apikey: edgeFn.anonKey,
+              Authorization: `Bearer ${edgeFn.anonKey}`,
+            },
+            body: JSON.stringify({ ...payload, mode: 'donation' }),
+          });
+          return await parseJsonResult(edgeRes);
+        } catch {
+          return { ok: false, isJson: false, status: 0, data: null };
+        }
+      };
+
+      const [resolvedResult, scriptLoaded] = await Promise.all([
+        (async () => {
+          if (preferSupabaseEdge) {
+            const edgeResult = await fetchSupabaseEdgeDonationConfig();
+            if (edgeResult.ok && edgeResult.data?.apiKey && edgeResult.data?.orderId) {
+              return edgeResult;
+            }
+            const primaryResult = await fetchPrimaryDonationConfig();
+            if (primaryResult.ok && primaryResult.data?.apiKey && primaryResult.data?.orderId) {
+              return primaryResult;
+            }
+            return edgeResult.isJson ? edgeResult : primaryResult;
+          }
+
+          const primaryResult = await fetchPrimaryDonationConfig();
+          if (primaryResult.ok && primaryResult.data?.apiKey && primaryResult.data?.orderId) {
+            return primaryResult;
+          }
+
+          const shouldTryEdgeFallback =
+            !primaryResult.isJson ||
+            primaryResult.status === 404 ||
+            primaryResult.status === 405 ||
+            primaryResult.status === 503 ||
+            primaryResult.data?.code === 'BOLD_NOT_CONFIGURED';
+
+          if (shouldTryEdgeFallback && edgeFn) {
+            const edgeResult = await fetchSupabaseEdgeDonationConfig();
+            if (edgeResult.ok && edgeResult.data?.apiKey && edgeResult.data?.orderId) {
+              return edgeResult;
+            }
+            if (!primaryResult.isJson && edgeResult.isJson) {
+              return edgeResult;
+            }
+          }
+          return primaryResult;
+        })(),
         loadBoldScript(),
       ]);
 
@@ -221,6 +311,7 @@ export default function BoldDonationWidget({
             apiKey: publicApiKey,
             description,
             redirectionUrl,
+            originUrl: redirectionUrl,
             renderMode: 'embedded',
           });
           checkout.open();
@@ -229,60 +320,6 @@ export default function BoldDonationWidget({
           return false;
         }
       };
-
-      const parseJsonResult = async (res: Response) => {
-        const contentType = res.headers.get('content-type') || '';
-        if (!contentType.toLowerCase().includes('application/json')) {
-          return { ok: false, isJson: false, status: res.status, data: null };
-        }
-        const json = (await res.json()) as {
-          code?: string;
-          apiKey?: string;
-          orderId?: string;
-          amount?: string;
-          currency?: string;
-          integritySignature?: string;
-          description?: string;
-          redirectionUrl?: string;
-          error?: string;
-        };
-        return { ok: res.ok, isJson: true, status: res.status, data: json };
-      };
-
-      let resolvedResult = await parseJsonResult(configRes);
-
-      const shouldTryEdgeFallback =
-        !resolvedResult.ok &&
-        (!resolvedResult.isJson ||
-          resolvedResult.status === 404 ||
-          resolvedResult.status === 405 ||
-          resolvedResult.status === 503 ||
-          resolvedResult.data?.code === 'BOLD_NOT_CONFIGURED');
-
-      if (shouldTryEdgeFallback) {
-        const edgeFn = resolveSupabaseEdgeFunction('bold-checkout-config');
-        if (edgeFn) {
-          try {
-            const edgeRes = await fetch(edgeFn.url, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                apikey: edgeFn.anonKey,
-                Authorization: `Bearer ${edgeFn.anonKey}`,
-              },
-              body: JSON.stringify({ ...payload, mode: 'donation' }),
-            });
-            const edgeResult = await parseJsonResult(edgeRes);
-            if (edgeResult.ok && edgeResult.data?.apiKey && edgeResult.data?.orderId) {
-              resolvedResult = edgeResult;
-            } else if (!resolvedResult.isJson && edgeResult.isJson) {
-              resolvedResult = edgeResult;
-            }
-          } catch {
-            // Keep primary response
-          }
-        }
-      }
 
       if (!resolvedResult.isJson) {
         // Static hosting (e.g. GitHub Pages) has no /api/* server: open Bold's official
@@ -322,14 +359,17 @@ export default function BoldDonationWidget({
           renderMode: 'embedded',
         };
 
-        if (data.amount && data.integritySignature) {
-          checkoutParams.amount = data.amount;
+        if (data.amount !== undefined && data.amount !== '' && data.integritySignature) {
+          checkoutParams.amount = String(data.amount);
           checkoutParams.currency = data.currency || 'COP';
           checkoutParams.integritySignature = data.integritySignature;
         }
 
         if (data.redirectionUrl) {
           checkoutParams.redirectionUrl = data.redirectionUrl;
+        }
+        if (data.originUrl) {
+          checkoutParams.originUrl = data.originUrl;
         }
 
         try {

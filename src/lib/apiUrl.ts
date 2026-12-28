@@ -17,7 +17,7 @@ function normalizeApiBaseUrl(raw: unknown): string {
 
 export const API_BASE_URL = normalizeApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
 
-function shouldUseSameOriginApi(): boolean {
+export function shouldUseSameOriginApi(): boolean {
   if (typeof window === 'undefined') return false;
   const host = window.location.hostname.toLowerCase();
   // In AI Studio preview/shared containers and local dev, always hit the local Express server

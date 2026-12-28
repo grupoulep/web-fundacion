@@ -23,7 +23,11 @@ import BoldPayButton from '../components/BoldPayButton';
 import BoldDonationWidget, {
   type DonationReturnStatus,
 } from '../components/BoldDonationWidget';
-import { resolveApiUrl } from '../lib/apiUrl';
+import {
+  resolveApiUrl,
+  resolveSupabaseEdgeFunction,
+  shouldUseSameOriginApi,
+} from '../lib/apiUrl';
 import { FaqAccordionContent } from './PreguntasFrecuentesPage';
 import { withBase } from '../security/paths';
 import { getMediaData, getOrgData } from '../security/vault';
@@ -143,6 +147,79 @@ function isWithin24Hours(rawDate?: string, nowMs = Date.now()): boolean {
   const ts = parseTimestampMs(rawDate);
   if (ts <= 0) return false;
   return nowMs - ts < BOLD_PENDING_WINDOW_MS;
+}
+
+async function verifyBoldTransactionStatus(orderId: string): Promise<{
+  found: boolean;
+  status: 'APPROVED' | 'REJECTED' | 'PENDING' | 'VOIDED' | 'EXPIRED';
+  cedula?: string;
+  reference?: string;
+  paymentMethod?: string;
+} | null> {
+  const cleanId = orderId.trim();
+  if (!cleanId) return null;
+
+  const callLocalApi = async () => {
+    try {
+      const res = await fetch(
+        resolveApiUrl(`/api/bold/transactions/${encodeURIComponent(cleanId)}`),
+        { cache: 'no-store' }
+      );
+      const ct = res.headers.get('content-type') || '';
+      if (!res.ok || !ct.toLowerCase().includes('application/json')) return null;
+      return (await res.json()) as {
+        found?: boolean;
+        status?: 'APPROVED' | 'REJECTED' | 'PENDING' | 'VOIDED' | 'EXPIRED';
+        cedula?: string;
+        reference?: string;
+        paymentMethod?: string;
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const callEdgeVerify = async () => {
+    const edgeFn = resolveSupabaseEdgeFunction('bold-checkout-config');
+    if (!edgeFn) return null;
+    try {
+      const res = await fetch(edgeFn.url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: edgeFn.anonKey,
+          Authorization: `Bearer ${edgeFn.anonKey}`,
+        },
+        body: JSON.stringify({ mode: 'verify', orderId: cleanId }),
+      });
+      const ct = res.headers.get('content-type') || '';
+      if (!res.ok || !ct.toLowerCase().includes('application/json')) return null;
+      return (await res.json()) as {
+        found?: boolean;
+        status?: 'APPROVED' | 'REJECTED' | 'PENDING' | 'VOIDED' | 'EXPIRED';
+        cedula?: string;
+        reference?: string;
+        paymentMethod?: string;
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const preferEdge =
+    !shouldUseSameOriginApi() && Boolean(resolveSupabaseEdgeFunction('bold-checkout-config'));
+  const data = preferEdge
+    ? (await callEdgeVerify()) ?? (await callLocalApi())
+    : (await callLocalApi()) ?? (await callEdgeVerify());
+
+  if (!data?.found || !data.status) return null;
+  return {
+    found: true,
+    status: data.status,
+    cedula: data.cedula,
+    reference: data.reference,
+    paymentMethod: data.paymentMethod,
+  };
 }
 
 function PublicConsultaPagosPanel({
@@ -436,6 +513,21 @@ function PublicConsultaPagosPanel({
           inProcess: [] as BoldWebhookRecord[],
           cancelled: [] as BoldWebhookRecord[],
         };
+
+        // Reconcile pending Bold orders against Bold's REST API every ~5 seconds
+        if (ticks % 2 === 1) {
+          const pendingOrderIds = Array.from(
+            new Set(
+              waitingInvoices
+                .map((inv) => findLatestMatching(inv, boldInProcessList, true)?.paymentLinkId)
+                .filter((id): id is string => Boolean(id && id.trim()))
+            )
+          ).slice(0, 2);
+          if (pendingOrderIds.length > 0) {
+            await Promise.all(pendingOrderIds.map((oid) => verifyBoldTransactionStatus(oid)));
+          }
+        }
+
         const [apiStatus, sbStatus] = await Promise.all([
           fetchPublicBoldWebhookStatus(searchedCedula),
           isSupabaseConfigured
@@ -598,9 +690,14 @@ function PublicConsultaPagosPanel({
       setCedulaInput(resolvedCedula);
       setBoldReturnNotice({
         tone: 'info',
-        text: 'Regresaste de Bold. Verificando la señal webhook de confirmación para tu factura...',
+        text: 'Regresaste de Bold. Verificando el estado de confirmación para tu factura...',
       });
-      void runLookup(resolvedCedula, resolvedRef);
+      void (async () => {
+        if (boldOrderId) {
+          await verifyBoldTransactionStatus(boldOrderId);
+        }
+        await runLookup(resolvedCedula, resolvedRef);
+      })();
     }
   }, []);
 
@@ -1468,7 +1565,8 @@ export default function TramitesPage() {
     });
 
     const params = new URLSearchParams(currentRoute.search || window.location.search);
-    const boldOrderId = (params.get('bold-order-id') || '').trim().toUpperCase();
+    const rawOrderId = (params.get('bold-order-id') || '').trim();
+    const boldOrderId = rawOrderId.toUpperCase();
     if (params.get('bold_donation') === '1' || boldOrderId.startsWith('DON-ULEP-')) {
       const txStatus = (params.get('bold-tx-status') || '').trim().toLowerCase();
       setActivePanel('donaciones');
@@ -1491,6 +1589,22 @@ export default function TramitesPage() {
         setDonationReturnNotice({
           tone: 'ok',
           text: 'Gracias por utilizar el botón de donaciones Bold de La Fundación ULEP.',
+        });
+      }
+      if (rawOrderId) {
+        void verifyBoldTransactionStatus(rawOrderId).then((verified) => {
+          if (!verified) return;
+          if (verified.status === 'APPROVED') {
+            setDonationReturnNotice({
+              tone: 'ok',
+              text: '¡Gracias por tu generosidad! Tu donación fue verificada y aprobada en Bold.',
+            });
+          } else if (verified.status === 'REJECTED' || verified.status === 'VOIDED') {
+            setDonationReturnNotice({
+              tone: 'err',
+              text: 'La transacción en Bold no se pudo completar. Puedes intentar nuevamente cuando lo desees.',
+            });
+          }
         });
       }
       clearVirtualSearchParams();

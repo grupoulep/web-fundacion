@@ -2,7 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import type { PaymentRecord } from '../security/firestoreTramites';
 import { formatCopAmount, parseCopAmount } from '../utils/billingCalc';
-import { resolveApiUrl, resolveSupabaseEdgeFunction } from '../lib/apiUrl';
+import {
+  resolveApiUrl,
+  resolveSupabaseEdgeFunction,
+  shouldUseSameOriginApi,
+} from '../lib/apiUrl';
 
 const BOLD_BUTTON_SCRIPT_SRC = 'https://checkout.bold.co/library/boldPaymentButton.js';
 
@@ -14,6 +18,7 @@ interface BoldCheckoutConfig {
   integritySignature?: string;
   description?: string;
   redirectionUrl?: string;
+  originUrl?: string;
   renderMode?: 'embedded' | 'redirect';
 }
 
@@ -163,35 +168,92 @@ export default function BoldPayButton({
           integritySignature?: string;
           description?: string;
           redirectionUrl?: string;
+          originUrl?: string;
           code?: string;
           error?: string;
         };
         return { ok: res.ok, isJson: true, status: res.status, data: json };
       };
 
-      const fetchSignedCheckoutConfig = async () => {
-        let primaryResult: Awaited<ReturnType<typeof parseCheckoutResponse>> | null = null;
+      const tryPrimaryCheckoutConfig = async () => {
         try {
           const primaryRes = await fetch(resolveApiUrl('/api/bold/checkout-config'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: requestPayload,
           });
-          primaryResult = await parseCheckoutResponse(primaryRes);
-          if (
-            primaryResult.ok &&
-            primaryResult.data?.apiKey &&
-            primaryResult.data?.orderId &&
-            primaryResult.data?.amount &&
-            primaryResult.data?.integritySignature
-          ) {
+          return await parseCheckoutResponse(primaryRes);
+        } catch {
+          return null;
+        }
+      };
+
+      const trySupabaseEdgeCheckoutConfig = async () => {
+        const edgeFn = resolveSupabaseEdgeFunction('bold-checkout-config');
+        if (!edgeFn) return null;
+        try {
+          const edgeRes = await fetch(edgeFn.url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              apikey: edgeFn.anonKey,
+              Authorization: `Bearer ${edgeFn.anonKey}`,
+            },
+            body: requestPayload,
+          });
+          return await parseCheckoutResponse(edgeRes);
+        } catch {
+          return null;
+        }
+      };
+
+      const isSignedCheckoutValid = (
+        result: Awaited<ReturnType<typeof parseCheckoutResponse>> | null
+      ) =>
+        Boolean(
+          result?.ok &&
+            result.data?.apiKey &&
+            result.data?.orderId &&
+            result.data?.amount &&
+            result.data?.integritySignature
+        );
+
+      const fetchSignedCheckoutConfig = async () => {
+        const preferSupabaseEdge =
+          !shouldUseSameOriginApi() && Boolean(resolveSupabaseEdgeFunction('bold-checkout-config'));
+
+        if (preferSupabaseEdge) {
+          const edgeResult = await trySupabaseEdgeCheckoutConfig();
+          if (isSignedCheckoutValid(edgeResult)) {
+            return edgeResult;
+          }
+          const primaryResult = await tryPrimaryCheckoutConfig();
+          if (isSignedCheckoutValid(primaryResult)) {
             return primaryResult;
           }
-        } catch {
-          primaryResult = null;
+          if (edgeResult?.status === 404) {
+            return {
+              ok: false,
+              isJson: true,
+              status: 404,
+              data: {
+                code: 'EDGE_NOT_DEPLOYED',
+                error:
+                  'Falta desplegar la función bold-checkout-config en Supabase (con los secretos BOLD_API_KEY y BOLD_SECRET_KEY) para activar el botón de pagos Bold en este dominio.',
+              },
+            };
+          }
+          if (edgeResult?.isJson) {
+            return edgeResult;
+          }
+          return primaryResult ?? edgeResult;
         }
 
-        // Static GitHub Pages or unconfigured backend fallback -> Supabase Edge Function
+        const primaryResult = await tryPrimaryCheckoutConfig();
+        if (isSignedCheckoutValid(primaryResult)) {
+          return primaryResult;
+        }
+
         const shouldTryEdgeFallback =
           !primaryResult ||
           !primaryResult.isJson ||
@@ -201,34 +263,12 @@ export default function BoldPayButton({
           primaryResult.data?.code === 'BOLD_NOT_CONFIGURED';
 
         if (shouldTryEdgeFallback) {
-          const edgeFn = resolveSupabaseEdgeFunction('bold-checkout-config');
-          if (edgeFn) {
-            try {
-              const edgeRes = await fetch(edgeFn.url, {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  apikey: edgeFn.anonKey,
-                  Authorization: `Bearer ${edgeFn.anonKey}`,
-                },
-                body: requestPayload,
-              });
-              const edgeResult = await parseCheckoutResponse(edgeRes);
-              if (
-                edgeResult.ok &&
-                edgeResult.data?.apiKey &&
-                edgeResult.data?.orderId &&
-                edgeResult.data?.amount &&
-                edgeResult.data?.integritySignature
-              ) {
-                return edgeResult;
-              }
-              if (!primaryResult?.isJson && edgeResult.isJson) {
-                return edgeResult;
-              }
-            } catch {
-              // Keep primary result error
-            }
+          const edgeResult = await trySupabaseEdgeCheckoutConfig();
+          if (isSignedCheckoutValid(edgeResult)) {
+            return edgeResult;
+          }
+          if (!primaryResult?.isJson && edgeResult?.isJson) {
+            return edgeResult;
           }
         }
 
@@ -279,6 +319,9 @@ export default function BoldPayButton({
 
       if (data.redirectionUrl) {
         checkoutParams.redirectionUrl = data.redirectionUrl;
+      }
+      if (data.originUrl) {
+        checkoutParams.originUrl = data.originUrl;
       }
 
       try {

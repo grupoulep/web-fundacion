@@ -258,6 +258,8 @@ Deno.serve(async (req: Request) => {
     new Set(
       [
         String(metadataObj.reference ?? '').trim(),
+        String(metadataObj.reference_id ?? '').trim(),
+        String(dataObj.reference_id ?? event.reference_id ?? '').trim(),
         String(dataObj.order_id ?? event.order_id ?? '').trim(),
         String(dataObj.payment_link ?? event.payment_link ?? '').trim(),
         String(dataObj.reference ?? event.reference ?? '').trim(),
@@ -486,7 +488,9 @@ Deno.serve(async (req: Request) => {
     dbErr = error;
   } else {
     const primaryLinkId =
-      candidateRefs.find((c) => c.startsWith('ULEP-') || c.startsWith('LNK_')) || '';
+      candidateRefs.find(
+        (c) => c.startsWith('ULEP-') || c.startsWith('DON-ULEP-') || c.startsWith('LNK_')
+      ) || '';
     const { error } = await supabase.from('bold_payments').insert({
       payment_link_id: primaryLinkId.slice(0, 120),
       invoice_id: matchedInvoiceId,
