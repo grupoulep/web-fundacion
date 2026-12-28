@@ -66,3 +66,37 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+  deploy-supabase:
+    if: ${{ secrets.SUPABASE_ACCESS_TOKEN != '' && (vars.VITE_SUPABASE_URL != '' || secrets.VITE_SUPABASE_URL != '') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Deploy Bold Edge Functions and Secrets to Supabase
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL }}
+          BOLD_API_KEY: ${{ secrets.BOLD_API_KEY }}
+          BOLD_SECRET_KEY: ${{ secrets.BOLD_SECRET_KEY }}
+          BOLD_WEBHOOK_SECRET: ${{ secrets.BOLD_WEBHOOK_SECRET }}
+        run: |
+          PROJECT_REF=$(echo "$VITE_SUPABASE_URL" | sed -E 's|^https?://([^./]+)\.supabase\.co.*|\1|')
+          if [ -z "$PROJECT_REF" ] || [ "$PROJECT_REF" = "$VITE_SUPABASE_URL" ]; then
+            echo "Could not extract Supabase project ref from VITE_SUPABASE_URL"
+            exit 1
+          fi
+          if [ -n "$BOLD_API_KEY" ] && [ -n "$BOLD_SECRET_KEY" ]; then
+            supabase secrets set --project-ref "$PROJECT_REF" \
+              BOLD_API_KEY="$BOLD_API_KEY" \
+              BOLD_SECRET_KEY="$BOLD_SECRET_KEY" \
+              ${BOLD_WEBHOOK_SECRET:+BOLD_WEBHOOK_SECRET="$BOLD_WEBHOOK_SECRET"}
+          fi
+          supabase functions deploy bold-checkout-config --project-ref "$PROJECT_REF" --no-verify-jwt
+          supabase functions deploy bold-webhook --project-ref "$PROJECT_REF" --no-verify-jwt

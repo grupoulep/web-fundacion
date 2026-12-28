@@ -234,8 +234,15 @@ grant execute on function public.lookup_payments_by_cedula(text) to anon, authen
 grant execute on function public.lookup_paz_y_salvos_by_cedula(text) to anon, authenticated;
 
 -- ============================================================================
--- ROW LEVEL SECURITY (RLS)
+-- PERMISOS BASE DE TABLAS + ROW LEVEL SECURITY (RLS)
 -- ============================================================================
+grant select on public.billing_settings to anon, authenticated;
+grant insert on public.pqrs_submissions to anon, authenticated;
+grant insert on public.empresa_submissions to anon, authenticated;
+grant insert on public.course_enrollments to anon, authenticated;
+grant select, insert, update, delete on public.payments, public.paz_y_salvos, public.billing_settings, public.pqrs_submissions, public.empresa_submissions, public.course_enrollments to authenticated;
+grant select, insert on public.audit_logs to authenticated;
+
 alter table public.payments enable row level security;
 alter table public.paz_y_salvos enable row level security;
 alter table public.billing_settings enable row level security;
@@ -445,6 +452,7 @@ $$;
 
 grant execute on function public.lookup_bold_status_by_cedula(text) to anon, authenticated;
 
+grant select, insert, update on public.bold_payments to authenticated;
 alter table public.bold_payments enable row level security;
 
 drop policy if exists "admin_all_bold_payments" on public.bold_payments;
