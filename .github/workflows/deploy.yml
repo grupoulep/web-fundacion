@@ -81,7 +81,7 @@ jobs:
           if [ -z "$SUPABASE_ACCESS_TOKEN" ] || [ -z "$VITE_SUPABASE_URL" ]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
             echo "Skipping Supabase deployment because required configuration is missing."
-          elif [[ ! "$SUPABASE_ACCESS_TOKEN" =~ ^sbp_[A-Za-z0-9]+$ ]]; then
+          elif [[ ! "$SUPABASE_ACCESS_TOKEN" =~ ^sbp_[A-Za-z0-9_-]+$ ]]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
             echo "Skipping Supabase deployment because SUPABASE_ACCESS_TOKEN is not a valid personal access token (expected format: sbp_...)."
           elif [[ ! "$VITE_SUPABASE_URL" =~ ^https://[A-Za-z0-9-]+\.supabase\.co/?$ ]]; then

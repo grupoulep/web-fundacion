@@ -231,7 +231,20 @@ export default function BoldPayButton({
           if (isSignedCheckoutValid(primaryResult)) {
             return primaryResult;
           }
-          if (edgeResult?.status === 404) {
+          let edgeStatus = edgeResult?.status ?? 0;
+          if (!edgeResult) {
+            const edgeFn = resolveSupabaseEdgeFunction('bold-checkout-config');
+            if (edgeFn) {
+              try {
+                // Preflight-free GET avoids browser OPTIONS rejection on Supabase 404 gateway responses
+                const probeRes = await fetch(edgeFn.url, { method: 'GET' });
+                edgeStatus = probeRes.status;
+              } catch {
+                // Ignore genuine offline/network failure
+              }
+            }
+          }
+          if (edgeStatus === 404) {
             return {
               ok: false,
               isJson: true,
@@ -239,7 +252,7 @@ export default function BoldPayButton({
               data: {
                 code: 'EDGE_NOT_DEPLOYED',
                 error:
-                  'Falta desplegar la función bold-checkout-config en Supabase (con los secretos BOLD_API_KEY y BOLD_SECRET_KEY) para activar el botón de pagos Bold en este dominio.',
+                  'Falta desplegar la función bold-checkout-config en Supabase (configura SUPABASE_ACCESS_TOKEN, BOLD_API_KEY y BOLD_SECRET_KEY en GitHub Secrets y vuelve a desplegar) para activar el botón de pagos Bold en este dominio.',
               },
             };
           }
