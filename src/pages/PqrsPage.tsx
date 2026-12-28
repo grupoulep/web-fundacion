@@ -13,8 +13,6 @@ import SiteLayout from '../components/SiteLayout';
 import { withBase } from '../security/paths';
 import { isValidEmail, isValidPhone } from '../security/security';
 import { createPqrsSubmissionInFirestore } from '../security/firestoreForms';
-import { createPqrsSubmissionInSupabase } from '../security/supabaseForms';
-import { isSupabaseConfigured } from '../lib/supabase';
 import { getMediaData, getOrgData, getPqrsData } from '../security/vault';
 
 export default function PqrsPage() {
@@ -90,9 +88,7 @@ export default function PqrsPage() {
         subject: subject.trim(),
         message: message.trim(),
       };
-      const result = isSupabaseConfigured
-        ? await createPqrsSubmissionInSupabase(payload)
-        : await createPqrsSubmissionInFirestore(payload);
+      const result = await createPqrsSubmissionInFirestore(payload);
       setSubmittedRecord({
         radicado: result.radicado,
         pqrsType: savedType,

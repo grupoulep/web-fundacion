@@ -43,12 +43,7 @@ import {
 } from '../security/firestoreTramites';
 import { auth, isFirebaseAdminUser } from '../security/firebase';
 import { isSupabaseConfigured } from '../lib/supabase';
-import {
-  getBillingSettingsFromSupabase,
-  getPublicBoldStatusByCedulaFromSupabase,
-  getPublicPaymentsByCedulaFromSupabase,
-  getPublicPazYSalvosByCedulaFromSupabase,
-} from '../security/supabaseTramites';
+import { getPublicBoldStatusByCedulaFromSupabase } from '../security/supabaseTramites';
 import {
   calculateInvoiceBreakdown,
   DEFAULT_BILLING_SETTINGS,
@@ -269,7 +264,6 @@ function PublicConsultaPagosPanel({
   const normalizeRefSlug = (raw: string) => raw.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
 
   const syncApprovedInvoiceToFirestoreIfAdmin = (invoice: PaymentRecord) => {
-    if (isSupabaseConfigured) return;
     if (invoice.isPaid) return;
     if (!isFirebaseAdminUser(auth.currentUser)) return;
     if (syncedFirestoreInvoiceIdsRef.current.has(invoice.id)) return;
@@ -428,16 +422,12 @@ function PublicConsultaPagosPanel({
 
       const [payments, boldStatusApi, boldStatusSupabase, liveBillingSettings] =
         await Promise.all([
-          isSupabaseConfigured
-            ? getPublicPaymentsByCedulaFromSupabase(cleanCedula)
-            : getPublicPaymentsByCedulaFromFirestore(cleanCedula),
+          getPublicPaymentsByCedulaFromFirestore(cleanCedula),
           fetchPublicBoldWebhookStatus(cleanCedula),
           isSupabaseConfigured
             ? getPublicBoldStatusByCedulaFromSupabase(cleanCedula).catch(() => emptyBoldStatus)
             : Promise.resolve(emptyBoldStatus),
-          isSupabaseConfigured
-            ? getBillingSettingsFromSupabase().catch(() => ({ ...DEFAULT_BILLING_SETTINGS }))
-            : getBillingSettingsFromFirestore().catch(() => ({ ...DEFAULT_BILLING_SETTINGS })),
+          getBillingSettingsFromFirestore().catch(() => ({ ...DEFAULT_BILLING_SETTINGS })),
         ]);
 
       const mergedApproved = dedupeBoldRecords([
@@ -1363,9 +1353,7 @@ function PublicPazYSalvoPanel({
     setExpandedId(null);
 
     try {
-      const results = isSupabaseConfigured
-        ? await getPublicPazYSalvosByCedulaFromSupabase(cleanCedula)
-        : await getPublicPazYSalvosByCedulaFromFirestore(cleanCedula);
+      const results = await getPublicPazYSalvosByCedulaFromFirestore(cleanCedula);
       setItems(results);
     } catch {
       setErrorMsg('No se pudo consultar tu Paz y Salvo en este momento. Intenta de nuevo.');

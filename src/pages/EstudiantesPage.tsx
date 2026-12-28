@@ -10,8 +10,6 @@ import SiteLayout from '../components/SiteLayout';
 import { withBase } from '../security/paths';
 import { isValidEmail, isValidPhone, sanitizeFormAction } from '../security/security';
 import { getCoursesData, getMediaData, getOrgData } from '../security/vault';
-import { isSupabaseConfigured } from '../lib/supabase';
-import { createCourseEnrollmentInSupabase } from '../security/supabaseForms';
 
 interface CourseItem {
   id: string;
@@ -200,30 +198,6 @@ export default function EstudiantesPage() {
     if (!isValidPhone(studentPhone)) {
       e.preventDefault();
       setEnrollError('Por favor ingresa un número de teléfono válido.');
-      return;
-    }
-
-    if (isSupabaseConfigured) {
-      e.preventDefault();
-      setEnrollError('');
-      setEnrollSubmitting(true);
-      try {
-        await createCourseEnrollmentInSupabase({
-          courseId: enrollingCourse.id,
-          courseName: enrollingCourse.name,
-          courseCategory: enrollingCourse.category,
-          studentName: studentName.trim(),
-          studentEmail: studentEmail.trim(),
-          studentPhone: studentPhone.trim(),
-        });
-        setEnrollSuccess(true);
-      } catch {
-        setEnrollError(
-          'No fue posible registrar tu inscripción en este momento. Intenta nuevamente.'
-        );
-      } finally {
-        setEnrollSubmitting(false);
-      }
       return;
     }
 

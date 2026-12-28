@@ -1,4 +1,15 @@
-import { resolveApiUrl } from '../lib/apiUrl';
+import {
+  API_BASE_URL,
+  resolveApiUrl,
+  shouldUseSameOriginApi,
+} from '../lib/apiUrl';
+import {
+  getVerifiedSupabaseAdminSession,
+  isSupabaseConfigured,
+  signInSupabasePanelAccount,
+  SUPABASE_ADMIN_EMAIL,
+  getSupabaseClient,
+} from '../lib/supabase';
 import type {
   ChatFlowDefinition,
   ChatQuickShortcut,
@@ -173,8 +184,27 @@ export function createPublicChatEventSource(sessionId: string | null): EventSour
   return new EventSource(url);
 }
 
+const hasEmpresaBackendServer = shouldUseSameOriginApi() || Boolean(API_BASE_URL);
+
+function buildSupabaseEmpresaOwnerProfile(username?: string): EmpresaOperatorProfile {
+  const now = new Date().toISOString();
+  return {
+    id: 0,
+    username: (username || SUPABASE_ADMIN_EMAIL).trim() || SUPABASE_ADMIN_EMAIL,
+    displayName: 'Administrador Principal',
+    isOwner: true,
+    isActive: true,
+    permLinea: true,
+    permChat: true,
+    permFlujos: true,
+    permConfig: true,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
 // ============================================================================
-// MODO EMPRESA AUTH API (USERNAME + PASSWORD)
+// MODO EMPRESA AUTH API (USERNAME & PASSWORD)
 // ============================================================================
 
 export async function fetchEmpresaAuthStatus(token: string | null): Promise<{
@@ -182,6 +212,21 @@ export async function fetchEmpresaAuthStatus(token: string | null): Promise<{
   authenticated: boolean;
   user: EmpresaOperatorProfile | null;
 }> {
+  if (!hasEmpresaBackendServer && isSupabaseConfigured) {
+    const session = await getVerifiedSupabaseAdminSession();
+    if (session && (!token || token === session.access_token)) {
+      return {
+        configured: true,
+        authenticated: true,
+        user: buildSupabaseEmpresaOwnerProfile(session.user.email || SUPABASE_ADMIN_EMAIL),
+      };
+    }
+    return {
+      configured: true,
+      authenticated: false,
+      user: null,
+    };
+  }
   return apiJson('/api/empresa-chat/auth/status', { token });
 }
 
@@ -200,6 +245,17 @@ export async function loginEmpresaAccount(input: {
   username: string;
   password: string;
 }): Promise<{ ok: boolean; token: string; user: EmpresaOperatorProfile }> {
+  if (!hasEmpresaBackendServer && isSupabaseConfigured) {
+    const result = await signInSupabasePanelAccount(input.username, input.password);
+    if (!result.ok) {
+      throw new Error(result.error);
+    }
+    return {
+      ok: true,
+      token: result.session.access_token,
+      user: buildSupabaseEmpresaOwnerProfile(result.user.email || input.username),
+    };
+  }
   return apiJson('/api/empresa-chat/auth/login', {
     method: 'POST',
     body: input,
@@ -207,6 +263,11 @@ export async function loginEmpresaAccount(input: {
 }
 
 export async function logoutEmpresaAccount(token: string | null): Promise<void> {
+  if (!hasEmpresaBackendServer && isSupabaseConfigured) {
+    const client = getSupabaseClient();
+    await client?.auth.signOut().catch(() => undefined);
+    return;
+  }
   await apiJson('/api/empresa-chat/auth/logout', {
     method: 'POST',
     token,

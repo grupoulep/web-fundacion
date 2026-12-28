@@ -16,16 +16,6 @@ import {
   isFirebaseAdminUser,
   OperationType,
 } from './firebase';
-import { isSupabaseConfigured } from '../lib/supabase';
-import {
-  createEmpresaSubmissionInSupabase,
-  createPqrsSubmissionInSupabase,
-  deleteEmpresaSubmissionInSupabase,
-  deletePqrsSubmissionInSupabase,
-  subscribeAdminEmpresaSubmissionsSupabase,
-  subscribeAdminPqrsSubmissionsSupabase,
-  updatePqrsStatusInSupabase,
-} from './supabaseForms';
 
 export const PQRS_COLLECTION = 'pqrs_submissions';
 export const EMPRESA_COLLECTION = 'empresa_submissions';
@@ -178,9 +168,6 @@ function mapDocToEmpresa(id: string, data: Record<string, unknown>): EmpresaSubm
 export async function createPqrsSubmissionInFirestore(
   input: PqrsCreateInput
 ): Promise<{ id: string; radicado: string }> {
-  if (isSupabaseConfigured) {
-    return createPqrsSubmissionInSupabase(input);
-  }
   const radicado = generatePqrsRadicado();
   const payload = {
     radicado: clampSingleLine(radicado, 40),
@@ -214,9 +201,6 @@ export function subscribeAdminPqrsSubmissions(
   onData: (records: PqrsSubmissionRecord[]) => void,
   onError?: (friendlyMessage: string) => void
 ): Unsubscribe {
-  if (isSupabaseConfigured) {
-    return subscribeAdminPqrsSubmissionsSupabase(onData, onError);
-  }
   if (!isFirebaseAdminUser(auth.currentUser)) {
     onData([]);
     return () => undefined;
@@ -253,9 +237,6 @@ export async function updatePqrsStatusInFirestore(
   id: string,
   status: PqrsStatus
 ): Promise<void> {
-  if (isSupabaseConfigured) {
-    return updatePqrsStatusInSupabase(id, status);
-  }
   const currentUser = auth.currentUser;
   if (!isFirebaseAdminUser(currentUser) || !currentUser) {
     throw new Error('Debes conectar tu cuenta Google administradora para actualizar PQRS.');
@@ -279,9 +260,6 @@ export async function updatePqrsStatusInFirestore(
  * Admin-only delete for a PQRS submission.
  */
 export async function deletePqrsSubmissionInFirestore(id: string): Promise<void> {
-  if (isSupabaseConfigured) {
-    return deletePqrsSubmissionInSupabase(id);
-  }
   if (!isFirebaseAdminUser(auth.currentUser)) {
     throw new Error('Debes conectar tu cuenta Google administradora para eliminar PQRS.');
   }
@@ -299,9 +277,6 @@ export async function deletePqrsSubmissionInFirestore(id: string): Promise<void>
 export async function createEmpresaSubmissionInFirestore(
   input: EmpresaCreateInput
 ): Promise<{ id: string }> {
-  if (isSupabaseConfigured) {
-    return createEmpresaSubmissionInSupabase(input);
-  }
   const payload = {
     companyName: clampSingleLine(input.companyName, 160),
     nit: clampSingleLine(input.nit ?? '', 40),
@@ -330,9 +305,6 @@ export function subscribeAdminEmpresaSubmissions(
   onData: (records: EmpresaSubmissionRecord[]) => void,
   onError?: (friendlyMessage: string) => void
 ): Unsubscribe {
-  if (isSupabaseConfigured) {
-    return subscribeAdminEmpresaSubmissionsSupabase(onData, onError);
-  }
   if (!isFirebaseAdminUser(auth.currentUser)) {
     onData([]);
     return () => undefined;
@@ -366,9 +338,6 @@ export function subscribeAdminEmpresaSubmissions(
  * Admin-only delete for a company form submission.
  */
 export async function deleteEmpresaSubmissionInFirestore(id: string): Promise<void> {
-  if (isSupabaseConfigured) {
-    return deleteEmpresaSubmissionInSupabase(id);
-  }
   if (!isFirebaseAdminUser(auth.currentUser)) {
     throw new Error(
       'Debes conectar tu cuenta Google administradora para eliminar formularios de empresas.'

@@ -65,6 +65,7 @@ import {
   type InternalChatNote,
   type PublicChatConfig,
 } from '../types/empresaChat';
+import { API_BASE_URL, shouldUseSameOriginApi } from '../lib/apiUrl';
 import EmpresaFlowBuilderPanel from './EmpresaFlowBuilderPanel';
 import EmpresaConfigUsersPanel from './EmpresaConfigUsersPanel';
 import EmpresaChatSidePanel from './EmpresaChatSidePanel';
@@ -250,8 +251,16 @@ export default function EmpresaChatPortalModal({
   }, [isOpen]);
 
   // Load Línea & Chat data upon authentication
+  const hasBackendServer = shouldUseSameOriginApi() || Boolean(API_BASE_URL);
+
   const refreshLineAndSessions = useCallback(
     async (token: string, user: EmpresaOperatorProfile) => {
+      if (!hasBackendServer) {
+        setSessionsError(
+          'Sesión iniciada correctamente. Las funciones de chat en vivo requieren vincular el servidor de chat (VITE_API_BASE_URL).'
+        );
+        return;
+      }
       if (user.isOwner || user.permLinea) {
         try {
           const lineData = await fetchEmpresaLineData(token);
@@ -279,7 +288,7 @@ export default function EmpresaChatPortalModal({
         }
       }
     },
-    []
+    [hasBackendServer]
   );
 
   useEffect(() => {
@@ -289,7 +298,7 @@ export default function EmpresaChatPortalModal({
 
   // Real-time SSE connection for authenticated Modo Empresa operators
   useEffect(() => {
-    if (!isOpen || !authToken || !currentUser) return;
+    if (!isOpen || !authToken || !currentUser || !hasBackendServer) return;
     let es: EventSource | null = null;
     let cancelled = false;
 
@@ -1031,7 +1040,7 @@ export default function EmpresaChatPortalModal({
                     value={usernameInput}
                     onChange={(e) => setUsernameInput(e.target.value)}
                     maxLength={80}
-                    placeholder="Ej. admin.ulep o correo"
+                    placeholder="Ingresa tu usuario"
                     required
                     className="w-full rounded-xl border border-border-subtle bg-white pl-10 pr-3.5 py-2.5 text-[14px] text-ink focus:outline-none focus:ring-2 focus:ring-brand"
                   />

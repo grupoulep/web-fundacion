@@ -18,12 +18,6 @@ import {
   isFirebaseAdminUser,
   OperationType,
 } from './firebase';
-import { isSupabaseConfigured } from '../lib/supabase';
-import {
-  appendSupabaseAuditLog,
-  fetchSupabaseAuditLogsOnce,
-  subscribeSupabaseAuditLogs,
-} from './supabaseAudit';
 
 export const AUDIT_LOGS_COLLECTION = 'audit_logs';
 
@@ -153,9 +147,6 @@ function mapDocToAuditRecord(id: string, data: Record<string, unknown>): Firesto
 export async function appendFirestoreAuditLog(
   input: FirestoreAuditLogCreateInput
 ): Promise<boolean> {
-  if (isSupabaseConfigured) {
-    return appendSupabaseAuditLog(input);
-  }
   const currentUser = auth.currentUser;
   if (!isFirebaseAdminUser(currentUser) || !currentUser) {
     return false;
@@ -222,9 +213,6 @@ export function subscribeFirestoreAuditLogs(
   onData: (records: FirestoreAuditLogRecord[]) => void,
   onError?: (friendlyMessage: string) => void
 ): Unsubscribe {
-  if (isSupabaseConfigured) {
-    return subscribeSupabaseAuditLogs(onData, onError);
-  }
   if (!isFirebaseAdminUser(auth.currentUser)) {
     onData([]);
     return () => undefined;
@@ -264,9 +252,6 @@ export function subscribeFirestoreAuditLogs(
  * One-shot refresh from Firestore /audit_logs for manual "Actualizar" triggers.
  */
 export async function fetchFirestoreAuditLogsOnce(): Promise<FirestoreAuditLogRecord[]> {
-  if (isSupabaseConfigured) {
-    return fetchSupabaseAuditLogsOnce();
-  }
   if (!isFirebaseAdminUser(auth.currentUser)) {
     return [];
   }

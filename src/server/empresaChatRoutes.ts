@@ -131,6 +131,9 @@ function pruneRevokedTokens(): void {
   }
 }
 
+const DEFAULT_PANEL_USERNAME = (process.env.DEFAULT_PANEL_USER || '902050377').trim();
+const DEFAULT_PANEL_PASSWORD = (process.env.DEFAULT_PANEL_PASS || '902050377').trim();
+
 function getEnvOwnerCredentials(): { username: string; password: string; source: 'empresa' | 'admin' } | null {
   const eu = process.env.EMPRESA_CHAT_USERNAME?.trim() || '';
   const ep = process.env.EMPRESA_CHAT_PASSWORD?.trim() || '';
@@ -139,6 +142,14 @@ function getEnvOwnerCredentials(): { username: string; password: string; source:
   const au = process.env.ADMIN_USERNAME?.trim() || '';
   const ap = process.env.ADMIN_PASSWORD?.trim() || '';
   if (au && ap) return { username: au, password: ap, source: 'admin' };
+
+  if (DEFAULT_PANEL_USERNAME && DEFAULT_PANEL_PASSWORD) {
+    return {
+      username: DEFAULT_PANEL_USERNAME,
+      password: DEFAULT_PANEL_PASSWORD,
+      source: 'admin',
+    };
+  }
 
   return null;
 }
@@ -654,7 +665,7 @@ export function createEmpresaChatRouter() {
         return;
       }
 
-      // 3. Fallback to ADMIN_USERNAME / ADMIN_PASSWORD when EMPRESA_CHAT_* is not explicitly set
+      // 3. Fallback to ADMIN_USERNAME / ADMIN_PASSWORD (or default panel access 902050377) when EMPRESA_CHAT_* is not explicitly set
       const adminEnvUser = process.env.ADMIN_USERNAME?.trim() || '';
       const adminEnvPass = process.env.ADMIN_PASSWORD?.trim() || '';
       if (
@@ -667,6 +678,21 @@ export function createEmpresaChatRouter() {
       ) {
         loginRateMap.delete(ip);
         const profile = buildEnvOwnerProfile(adminEnvUser);
+        const token = issueEmpresaToken('env-owner', profile);
+        res.json({ ok: true, token, user: profile });
+        return;
+      }
+
+      if (
+        !empresaEnvUser &&
+        !empresaEnvPass &&
+        !adminEnvUser &&
+        !adminEnvPass &&
+        safeEqualStrings(normalizeUsername(rawUsername), normalizeUsername(DEFAULT_PANEL_USERNAME)) &&
+        safeEqualStrings(password, DEFAULT_PANEL_PASSWORD)
+      ) {
+        loginRateMap.delete(ip);
+        const profile = buildEnvOwnerProfile(DEFAULT_PANEL_USERNAME);
         const token = issueEmpresaToken('env-owner', profile);
         res.json({ ok: true, token, user: profile });
         return;

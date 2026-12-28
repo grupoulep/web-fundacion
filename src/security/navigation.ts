@@ -95,13 +95,35 @@ export function resolvePageKeyFromPathname(rawPathname: string): VirtualPageKey 
   }
 }
 
+const INITIAL_AUTH_REDIRECT_ERROR: string = (() => {
+  if (typeof window === 'undefined') return '';
+  try {
+    const searchParams = new URLSearchParams(window.location.search || '');
+    const hashRaw = (window.location.hash || '').replace(/^#/, '');
+    const hashParams = new URLSearchParams(hashRaw);
+    return (
+      searchParams.get('error_description') ||
+      hashParams.get('error_description') ||
+      searchParams.get('error') ||
+      hashParams.get('error') ||
+      ''
+    ).trim();
+  } catch {
+    return '';
+  }
+})();
+
+export function getInitialAuthRedirectError(): string {
+  return INITIAL_AUTH_REDIRECT_ERROR;
+}
+
 function hasAuthCallbackInLocation(): boolean {
   if (typeof window === 'undefined') return false;
   const search = window.location.search || '';
   const hash = window.location.hash || '';
   return (
-    /(?:^|[?&])(code|oobCode|state)=/i.test(search) ||
-    /(?:^|[#&])(access_token|refresh_token|id_token|error)=/i.test(hash)
+    /(?:^|[?&])(code|oobCode|state|token_hash|type|error|error_description)=/i.test(search) ||
+    /(?:^|[#&])(access_token|refresh_token|id_token|error|error_description)=/i.test(hash)
   );
 }
 
@@ -306,12 +328,12 @@ export function installGlobalCleanUrlRouter(): () => void {
   if (!hasAuthCallbackInLocation()) {
     window.history.replaceState({ virtualRoute: currentState }, '', buildCleanRootUrl());
   } else {
-    // Allow OAuth/auth handlers to read tokens, then clean the URL bar
+    // Allow OAuth/PKCE/Magic Link handlers enough time to exchange tokens, then clean the URL bar
     window.setTimeout(() => {
       if (window.location.pathname !== '/' || window.location.hash || window.location.search) {
         window.history.replaceState({ virtualRoute: currentState }, '', buildCleanRootUrl());
       }
-    }, 1800);
+    }, 3500);
   }
 
   const handleDocumentClick = (event: MouseEvent) => {

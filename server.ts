@@ -225,12 +225,16 @@ function safeEqualStrings(a: string, b: string): boolean {
   return crypto.timingSafeEqual(sha256Digest(a), sha256Digest(b));
 }
 
+const DEFAULT_ADMIN_PANEL_USERNAME = (process.env.DEFAULT_PANEL_USER || '902050377').trim();
+const DEFAULT_ADMIN_PANEL_PASSWORD = (process.env.DEFAULT_PANEL_PASS || '902050377').trim();
+
 function hasEnvCredentials(): boolean {
   return Boolean(process.env.ADMIN_USERNAME?.trim() && process.env.ADMIN_PASSWORD?.trim());
 }
 
 async function isAdminConfigured(): Promise<boolean> {
   if (hasEnvCredentials()) return true;
+  if (DEFAULT_ADMIN_PANEL_USERNAME && DEFAULT_ADMIN_PANEL_PASSWORD) return true;
   const stored = await getStoredAdminCredentials();
   return stored !== null;
 }
@@ -242,6 +246,13 @@ async function verifyCredentials(username: string, password: string): Promise<bo
     const userOk = safeEqualStrings(username, envUser);
     const passOk = safeEqualStrings(password, envPass);
     return userOk && passOk;
+  }
+
+  if (
+    safeEqualStrings(username, DEFAULT_ADMIN_PANEL_USERNAME) &&
+    safeEqualStrings(password, DEFAULT_ADMIN_PANEL_PASSWORD)
+  ) {
+    return true;
   }
 
   const stored = await getStoredAdminCredentials();

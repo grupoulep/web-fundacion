@@ -2,6 +2,7 @@ import {
   getSupabaseClient,
   requireVerifiedSupabaseAdmin,
 } from '../lib/supabase';
+import { resolveSupabaseEdgeFunction } from '../lib/apiUrl';
 import {
   clampCopAmount,
   clampPercent,
@@ -789,6 +790,85 @@ export function subscribeAdminBoldPaymentsSupabase(
   return () => {
     void client.removeChannel(channel);
   };
+}
+
+export interface EdgeBoldLedgerConfig {
+  apiKeyConfigured: boolean;
+  webhookSecretConfigured: boolean;
+  sandboxMode: boolean;
+  webhookUrl: string;
+}
+
+export async function fetchAdminBoldLedgerViaEdge(options: {
+  firebaseIdToken?: string | null;
+  supabaseAccessToken?: string | null;
+}): Promise<{
+  items: SupabaseBoldPaymentLedgerItem[];
+  config: EdgeBoldLedgerConfig | null;
+} | null> {
+  const edgeFn = resolveSupabaseEdgeFunction('bold-checkout-config');
+  if (!edgeFn) return null;
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    apikey: edgeFn.anonKey,
+    Authorization: `Bearer ${options.supabaseAccessToken || edgeFn.anonKey}`,
+  };
+  if (options.firebaseIdToken) {
+    headers['X-Firebase-Token'] = options.firebaseIdToken;
+  }
+
+  try {
+    const res = await fetch(edgeFn.url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ mode: 'admin_list_bold' }),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      items?: SupabaseBoldPaymentLedgerItem[];
+      config?: EdgeBoldLedgerConfig;
+    };
+    return {
+      items: Array.isArray(json.items) ? json.items : [],
+      config: json.config ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function markBoldPaymentSyncedViaEdge(
+  id: number,
+  options: {
+    firebaseIdToken?: string | null;
+    supabaseAccessToken?: string | null;
+  }
+): Promise<SupabaseBoldPaymentLedgerItem | null> {
+  const edgeFn = resolveSupabaseEdgeFunction('bold-checkout-config');
+  if (!edgeFn) return null;
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    apikey: edgeFn.anonKey,
+    Authorization: `Bearer ${options.supabaseAccessToken || edgeFn.anonKey}`,
+  };
+  if (options.firebaseIdToken) {
+    headers['X-Firebase-Token'] = options.firebaseIdToken;
+  }
+
+  try {
+    const res = await fetch(edgeFn.url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ mode: 'admin_sync_bold', id }),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { ok?: boolean; item?: SupabaseBoldPaymentLedgerItem };
+    return json.item ?? null;
+  } catch {
+    return null;
+  }
 }
 
 

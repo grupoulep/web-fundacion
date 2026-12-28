@@ -17,8 +17,6 @@ import SiteLayout from '../components/SiteLayout';
 import { withBase } from '../security/paths';
 import { isValidEmail, isValidPhone } from '../security/security';
 import { createEmpresaSubmissionInFirestore } from '../security/firestoreForms';
-import { createEmpresaSubmissionInSupabase } from '../security/supabaseForms';
-import { isSupabaseConfigured } from '../lib/supabase';
 import { getEmpresaData, getOrgData } from '../security/vault';
 import { getCurrentVirtualRoute } from '../security/navigation';
 
@@ -123,11 +121,7 @@ export default function EmpresaPage() {
         requestType: savedType,
         details: details.trim(),
       };
-      if (isSupabaseConfigured) {
-        await createEmpresaSubmissionInSupabase(payload);
-      } else {
-        await createEmpresaSubmissionInFirestore(payload);
-      }
+      await createEmpresaSubmissionInFirestore(payload);
       setSubmittedRecord({
         companyName: savedCompany,
         requestType: savedType,

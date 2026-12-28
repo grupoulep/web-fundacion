@@ -12,8 +12,6 @@ import {
 import { withBase } from '../security/paths';
 import { isValidEmail, isValidPhone } from '../security/security';
 import { createPqrsSubmissionInFirestore } from '../security/firestoreForms';
-import { createPqrsSubmissionInSupabase } from '../security/supabaseForms';
-import { isSupabaseConfigured } from '../lib/supabase';
 import { getOrgData, getPqrsData } from '../security/vault';
 
 export default function PqrsInlinePanel() {
@@ -90,9 +88,7 @@ export default function PqrsInlinePanel() {
         subject: subject.trim(),
         message: message.trim(),
       };
-      const result = isSupabaseConfigured
-        ? await createPqrsSubmissionInSupabase(payload)
-        : await createPqrsSubmissionInFirestore(payload);
+      const result = await createPqrsSubmissionInFirestore(payload);
       setSubmittedRecord({
         radicado: result.radicado,
         pqrsType: savedType,

@@ -43,13 +43,187 @@ function buildCorsHeaders(origin: string): Record<string, string> {
     'Cache-Control': 'no-store',
     Vary: 'Origin',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, apikey',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, apikey, X-Firebase-Token',
     'Access-Control-Max-Age': '600',
   };
   if (origin) {
     headers['Access-Control-Allow-Origin'] = origin;
   }
   return headers;
+}
+
+function timingSafeEqualStr(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+const FIREBASE_PROJECT_ID = 'fluted-graph-72ts5';
+const ADMIN_EMAIL = 'grupoulep@gmail.com';
+const FIREBASE_JWKS_URL =
+  'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
+
+let cachedFirebaseJwks: { keys: JsonWebKey[]; expiresAt: number } | null = null;
+
+function decodeBase64UrlToUint8Array(input: string): Uint8Array {
+  const padded = input.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((input.length + 3) % 4);
+  const bin = atob(padded);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+function decodeBase64UrlJson<T>(input: string): T | null {
+  try {
+    const bytes = decodeBase64UrlToUint8Array(input);
+    return JSON.parse(new TextDecoder().decode(bytes)) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function getFirebasePublicJwks(): Promise<JsonWebKey[]> {
+  if (cachedFirebaseJwks && Date.now() < cachedFirebaseJwks.expiresAt) {
+    return cachedFirebaseJwks.keys;
+  }
+  const res = await fetch(FIREBASE_JWKS_URL, { signal: AbortSignal.timeout(5000) });
+  if (!res.ok) {
+    throw new Error('No se pudieron descargar las llaves públicas de Firebase.');
+  }
+  const cc = res.headers.get('cache-control') || '';
+  const maxAgeMatch = /max-age=(\d+)/i.exec(cc);
+  const ttlMs = maxAgeMatch ? Math.max(60, Number(maxAgeMatch[1])) * 1000 : 300_000;
+  const json = (await res.json()) as { keys?: JsonWebKey[] };
+  const keys = Array.isArray(json.keys) ? json.keys : [];
+  cachedFirebaseJwks = { keys, expiresAt: Date.now() + ttlMs };
+  return keys;
+}
+
+async function verifyFirebaseAdminIdToken(idToken: string): Promise<boolean> {
+  const parts = idToken.trim().split('.');
+  if (parts.length !== 3) return false;
+  const [headerB64, payloadB64, sigB64] = parts;
+  const header = decodeBase64UrlJson<{ alg?: string; kid?: string }>(headerB64);
+  const payload = decodeBase64UrlJson<{
+    aud?: string;
+    iss?: string;
+    exp?: number;
+    iat?: number;
+    sub?: string;
+    email?: string;
+    email_verified?: boolean;
+  }>(payloadB64);
+  if (!header || !payload || header.alg !== 'RS256' || !header.kid) return false;
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (
+    payload.aud !== FIREBASE_PROJECT_ID ||
+    payload.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}` ||
+    typeof payload.exp !== 'number' ||
+    payload.exp <= nowSec ||
+    typeof payload.iat !== 'number' ||
+    payload.iat > nowSec + 300 ||
+    typeof payload.sub !== 'string' ||
+    !payload.sub
+  ) {
+    return false;
+  }
+
+  const email = String(payload.email ?? '').trim().toLowerCase();
+  if (email !== ADMIN_EMAIL || payload.email_verified !== true) {
+    return false;
+  }
+
+  const keys = await getFirebasePublicJwks();
+  const matchingKey = keys.find((k) => (k as { kid?: string }).kid === header.kid);
+  if (!matchingKey) return false;
+
+  const cryptoKey = await crypto.subtle.importKey(
+    'jwk',
+    matchingKey,
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['verify']
+  );
+  const signatureBytes = decodeBase64UrlToUint8Array(sigB64);
+  const signedData = new TextEncoder().encode(`${headerB64}.${payloadB64}`);
+  return crypto.subtle.verify('RSASSA-PKCS1-v1_5', cryptoKey, signatureBytes, signedData);
+}
+
+async function isAuthorizedHybridAdmin(
+  req: Request,
+  supabaseUrl: string,
+  serviceRoleKey: string,
+  anonKey: string
+): Promise<boolean> {
+  const firebaseToken = (req.headers.get('x-firebase-token') ?? '').trim();
+  if (firebaseToken) {
+    try {
+      if (await verifyFirebaseAdminIdToken(firebaseToken)) {
+        return true;
+      }
+    } catch {
+      // Fall through to check Supabase token if provided
+    }
+  }
+
+  const authHeader = (req.headers.get('authorization') ?? '').trim();
+  const bearerMatch = /^Bearer\s+(.+)$/i.exec(authHeader);
+  const bearerToken = bearerMatch?.[1]?.trim() ?? '';
+  if (
+    bearerToken &&
+    bearerToken !== anonKey &&
+    bearerToken !== serviceRoleKey &&
+    supabaseUrl &&
+    serviceRoleKey
+  ) {
+    try {
+      const adminClient = createClient(supabaseUrl, serviceRoleKey, {
+        auth: { autoRefreshToken: false, persistSession: false },
+      });
+      const { data, error } = await adminClient.auth.getUser(bearerToken);
+      const email = String(data?.user?.email ?? '').trim().toLowerCase();
+      if (!error && email === ADMIN_EMAIL) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
+}
+
+function mapBoldPaymentLedgerRow(row: Record<string, unknown>) {
+  return {
+    id: Number(row.id),
+    paymentLinkId: String(row.payment_link_id ?? ''),
+    checkoutUrl: String(row.checkout_url ?? ''),
+    invoiceId: String(row.invoice_id ?? ''),
+    storageMode: String(row.storage_mode ?? 'multi'),
+    cedula: String(row.cedula ?? ''),
+    reference: String(row.reference ?? ''),
+    concept: String(row.concept ?? ''),
+    amountDisplay: String(row.amount_display ?? ''),
+    amountCop: Number(row.amount_cop) || 0,
+    currency: String(row.currency ?? 'COP'),
+    status: String(row.status ?? 'PENDING'),
+    eventType: String(row.event_type ?? ''),
+    boldPaymentId: String(row.bold_payment_id ?? ''),
+    boldSubject: String(row.bold_subject ?? ''),
+    paymentMethod: String(row.payment_method ?? ''),
+    cardBrand: String(row.card_brand ?? ''),
+    webhookEventId: String(row.webhook_event_id ?? ''),
+    transactionDate: String(row.transaction_date ?? ''),
+    firestoreSynced: Boolean(row.firestore_synced),
+    createdAt: String(row.created_at || new Date().toISOString()),
+    updatedAt: String(row.updated_at || row.created_at || new Date().toISOString()),
+  };
 }
 
 function normalizeSecret(raw: string | undefined): string {
@@ -161,26 +335,6 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  const boldApiKey = normalizeSecret(
-    Deno.env.get('BOLD_API_KEY') ??
-      Deno.env.get('BOLD_IDENTITY_KEY') ??
-      Deno.env.get('BOLD_PUBLIC_API_KEY')
-  );
-  const boldSecretKey = normalizeSecret(
-    Deno.env.get('BOLD_SECRET_KEY') ?? Deno.env.get('BOLD_INTEGRITY_KEY')
-  );
-
-  if (!boldApiKey || !boldSecretKey) {
-    return new Response(
-      JSON.stringify({
-        code: 'BOLD_NOT_CONFIGURED',
-        error:
-          'El botón de pagos Bold aún no está activado en este servidor. Configura BOLD_API_KEY y BOLD_SECRET_KEY en las variables de entorno.',
-      }),
-      { status: 503, headers }
-    );
-  }
-
   let body: Record<string, unknown>;
   try {
     const parsed = await req.json();
@@ -195,9 +349,6 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  const mode =
-    body.mode === 'donation' ? 'donation' : body.mode === 'verify' ? 'verify' : 'invoice';
-
   const rawSupabaseUrl = (Deno.env.get('SUPABASE_URL') ?? '').trim();
   let supabaseUrl = '';
   if (rawSupabaseUrl) {
@@ -211,6 +362,226 @@ Deno.serve(async (req: Request) => {
     }
   }
   const serviceRoleKey = (Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '').trim();
+  const anonKey = (Deno.env.get('SUPABASE_ANON_KEY') ?? serviceRoleKey).trim();
+
+  if (body.mode === 'panel_login') {
+    const username = typeof body.username === 'string' ? body.username.trim() : '';
+    const password = typeof body.password === 'string' ? body.password.trim() : '';
+    const expectedUser = (
+      Deno.env.get('ADMIN_USERNAME') ??
+      Deno.env.get('DEFAULT_PANEL_USER') ??
+      '902050377'
+    ).trim();
+    const expectedPass = (
+      Deno.env.get('ADMIN_PASSWORD') ??
+      Deno.env.get('DEFAULT_PANEL_PASS') ??
+      '902050377'
+    ).trim();
+    const adminEmail = 'grupoulep@gmail.com';
+
+    if (!username || !password) {
+      return new Response(JSON.stringify({ error: 'Ingresa tu usuario y contraseña.' }), {
+        status: 400,
+        headers,
+      });
+    }
+
+    const userDigest = await sha256Hex(username);
+    const expectedUserDigest = await sha256Hex(expectedUser);
+    const emailUserDigest = await sha256Hex(username.toLowerCase());
+    const adminEmailDigest = await sha256Hex(adminEmail);
+    const passDigest = await sha256Hex(password);
+    const expectedPassDigest = await sha256Hex(expectedPass);
+
+    const userMatches =
+      timingSafeEqualStr(userDigest, expectedUserDigest) ||
+      timingSafeEqualStr(emailUserDigest, adminEmailDigest);
+    const passMatches = timingSafeEqualStr(passDigest, expectedPassDigest);
+
+    if (!userMatches || !passMatches) {
+      return new Response(JSON.stringify({ error: 'Usuario o contraseña incorrectos.' }), {
+        status: 401,
+        headers,
+      });
+    }
+
+    if (!supabaseUrl || !serviceRoleKey) {
+      return new Response(
+        JSON.stringify({ error: 'Supabase Auth no está disponible en esta función.' }),
+        { status: 503, headers }
+      );
+    }
+
+    try {
+      const adminClient = createClient(supabaseUrl, serviceRoleKey, {
+        auth: { autoRefreshToken: false, persistSession: false },
+      });
+
+      const { data: usersList } = await adminClient.auth.admin.listUsers({
+        page: 1,
+        perPage: 1000,
+      });
+      const existingAdmin = usersList?.users?.find(
+        (u) => (u.email || '').trim().toLowerCase() === adminEmail
+      );
+
+      if (existingAdmin) {
+        await adminClient.auth.admin.updateUserById(existingAdmin.id, {
+          password: expectedPass,
+          email_confirm: true,
+        });
+      } else {
+        await adminClient.auth.admin.createUser({
+          email: adminEmail,
+          password: expectedPass,
+          email_confirm: true,
+          user_metadata: { role: 'admin', panel_user: expectedUser },
+        });
+      }
+
+      const authClient = createClient(supabaseUrl, anonKey, {
+        auth: { autoRefreshToken: false, persistSession: false },
+      });
+      const { data: signInData, error: signInErr } = await authClient.auth.signInWithPassword({
+        email: adminEmail,
+        password: expectedPass,
+      });
+
+      if (signInErr || !signInData.session) {
+        return new Response(
+          JSON.stringify({
+            error: signInErr?.message || 'No se pudo iniciar la sesión en Supabase Auth.',
+          }),
+          { status: 500, headers }
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          access_token: signInData.session.access_token,
+          refresh_token: signInData.session.refresh_token,
+          user: signInData.user,
+        }),
+        { status: 200, headers }
+      );
+    } catch (err) {
+      return new Response(
+        JSON.stringify({
+          error: err instanceof Error ? err.message : 'Error al iniciar sesión en Supabase Auth.',
+        }),
+        { status: 500, headers }
+      );
+    }
+  }
+
+  const boldApiKey = normalizeSecret(
+    Deno.env.get('BOLD_API_KEY') ??
+      Deno.env.get('BOLD_IDENTITY_KEY') ??
+      Deno.env.get('BOLD_PUBLIC_API_KEY')
+  );
+  const boldSecretKey = normalizeSecret(
+    Deno.env.get('BOLD_SECRET_KEY') ?? Deno.env.get('BOLD_INTEGRITY_KEY')
+  );
+
+  if (body.mode === 'admin_list_bold' || body.mode === 'admin_sync_bold') {
+    const authorized = await isAuthorizedHybridAdmin(req, supabaseUrl, serviceRoleKey, anonKey);
+    if (!authorized) {
+      return new Response(
+        JSON.stringify({
+          error: 'Debes conectar la cuenta Google administradora autorizada para consultar pagos Bold.',
+        }),
+        { status: 401, headers }
+      );
+    }
+
+    if (!supabaseUrl || !serviceRoleKey) {
+      return new Response(
+        JSON.stringify({ error: 'La base de datos de pasarela Bold en Supabase no está configurada.' }),
+        { status: 503, headers }
+      );
+    }
+
+    const supabase = createClient(supabaseUrl, serviceRoleKey);
+
+    if (body.mode === 'admin_list_bold') {
+      const { data: rows, error: listErr } = await supabase
+        .from('bold_payments')
+        .select('*')
+        .order('updated_at', { ascending: false })
+        .limit(300);
+
+      if (listErr) {
+        return new Response(
+          JSON.stringify({ error: 'No se pudieron consultar los pagos Bold desde Supabase.' }),
+          { status: 500, headers }
+        );
+      }
+
+      const webhookSecret = normalizeSecret(Deno.env.get('BOLD_WEBHOOK_SECRET'));
+      const sandboxMode =
+        (Deno.env.get('BOLD_SANDBOX') ?? '').trim().toLowerCase() === 'true';
+
+      return new Response(
+        JSON.stringify({
+          items: Array.isArray(rows)
+            ? rows.map((row) => mapBoldPaymentLedgerRow(row as Record<string, unknown>))
+            : [],
+          config: {
+            apiKeyConfigured: Boolean(boldApiKey),
+            webhookSecretConfigured: Boolean(webhookSecret || boldSecretKey),
+            sandboxMode,
+            webhookUrl: `${supabaseUrl}/functions/v1/bold-webhook`,
+          },
+        }),
+        { status: 200, headers }
+      );
+    }
+
+    const rawId = Number(body.id);
+    if (!Number.isSafeInteger(rawId) || rawId <= 0) {
+      return new Response(JSON.stringify({ error: 'Identificador de transacción Bold inválido.' }), {
+        status: 400,
+        headers,
+      });
+    }
+
+    const { data: updatedRow, error: syncErr } = await supabase
+      .from('bold_payments')
+      .update({ firestore_synced: true })
+      .eq('id', rawId)
+      .select('*')
+      .single();
+
+    if (syncErr || !updatedRow) {
+      return new Response(
+        JSON.stringify({ error: 'No se pudo marcar como sincronizado el pago Bold.' }),
+        { status: 404, headers }
+      );
+    }
+
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        item: mapBoldPaymentLedgerRow(updatedRow as Record<string, unknown>),
+      }),
+      { status: 200, headers }
+    );
+  }
+
+  if (!boldApiKey || !boldSecretKey) {
+    return new Response(
+      JSON.stringify({
+        code: 'BOLD_NOT_CONFIGURED',
+        error:
+          'El botón de pagos Bold aún no está activado en este servidor. Configura BOLD_API_KEY y BOLD_SECRET_KEY en las variables de entorno.',
+      }),
+      { status: 503, headers }
+    );
+  }
+
+  const mode =
+    body.mode === 'donation' ? 'donation' : body.mode === 'verify' ? 'verify' : 'invoice';
 
   if (mode === 'verify') {
     const orderId = String(body.orderId ?? body.transactionId ?? '').trim();
