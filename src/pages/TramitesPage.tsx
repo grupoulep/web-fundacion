@@ -12,6 +12,9 @@ import {
   AlertCircle,
   ChevronDown,
   Download,
+  ShieldCheck,
+  Lock,
+  Loader2,
 } from 'lucide-react';
 import SiteLayout from '../components/SiteLayout';
 import PqrsInlinePanel from '../components/PqrsInlinePanel';
@@ -369,9 +372,12 @@ function PublicConsultaPagosPanel({
         );
         if (match) {
           setSelectedInvoiceId(match.id);
+        } else if (syncedPayments.length > 0) {
+          setSelectedInvoiceId(syncedPayments[0].id);
         }
-      } else if (syncedPayments.length === 1) {
-        setSelectedInvoiceId(syncedPayments[0].id);
+      } else if (syncedPayments.length > 0) {
+        const firstUnpaid = syncedPayments.find((item) => !item.isPaid);
+        setSelectedInvoiceId((firstUnpaid || syncedPayments[0]).id);
       }
     } catch {
       setErrorMsg('No se pudieron consultar tus facturas en este momento. Intenta de nuevo.');
@@ -600,633 +606,627 @@ function PublicConsultaPagosPanel({
     await runLookup(cleanCedula);
   };
 
-  const buildBarcodeBars = (seed: string): string[] => {
-    const clean = seed.trim() || 'ULEP-0000';
-    const widths = ['w-[1.5px]', 'w-[2.5px]', 'w-[4px]', 'w-[2px]'];
-    const bars: string[] = [];
-    for (let i = 0; i < 36; i += 1) {
-      const code = clean.charCodeAt(i % clean.length);
-      const val = (code * (i + 7) + i * 13) % widths.length;
-      bars.push(widths[val]);
-    }
-    return bars;
-  };
+  const activeInvoice =
+    results.find((item) => item.id === selectedInvoiceId) || results[0] || null;
+
+  const activeDetails = activeInvoice
+    ? (() => {
+        const webhookState = getInvoiceWebhookState(activeInvoice);
+        const overdue =
+          !webhookState.effectiveIsPaid &&
+          !webhookState.isWaitingWebhook &&
+          activeInvoice.hasDueDate &&
+          DATE_REGEX.test(activeInvoice.dueDate) &&
+          activeInvoice.dueDate < todayStamp;
+        const breakdown = calculateInvoiceBreakdown(
+          activeInvoice.amount,
+          webhookState.effectiveIsPaid,
+          billingSettings,
+          webhookState.effectiveIsPaid ? webhookState.approvedMatch?.amountDisplay : undefined
+        );
+        const effectiveInvoice: PaymentRecord = {
+          ...activeInvoice,
+          amount: breakdown.totalDisplay !== '—' ? breakdown.totalDisplay : activeInvoice.amount,
+        };
+        return {
+          invoice: activeInvoice,
+          effectiveInvoice,
+          breakdown,
+          overdue,
+          payError: payErrorByInvoice[activeInvoice.id] || '',
+          isDownloading: downloadingInvoiceId === activeInvoice.id,
+          ...webhookState,
+        };
+      })()
+    : null;
 
   return (
-    <div className="w-full max-w-3xl mx-auto space-y-5 sm:space-y-7">
-      <div className="space-y-1.5 text-center">
-        <h2 className="text-[1.25rem] sm:text-2xl font-extrabold text-ink tracking-tight">
-          Consulta y Pago de Facturas
-        </h2>
-        <p className="text-[14px] sm:text-[15px] text-ink-muted leading-relaxed">
-          Ingresa tu cédula para verificar tus facturas y pagar el valor exacto a través de Bold.
-        </p>
-      </div>
-
-      {/* Cedula Lookup Form */}
-      <form
-        onSubmit={handleLookup}
-        className="rounded-[30px] border border-border-subtle bg-surface shadow-sm p-4 sm:p-6 space-y-3"
-        noValidate
-      >
-        <label
-          htmlFor="consulta-cedula"
-          className="block text-sm font-semibold text-ink px-2"
-        >
-          Número de cédula
-        </label>
-        <div className="flex flex-col sm:flex-row gap-3">
-          <input
-            id="consulta-cedula"
-            type="text"
-            inputMode="numeric"
-            pattern="[0-9]*"
-            autoComplete="off"
-            placeholder="Ingresa tu cédula sin puntos"
-            value={cedulaInput}
-            onKeyDown={(e) => {
-              if (e.ctrlKey || e.metaKey || e.altKey) return;
-              const allowedKeys = [
-                'Backspace',
-                'Delete',
-                'Tab',
-                'Enter',
-                'Escape',
-                'ArrowLeft',
-                'ArrowRight',
-                'Home',
-                'End',
-              ];
-              if (!allowedKeys.includes(e.key) && !/^[0-9]$/.test(e.key)) {
-                e.preventDefault();
-              }
-            }}
-            onChange={(e) => setCedulaInput(e.target.value.replace(/\D/g, '').slice(0, 15))}
-            className="flex-1 min-h-[52px] px-5 py-3 rounded-full bg-surface-secondary/75 border border-border-subtle text-base text-ink placeholder:text-ink-muted tabular-nums transition-all duration-200 focus:bg-surface focus:outline-none focus:border-brand focus:ring-4 focus:ring-brand/15"
-          />
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-[52px] px-7 py-3 rounded-full bg-brand hover:bg-brand-hover disabled:opacity-60 text-on-brand text-sm sm:text-base font-semibold shadow-xs transition-all duration-200 active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Search className="w-4 h-4 text-on-brand" />
-            <span>{loading ? 'Verificando...' : 'Verificar facturas'}</span>
-          </button>
-        </div>
-
-        {errorMsg && (
-          <p
-            role="alert"
-            className="text-xs font-medium text-red-700 flex items-center gap-1.5 px-2"
-          >
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{errorMsg}</span>
-          </p>
-        )}
-      </form>
-
-      {boldReturnNotice && (
-        <div
-          role="status"
-          className={`rounded-[24px] border px-5 py-3.5 text-xs sm:text-sm flex items-start gap-2.5 shadow-xs ${
-            boldReturnNotice.tone === 'ok'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-              : boldReturnNotice.tone === 'info'
-                ? 'border-sky-200 bg-sky-50 text-sky-900'
-                : 'border-red-200 bg-red-50 text-red-900'
-          }`}
-        >
-          {boldReturnNotice.tone === 'ok' ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-          ) : boldReturnNotice.tone === 'info' ? (
-            <Clock className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
-          ) : (
-            <AlertCircle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
-          )}
-          <span>{boldReturnNotice.text}</span>
-        </div>
-      )}
-
-      {searchedCedula && !loading && !errorMsg && (
-        <div>
-          {results.length > 0 ? (
-            <div className="space-y-4">
-              <p className="text-xs sm:text-sm font-medium text-ink-muted text-center tabular-nums">
-                {results.length}{' '}
-                {results.length === 1 ? 'factura encontrada' : 'facturas encontradas'} · Toca una
-                factura para ver el detalle y pagar
+    <div className="w-full max-w-4xl mx-auto">
+      <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+        {/* Bold Official-Style Checkout Header */}
+        <div className="bg-[#121E6C] text-white px-5 sm:px-8 py-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="h-11 w-11 rounded-xl bg-white p-1.5 flex items-center justify-center shrink-0">
+              <img
+                src={logoUrl}
+                alt="La Fundación ULEP"
+                className="h-full w-full object-contain"
+              />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-white truncate">
+                Botón de Pagos en Línea
+              </h2>
+              <p className="text-xs text-white/75 tabular-nums truncate">
+                La Fundación ULEP · NIT {nit}
               </p>
+            </div>
+          </div>
 
-              <div className="space-y-3.5">
-                {results.map((item) => {
-                  const isSelected = selectedInvoiceId === item.id;
-                  const {
-                    effectiveIsPaid,
-                    isWaitingWebhook,
-                    isDeniedByWebhook,
-                    approvedMatch,
-                  } = getInvoiceWebhookState(item);
-                  const overdue =
-                    !effectiveIsPaid &&
-                    !isWaitingWebhook &&
-                    item.hasDueDate &&
-                    DATE_REGEX.test(item.dueDate) &&
-                    item.dueDate < todayStamp;
-                  const isDownloading = downloadingInvoiceId === item.id;
-                  const payError = payErrorByInvoice[item.id];
-                  const breakdown = calculateInvoiceBreakdown(
-                    item.amount,
-                    effectiveIsPaid,
-                    billingSettings,
-                    effectiveIsPaid ? approvedMatch?.amountDisplay : undefined
-                  );
-                  const effectiveInvoice: PaymentRecord = {
-                    ...item,
-                    amount: breakdown.totalDisplay !== '—' ? breakdown.totalDisplay : item.amount,
-                  };
-                  const barcodeBars = buildBarcodeBars(item.reference || item.id);
+          <div className="flex items-center gap-3 shrink-0">
+            <div className="flex items-center gap-1.5 text-xs text-white/80">
+              <Lock className="w-3.5 h-3.5 text-[#FF2947] shrink-0" />
+              <span className="whitespace-nowrap">Pago seguro</span>
+            </div>
+            <span aria-hidden="true" className="h-4 w-px bg-white/20" />
+            <svg
+              viewBox="0 0 88 26"
+              fill="none"
+              role="img"
+              aria-label="Bold"
+              className="h-6 w-auto shrink-0"
+            >
+              <text
+                x="0"
+                y="21"
+                fill="#FFFFFF"
+                fontFamily="system-ui, -apple-system, sans-serif"
+                fontWeight="900"
+                fontSize="24"
+                letterSpacing="-0.04em"
+              >
+                bold
+              </text>
+              <circle cx="62" cy="18.5" r="3.2" fill="#FF2947" />
+            </svg>
+          </div>
+        </div>
 
-                  return (
-                    <div
-                      key={item.id}
-                      className={`rounded-[28px] border transition-all duration-200 overflow-hidden ${
-                        isSelected
-                          ? 'border-brand/60 bg-surface-secondary shadow-md ring-1 ring-brand/15'
-                          : 'border-border-subtle bg-surface shadow-xs hover:border-brand/45 hover:shadow-md hover:-translate-y-0.5'
-                      }`}
-                    >
-                      {/* Invoice Summary Row */}
-                      <button
-                        type="button"
-                        aria-expanded={isSelected}
-                        onClick={() =>
-                          setSelectedInvoiceId((prev) => (prev === item.id ? null : item.id))
-                        }
-                        className={`w-full text-left px-4 sm:px-6 py-3.5 sm:py-5 transition-colors cursor-pointer flex items-center justify-between gap-3 sm:gap-4 ${
-                          isSelected
-                            ? 'bg-surface border-b border-border-subtle'
-                            : 'bg-surface hover:bg-surface-secondary/40'
-                        }`}
-                      >
-                        <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
-                          <span
-                            aria-hidden="true"
-                            className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 transition-colors ${
-                              effectiveIsPaid
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : isWaitingWebhook
-                                  ? 'bg-sky-50 text-sky-700'
-                                  : isDeniedByWebhook || overdue
-                                    ? 'bg-red-50 text-red-700'
-                                    : 'bg-amber-50 text-amber-700'
-                            }`}
-                          >
-                            {effectiveIsPaid ? (
-                              <CheckCircle2 className="w-5 h-5" />
-                            ) : isWaitingWebhook ? (
-                              <Clock className="w-5 h-5" />
-                            ) : isDeniedByWebhook || overdue ? (
-                              <AlertCircle className="w-5 h-5" />
-                            ) : (
-                              <ReceiptText className="w-5 h-5" />
-                            )}
-                          </span>
+        {/* Step 1: Cedula Verification Strip */}
+        <form
+          onSubmit={handleLookup}
+          className="px-5 sm:px-8 py-5 sm:py-6 bg-[#F8FAFC] border-b border-slate-200 space-y-2.5"
+          noValidate
+        >
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <label
+              htmlFor="consulta-cedula"
+              className="text-xs sm:text-sm font-bold text-[#121E6C]"
+            >
+              Ingresa tu número de cédula para consultar y pagar
+            </label>
+            <span className="text-xs text-slate-500">Solo dígitos, sin puntos ni espacios</span>
+          </div>
 
-                          <div className="min-w-0">
-                            <p className="text-sm sm:text-base font-bold text-ink truncate">
-                              {item.concept || `Factura N.º ${item.reference}`}
-                            </p>
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 text-xs">
-                              <span
-                                className={`font-semibold ${
-                                  effectiveIsPaid
-                                    ? 'text-emerald-700'
-                                    : isWaitingWebhook
-                                      ? 'text-sky-700'
-                                      : isDeniedByWebhook || overdue
-                                        ? 'text-red-700'
-                                        : 'text-amber-700'
-                                }`}
-                              >
-                                {effectiveIsPaid
-                                  ? 'Ya pagada'
-                                  : isWaitingWebhook
-                                    ? 'Esperando señal de Bold'
-                                    : isDeniedByWebhook
-                                      ? 'Pago negado por Bold'
-                                      : overdue
-                                        ? 'En mora'
-                                        : 'Pendiente'}
-                              </span>
-                              <span aria-hidden="true" className="text-ink-muted">
-                                ·
-                              </span>
-                              <span className="text-ink-muted tabular-nums">
-                                Ref. {item.reference}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
+          <div className="flex flex-col sm:flex-row gap-3">
+            <input
+              id="consulta-cedula"
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              autoComplete="off"
+              placeholder="Ej. 1020304050"
+              value={cedulaInput}
+              onKeyDown={(e) => {
+                if (e.ctrlKey || e.metaKey || e.altKey) return;
+                const allowedKeys = [
+                  'Backspace',
+                  'Delete',
+                  'Tab',
+                  'Enter',
+                  'Escape',
+                  'ArrowLeft',
+                  'ArrowRight',
+                  'Home',
+                  'End',
+                ];
+                if (!allowedKeys.includes(e.key) && !/^[0-9]$/.test(e.key)) {
+                  e.preventDefault();
+                }
+              }}
+              onChange={(e) => setCedulaInput(e.target.value.replace(/\D/g, '').slice(0, 15))}
+              className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl bg-white border border-slate-300 text-base font-medium text-slate-900 placeholder:text-slate-400 tabular-nums transition-all duration-150 focus:outline-none focus:border-[#121E6C] focus:ring-4 focus:ring-[#121E6C]/10"
+            />
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-[48px] px-6 py-2.5 rounded-xl bg-[#121E6C] hover:bg-[#1B2B8F] disabled:opacity-60 text-white text-sm sm:text-base font-bold transition-all duration-150 active:scale-[0.99] cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF2947] focus-visible:ring-offset-2"
+            >
+              {loading ? (
+                <Loader2 className="w-4 h-4 text-white animate-spin shrink-0" />
+              ) : (
+                <Search className="w-4 h-4 text-[#FF2947] shrink-0" />
+              )}
+              <span>{loading ? 'Consultando...' : 'Consultar facturas'}</span>
+            </button>
+          </div>
 
-                        <div className="flex items-center gap-3 sm:gap-4 shrink-0">
-                          {breakdown.totalDisplay && breakdown.totalDisplay !== '—' && (
-                            <span className="text-sm sm:text-base font-extrabold text-ink tabular-nums">
-                              {breakdown.totalDisplay}
-                            </span>
-                          )}
+          {errorMsg && (
+            <p
+              role="alert"
+              className="text-xs sm:text-sm font-medium text-red-700 flex items-center gap-1.5 pt-1"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{errorMsg}</span>
+            </p>
+          )}
+        </form>
 
-                          <span
-                            aria-hidden="true"
-                            className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors ${
+        {/* Live Bold Webhook Return Banner */}
+        {boldReturnNotice && (
+          <div
+            role="status"
+            className={`px-5 sm:px-8 py-3.5 border-b text-xs sm:text-sm flex items-start gap-2.5 ${
+              boldReturnNotice.tone === 'ok'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                : boldReturnNotice.tone === 'info'
+                  ? 'border-sky-200 bg-sky-50 text-sky-900'
+                  : 'border-red-200 bg-red-50 text-red-900'
+            }`}
+          >
+            {boldReturnNotice.tone === 'ok' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+            ) : boldReturnNotice.tone === 'info' ? (
+              <Clock className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+            )}
+            <span className="font-medium">{boldReturnNotice.text}</span>
+          </div>
+        )}
+
+        {/* Initial Guided Flow (before any lookup) */}
+        {!searchedCedula && !loading && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 bg-white">
+            <div className="p-5 sm:p-6 space-y-1">
+              <p className="text-xs font-bold text-[#FF2947] tabular-nums">01. Verifica</p>
+              <p className="text-sm font-bold text-[#121E6C]">Consulta tu cédula</p>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Visualiza al instante tus facturas registradas y el saldo exacto a pagar.
+              </p>
+            </div>
+            <div className="p-5 sm:p-6 space-y-1">
+              <p className="text-xs font-bold text-[#FF2947] tabular-nums">02. Paga en Bold</p>
+              <p className="text-sm font-bold text-[#121E6C]">Valor exacto bloqueado</p>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                El botón envía el valor exacto de tu factura a la pasarela de Bold con PSE, tarjetas
+                o Nequi.
+              </p>
+            </div>
+            <div className="p-5 sm:p-6 space-y-1">
+              <p className="text-xs font-bold text-[#FF2947] tabular-nums">03. Confirmación</p>
+              <p className="text-sm font-bold text-[#121E6C]">Actualización automática</p>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Al recibir la señal webhook de Bold, tu factura cambia automáticamente a Ya pagada.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Lookup Results Integrated as Bold Payment Checkout */}
+        {searchedCedula && !loading && !errorMsg && (
+          <div>
+            {results.length > 0 && activeDetails ? (
+              <div>
+                {/* Multi-invoice selector bar (only shown when more than 1 invoice exists) */}
+                {results.length > 1 && (
+                  <div className="border-b border-slate-200 bg-white">
+                    <div className="px-5 sm:px-8 py-2.5 bg-slate-50/70 border-b border-slate-200 flex items-center justify-between gap-2 text-xs text-slate-600">
+                      <span className="font-semibold text-[#121E6C] tabular-nums">
+                        {results.length} facturas encontradas para C.C. {searchedCedula}
+                      </span>
+                      <span>Selecciona una factura</span>
+                    </div>
+                    <div className="divide-y divide-slate-200">
+                      {results.map((item) => {
+                        const isSelected = activeDetails.invoice.id === item.id;
+                        const rowWebhook = getInvoiceWebhookState(item);
+                        const rowOverdue =
+                          !rowWebhook.effectiveIsPaid &&
+                          !rowWebhook.isWaitingWebhook &&
+                          item.hasDueDate &&
+                          DATE_REGEX.test(item.dueDate) &&
+                          item.dueDate < todayStamp;
+                        const rowBreakdown = calculateInvoiceBreakdown(
+                          item.amount,
+                          rowWebhook.effectiveIsPaid,
+                          billingSettings,
+                          rowWebhook.effectiveIsPaid
+                            ? rowWebhook.approvedMatch?.amountDisplay
+                            : undefined
+                        );
+
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => setSelectedInvoiceId(item.id)}
+                            aria-pressed={isSelected}
+                            className={`w-full text-left px-5 sm:px-8 py-3.5 transition-colors cursor-pointer flex items-center justify-between gap-4 ${
                               isSelected
-                                ? 'bg-brand text-on-brand'
-                                : 'bg-surface-secondary text-ink-muted'
+                                ? 'bg-[#EEF2FF]/75'
+                                : 'bg-white hover:bg-slate-50'
                             }`}
                           >
-                            <ChevronDown
-                              className={`w-4 h-4 transition-transform duration-200 ${
-                                isSelected ? 'rotate-180' : ''
-                              }`}
-                            />
-                          </span>
-                        </div>
-                      </button>
-
-                      {/* Expanded Invoice Ticket */}
-                      {isSelected && (
-                        <div className="bg-surface-secondary px-3 sm:px-6 py-5 sm:py-8">
-                          <div className="relative max-w-md mx-auto rounded-[24px] sm:rounded-[28px] border border-border-subtle bg-surface shadow-lg overflow-hidden">
-                            <div
-                              aria-hidden="true"
-                              className="pointer-events-none select-none absolute inset-0 z-10 flex items-center justify-center overflow-hidden"
-                            >
-                              <div
-                                className={`-rotate-[22deg] border-4 rounded-2xl px-6 py-1.5 ${
-                                  effectiveIsPaid
-                                    ? 'border-emerald-600/20'
-                                    : isWaitingWebhook
-                                      ? 'border-sky-600/20'
-                                      : 'border-red-600/20'
+                            <div className="min-w-0">
+                              <p
+                                className={`text-sm font-bold truncate ${
+                                  isSelected ? 'text-[#121E6C]' : 'text-slate-900'
                                 }`}
                               >
+                                {item.concept || `Factura N.º ${item.reference}`}
+                              </p>
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs mt-0.5">
                                 <span
-                                  className={`block text-3xl sm:text-4xl font-black uppercase tracking-[0.22em] whitespace-nowrap ${
-                                    effectiveIsPaid
-                                      ? 'text-emerald-600/[0.14]'
-                                      : isWaitingWebhook
-                                        ? 'text-sky-600/[0.14]'
-                                        : 'text-red-600/[0.14]'
-                                  }`}
-                                >
-                                  {effectiveIsPaid
-                                    ? 'YA PAGADA'
-                                    : isWaitingWebhook
-                                      ? 'EN ESPERA'
-                                      : 'NO PAGO'}
-                                </span>
-                              </div>
-                            </div>
-
-                            <div aria-hidden="true" className="h-1.5 w-full bg-brand-gradient" />
-
-                            {/* Ticket Header */}
-                            <div className="px-6 pt-6 pb-5 text-center space-y-1">
-                              <img
-                                src={logoUrl}
-                                alt="La Fundación ULEP"
-                                className="h-11 w-auto mx-auto object-contain mb-2"
-                              />
-                              <p className="text-base font-extrabold text-ink tracking-tight">
-                                La Fundación ULEP
-                              </p>
-                              <p className="text-xs font-medium text-ink-muted tabular-nums">
-                                NIT {nit}
-                              </p>
-                              <p className="text-xs text-ink-muted">{addressShort}</p>
-                              <p className="text-[11px] text-ink-muted break-words">
-                                Tel. {phoneMain} · {emailAdmin}
-                              </p>
-                            </div>
-
-                            <div
-                              aria-hidden="true"
-                              className="relative flex items-center my-0.5"
-                            >
-                              <span className="w-6 h-6 rounded-full bg-surface-secondary border border-border-subtle -ml-[13px] shrink-0" />
-                              <div className="flex-1 border-t-2 border-dashed border-border-subtle mx-2" />
-                              <span className="w-6 h-6 rounded-full bg-surface-secondary border border-border-subtle -mr-[13px] shrink-0" />
-                            </div>
-
-                            {/* Ticket Identity & Status */}
-                            <div className="px-6 py-4 text-center space-y-1.5">
-                              <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-ink-muted">
-                                Factura de pago
-                              </p>
-                              <p className="text-base font-extrabold text-ink font-mono tabular-nums">
-                                N.º {item.reference}
-                              </p>
-                              <div className="inline-flex items-center justify-center gap-1.5 pt-0.5 text-xs font-bold">
-                                {effectiveIsPaid ? (
-                                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
-                                ) : isWaitingWebhook ? (
-                                  <Clock className="w-4 h-4 text-sky-700 shrink-0" />
-                                ) : isDeniedByWebhook || overdue ? (
-                                  <AlertCircle className="w-4 h-4 text-red-700 shrink-0" />
-                                ) : (
-                                  <Clock className="w-4 h-4 text-amber-700 shrink-0" />
-                                )}
-                                <span
-                                  className={
-                                    effectiveIsPaid
+                                  className={`font-semibold ${
+                                    rowWebhook.effectiveIsPaid
                                       ? 'text-emerald-700'
-                                      : isWaitingWebhook
+                                      : rowWebhook.isWaitingWebhook
                                         ? 'text-sky-700'
-                                        : isDeniedByWebhook || overdue
+                                        : rowWebhook.isDeniedByWebhook || rowOverdue
                                           ? 'text-red-700'
                                           : 'text-amber-700'
-                                  }
+                                  }`}
                                 >
-                                  {effectiveIsPaid
-                                    ? approvedMatch
-                                      ? 'Ya pagada · Aceptada por Bold'
-                                      : 'Ya pagada'
-                                    : isWaitingWebhook
-                                      ? 'Esperando señal webhook de Bold'
-                                      : isDeniedByWebhook
+                                  {rowWebhook.effectiveIsPaid
+                                    ? 'Ya pagada'
+                                    : rowWebhook.isWaitingWebhook
+                                      ? 'Esperando señal de Bold'
+                                      : rowWebhook.isDeniedByWebhook
                                         ? 'Pago negado por Bold'
-                                        : overdue
+                                        : rowOverdue
                                           ? 'En mora'
-                                          : 'Pendiente de pago'}
+                                          : 'Pendiente'}
+                                </span>
+                                <span aria-hidden="true" className="text-slate-400">
+                                  ·
+                                </span>
+                                <span className="text-slate-500 tabular-nums">
+                                  Ref. {item.reference}
                                 </span>
                               </div>
                             </div>
 
-                            {/* Ticket Details */}
-                            <div className="px-4 sm:px-6 py-4 space-y-2.5 text-[13.5px] sm:text-sm border-t border-border-subtle/70">
-                              <div className="flex items-baseline justify-between gap-4">
-                                <span className="text-xs text-ink-muted shrink-0">Fecha y hora</span>
-                                <span className="font-medium text-ink tabular-nums text-right">
-                                  {formatReceiptDateTime(
-                                    effectiveIsPaid
-                                      ? approvedMatch?.transactionDate ||
-                                          item.updatedAt ||
-                                          item.createdAt
-                                      : item.createdAt || item.updatedAt
-                                  )}
+                            <div className="flex items-center gap-3 shrink-0">
+                              {rowBreakdown.totalDisplay && rowBreakdown.totalDisplay !== '—' && (
+                                <span className="text-sm sm:text-base font-extrabold text-[#121E6C] tabular-nums">
+                                  {rowBreakdown.totalDisplay}
                                 </span>
-                              </div>
-
-                              <div className="flex items-baseline justify-between gap-4">
-                                <span className="text-xs text-ink-muted shrink-0">Titular</span>
-                                <span className="font-semibold text-ink tabular-nums text-right">
-                                  C.C. {item.cedula}
-                                </span>
-                              </div>
-
-                              <div className="flex items-baseline justify-between gap-4">
-                                <span className="text-xs text-ink-muted shrink-0">Concepto</span>
-                                <span className="font-semibold text-ink text-right">
-                                  {item.concept || 'Pago institucional'}
-                                </span>
-                              </div>
-
-                              <div className="flex items-baseline justify-between gap-4">
-                                <span className="text-xs text-ink-muted shrink-0">Fecha límite</span>
-                                <span className="font-medium text-ink text-right">
-                                  {item.hasDueDate && item.dueDate
-                                    ? formatSpanishDate(item.dueDate)
-                                    : 'Sin fecha límite'}
-                                </span>
-                              </div>
-
-                              {effectiveIsPaid && approvedMatch && (
-                                <div className="flex items-baseline justify-between gap-4 pt-1">
-                                  <span className="text-xs text-ink-muted shrink-0">
-                                    Señal Bold
-                                  </span>
-                                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 text-right">
-                                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                                    <span>
-                                      Aceptado
-                                      {approvedMatch.paymentMethod
-                                        ? ` · ${approvedMatch.paymentMethod}`
-                                        : ''}
-                                    </span>
-                                  </span>
-                                </div>
                               )}
+                              <span
+                                className={`text-xs font-semibold whitespace-nowrap ${
+                                  isSelected ? 'text-[#FF2947]' : 'text-slate-400'
+                                }`}
+                              >
+                                {isSelected ? 'Activa' : 'Seleccionar'}
+                              </span>
                             </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
-                            <div
-                              aria-hidden="true"
-                              className="relative flex items-center my-0.5"
-                            >
-                              <span className="w-6 h-6 rounded-full bg-surface-secondary border border-border-subtle -ml-[13px] shrink-0" />
-                              <div className="flex-1 border-t-2 border-dashed border-border-subtle mx-2" />
-                              <span className="w-6 h-6 rounded-full bg-surface-secondary border border-border-subtle -mr-[13px] shrink-0" />
-                            </div>
+                {/* Active Invoice Two-Column Bold Checkout Panel */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 bg-white">
+                  {/* Left: Clean Invoice Summary */}
+                  <div className="lg:col-span-7 p-5 sm:p-8 flex flex-col justify-between gap-6">
+                    <div className="space-y-4">
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 tabular-nums">
+                          <span className="font-mono font-semibold text-slate-700">
+                            Factura N.º {activeDetails.invoice.reference}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>C.C. {activeDetails.invoice.cedula}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {activeDetails.invoice.hasDueDate && activeDetails.invoice.dueDate
+                              ? `Vence ${formatSpanishDate(activeDetails.invoice.dueDate)}`
+                              : 'Sin fecha límite'}
+                          </span>
+                        </div>
 
-                            {/* Total Amount */}
-                            <div className="px-4 sm:px-6 py-4 space-y-2.5">
-                              {!effectiveIsPaid && breakdown.hasChargesApplied && (
-                                <div className="space-y-1.5 pb-2.5 border-b border-dashed border-border-subtle text-xs">
-                                  <div className="flex items-baseline justify-between gap-4 text-ink-muted">
-                                    <span>Subtotal</span>
-                                    <span className="font-medium text-ink tabular-nums">
-                                      {breakdown.baseDisplay}
-                                    </span>
-                                  </div>
-                                  {breakdown.taxCop > 0 && (
-                                    <div className="flex items-baseline justify-between gap-4 text-ink-muted">
-                                      <span>
-                                        {billingSettings.taxLabel || 'Impuesto'}
-                                        {billingSettings.taxPercent > 0
-                                          ? ` (${billingSettings.taxPercent}%)`
-                                          : ''}
-                                      </span>
-                                      <span className="font-medium text-ink tabular-nums">
-                                        {breakdown.taxDisplay}
-                                      </span>
-                                    </div>
-                                  )}
-                                  {breakdown.boldFeeCop > 0 && (
-                                    <div className="flex items-baseline justify-between gap-4 text-ink-muted">
-                                      <span>
-                                        Cobro Bold
-                                        {billingSettings.boldPercent > 0
-                                          ? ` (${billingSettings.boldPercent}%)`
-                                          : ''}
-                                      </span>
-                                      <span className="font-medium text-ink tabular-nums">
-                                        {breakdown.boldFeeDisplay}
-                                      </span>
-                                    </div>
-                                  )}
-                                </div>
-                              )}
+                        <h3 className="text-xl sm:text-2xl font-extrabold text-[#121E6C] tracking-tight text-balance">
+                          {activeDetails.invoice.concept ||
+                            `Factura N.º ${activeDetails.invoice.reference}`}
+                        </h3>
 
-                              <div className="flex items-baseline justify-between gap-4">
-                                <span className="text-xs font-bold uppercase tracking-wider text-ink-muted">
-                                  {effectiveIsPaid ? 'Total pagado' : 'Valor a pagar en Bold'}
-                                </span>
-                                <span className="text-2xl font-extrabold text-brand tabular-nums">
-                                  {breakdown.totalDisplay}
-                                </span>
+                        <div className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold pt-0.5">
+                          {activeDetails.effectiveIsPaid ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                          ) : activeDetails.isWaitingWebhook ? (
+                            <Clock className="w-4 h-4 text-sky-700 shrink-0" />
+                          ) : activeDetails.isDeniedByWebhook || activeDetails.overdue ? (
+                            <AlertCircle className="w-4 h-4 text-red-700 shrink-0" />
+                          ) : (
+                            <Clock className="w-4 h-4 text-amber-700 shrink-0" />
+                          )}
+                          <span
+                            className={
+                              activeDetails.effectiveIsPaid
+                                ? 'text-emerald-700'
+                                : activeDetails.isWaitingWebhook
+                                  ? 'text-sky-700'
+                                  : activeDetails.isDeniedByWebhook || activeDetails.overdue
+                                    ? 'text-red-700'
+                                    : 'text-amber-700'
+                            }
+                          >
+                            {activeDetails.effectiveIsPaid
+                              ? activeDetails.approvedMatch
+                                ? 'Ya pagada · Confirmada por Bold'
+                                : 'Ya pagada'
+                              : activeDetails.isWaitingWebhook
+                                ? 'Esperando señal webhook de Bold'
+                                : activeDetails.isDeniedByWebhook
+                                  ? 'Pago negado por Bold'
+                                  : activeDetails.overdue
+                                    ? 'En mora'
+                                    : 'Pendiente de pago'}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Hairline-Divided Breakdown Table */}
+                      <dl className="divide-y divide-slate-100 border-t border-slate-200 text-xs sm:text-sm">
+                        <div className="py-2.5 flex items-baseline justify-between gap-4">
+                          <dt className="text-slate-500">Entidad</dt>
+                          <dd className="font-semibold text-slate-900 text-right">
+                            La Fundación ULEP
+                          </dd>
+                        </div>
+                        <div className="py-2.5 flex items-baseline justify-between gap-4">
+                          <dt className="text-slate-500">
+                            {activeDetails.effectiveIsPaid
+                              ? 'Fecha de confirmación'
+                              : 'Fecha de registro'}
+                          </dt>
+                          <dd className="font-medium text-slate-800 tabular-nums text-right">
+                            {formatReceiptDateTime(
+                              activeDetails.effectiveIsPaid
+                                ? activeDetails.approvedMatch?.transactionDate ||
+                                    activeDetails.invoice.updatedAt ||
+                                    activeDetails.invoice.createdAt
+                                : activeDetails.invoice.createdAt || activeDetails.invoice.updatedAt
+                            )}
+                          </dd>
+                        </div>
+
+                        {!activeDetails.effectiveIsPaid &&
+                          activeDetails.breakdown.hasChargesApplied && (
+                            <>
+                              <div className="py-2.5 flex items-baseline justify-between gap-4">
+                                <dt className="text-slate-500">Subtotal factura</dt>
+                                <dd className="font-medium text-slate-800 tabular-nums text-right">
+                                  {activeDetails.breakdown.baseDisplay}
+                                </dd>
                               </div>
-
-                              <div className="pt-2 flex flex-col items-center gap-1.5">
-                                <div
-                                  aria-hidden="true"
-                                  className="flex items-stretch justify-center gap-[2px] h-9 w-full max-w-[240px] opacity-75 overflow-hidden"
-                                >
-                                  {barcodeBars.map((widthClass, idx) => (
-                                    <span
-                                      key={idx}
-                                      className={`bg-ink rounded-[1px] shrink-0 ${widthClass}`}
-                                    />
-                                  ))}
-                                </div>
-                                <span className="text-[10px] font-mono tracking-[0.22em] text-ink-muted tabular-nums">
-                                  {item.reference}
-                                </span>
-                              </div>
-                            </div>
-
-                            {/* Actions & Webhook Status */}
-                            <div className="relative z-20 px-4 sm:px-6 py-4 bg-surface-secondary/50 border-t border-dashed border-border-subtle space-y-3">
-                              {effectiveIsPaid && (
-                                <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-center space-y-0.5 text-xs text-emerald-900">
-                                  <p className="font-bold text-emerald-800 inline-flex items-center justify-center gap-1.5">
-                                    <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-700" />
-                                    <span>Factura ya pagada</span>
-                                  </p>
-                                  {approvedMatch && (
-                                    <p className="text-emerald-800/90">
-                                      Confirmada por señal webhook de Bold
-                                      {approvedMatch.paymentMethod
-                                        ? ` (${approvedMatch.paymentMethod})`
-                                        : ''}
-                                      .
-                                    </p>
-                                  )}
+                              {activeDetails.breakdown.taxCop > 0 && (
+                                <div className="py-2.5 flex items-baseline justify-between gap-4">
+                                  <dt className="text-slate-500">
+                                    {billingSettings.taxLabel || 'Impuesto'}
+                                    {billingSettings.taxPercent > 0
+                                      ? ` (${billingSettings.taxPercent}%)`
+                                      : ''}
+                                  </dt>
+                                  <dd className="font-medium text-slate-800 tabular-nums text-right">
+                                    {activeDetails.breakdown.taxDisplay}
+                                  </dd>
                                 </div>
                               )}
-
-                              {isWaitingWebhook && (
-                                <div className="rounded-2xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-center space-y-1 text-xs text-sky-900">
-                                  <p className="font-bold text-sky-800">
-                                    Esperando señal webhook de Bold
-                                  </p>
-                                  <p>
-                                    Cuando Bold confirme el pago, esta factura cambiará
-                                    automáticamente a Ya pagada; si fue rechazado, podrás intentar
-                                    nuevamente.
-                                  </p>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setDismissedPendingByInvoice((prev) => ({
-                                        ...prev,
-                                        [item.id]: Date.now(),
-                                      }));
-                                      setActiveWaitingIds((prev) => {
-                                        const next = { ...prev };
-                                        delete next[item.id];
-                                        return next;
-                                      });
-                                      setBoldReturnNotice(null);
-                                    }}
-                                    className="inline-block pt-0.5 text-[11px] font-semibold text-sky-700 hover:text-sky-900 underline underline-offset-2 cursor-pointer"
-                                  >
-                                    ¿Cerraste Bold sin pagar? Volver a intentar
-                                  </button>
+                              {activeDetails.breakdown.boldFeeCop > 0 && (
+                                <div className="py-2.5 flex items-baseline justify-between gap-4">
+                                  <dt className="text-slate-500">
+                                    Cobro Bold
+                                    {billingSettings.boldPercent > 0
+                                      ? ` (${billingSettings.boldPercent}%)`
+                                      : ''}
+                                  </dt>
+                                  <dd className="font-medium text-slate-800 tabular-nums text-right">
+                                    {activeDetails.breakdown.boldFeeDisplay}
+                                  </dd>
                                 </div>
                               )}
+                            </>
+                          )}
 
-                              {isDeniedByWebhook && (
-                                <div className="rounded-2xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-center space-y-0.5 text-xs text-red-900">
-                                  <p className="font-bold text-red-800">
-                                    Pago negado o rechazado por Bold
-                                  </p>
-                                  <p>
-                                    La factura sigue pendiente. Puedes intentar el pago nuevamente.
-                                  </p>
-                                </div>
-                              )}
-
-                              <div className="flex flex-wrap items-center justify-center gap-2.5">
-                                {!effectiveIsPaid && !isWaitingWebhook && (
-                                  <BoldPayButton
-                                    invoice={effectiveInvoice}
-                                    amountCop={breakdown.totalCop}
-                                    onCheckoutStarted={handleBoldCheckoutStarted}
-                                    onError={(message) =>
-                                      setPayErrorByInvoice((prev) => ({
-                                        ...prev,
-                                        [item.id]: message,
-                                      }))
-                                    }
-                                    onClearError={() =>
-                                      setPayErrorByInvoice((prev) => {
-                                        if (!prev[item.id]) return prev;
-                                        const next = { ...prev };
-                                        delete next[item.id];
-                                        return next;
-                                      })
-                                    }
-                                  />
-                                )}
-
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    void handleDownloadInvoice(effectiveInvoice, effectiveIsPaid)
-                                  }
-                                  disabled={isDownloading}
-                                  aria-label="Descargar factura en PDF"
-                                  title="Descargar factura en PDF"
-                                  className="inline-flex items-center justify-center gap-2 min-h-[40px] px-4 py-2 rounded-full bg-brand hover:bg-brand-hover disabled:opacity-60 text-on-brand text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                                >
-                                  <Download
-                                    className={`w-4 h-4 text-on-brand ${
-                                      isDownloading ? 'animate-pulse' : ''
-                                    }`}
-                                  />
-                                  <span>{isDownloading ? 'Generando...' : 'Descargar PDF'}</span>
-                                </button>
-                              </div>
-
-                              {payError && (
-                                <p
-                                  role="alert"
-                                  className="rounded-2xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800 flex items-start gap-2"
-                                >
-                                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
-                                  <span>{payError}</span>
-                                </p>
-                              )}
-                            </div>
+                        {activeDetails.effectiveIsPaid && activeDetails.approvedMatch && (
+                          <div className="py-2.5 flex items-baseline justify-between gap-4">
+                            <dt className="text-slate-500">Señal Bold</dt>
+                            <dd className="font-semibold text-emerald-700 text-right">
+                              Aprobada
+                              {activeDetails.approvedMatch.paymentMethod
+                                ? ` · ${activeDetails.approvedMatch.paymentMethod}`
+                                : ''}
+                            </dd>
                           </div>
+                        )}
+                      </dl>
+                    </div>
+
+                    <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
+                      <span className="truncate">
+                        {addressShort} · Tel. {phoneMain}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleDownloadInvoice(
+                            activeDetails.effectiveInvoice,
+                            activeDetails.effectiveIsPaid
+                          )
+                        }
+                        disabled={activeDetails.isDownloading}
+                        className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:border-[#121E6C] hover:text-[#121E6C] disabled:opacity-60 text-slate-700 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Download className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          {activeDetails.isDownloading ? 'Generando PDF...' : 'Descargar PDF'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Right: Integrated Bold Payment Action Column */}
+                  <div className="lg:col-span-5 p-5 sm:p-8 bg-[#FAFBFD] flex flex-col justify-between gap-6">
+                    <div className="space-y-1">
+                      <p className="text-xs font-semibold text-slate-500">
+                        {activeDetails.effectiveIsPaid
+                          ? 'Total pagado'
+                          : 'Valor exacto a pagar en Bold'}
+                      </p>
+                      <div className="flex items-baseline gap-2">
+                        <span className="text-3xl sm:text-4xl font-extrabold text-[#121E6C] tracking-tight tabular-nums">
+                          {activeDetails.breakdown.totalDisplay}
+                        </span>
+                        <span className="text-xs font-bold text-slate-500">COP</span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-3.5">
+                      {activeDetails.effectiveIsPaid && (
+                        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 space-y-1.5 text-xs sm:text-sm text-emerald-900">
+                          <p className="font-bold text-emerald-800 flex items-center gap-2">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                            <span>Factura ya pagada</span>
+                          </p>
+                          <p className="text-xs text-emerald-800/90 leading-relaxed">
+                            {activeDetails.approvedMatch
+                              ? `Pago aprobado y confirmado automáticamente por señal webhook de Bold${
+                                  activeDetails.approvedMatch.paymentMethod
+                                    ? ` (${activeDetails.approvedMatch.paymentMethod})`
+                                    : ''
+                                }.`
+                              : 'Esta factura se encuentra registrada como pagada.'}
+                          </p>
                         </div>
                       )}
+
+                      {activeDetails.isWaitingWebhook && (
+                        <div className="rounded-xl border border-sky-200 bg-sky-50 p-4 space-y-2 text-xs text-sky-900">
+                          <p className="font-bold text-sky-900 flex items-center gap-2 text-sm">
+                            <Loader2 className="w-4 h-4 text-sky-700 animate-spin shrink-0" />
+                            <span>Esperando señal de Bold</span>
+                          </p>
+                          <p className="leading-relaxed text-sky-800">
+                            Cuando Bold confirme el pago por webhook, esta factura pasará
+                            automáticamente a Ya pagada; si fue rechazado, podrás intentar de nuevo.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDismissedPendingByInvoice((prev) => ({
+                                ...prev,
+                                [activeDetails.invoice.id]: Date.now(),
+                              }));
+                              setActiveWaitingIds((prev) => {
+                                const next = { ...prev };
+                                delete next[activeDetails.invoice.id];
+                                return next;
+                              });
+                              setBoldReturnNotice(null);
+                            }}
+                            className="inline-block pt-1 text-xs font-semibold text-sky-800 hover:text-sky-950 underline underline-offset-2 cursor-pointer"
+                          >
+                            ¿Cerraste Bold sin pagar? Volver a intentar
+                          </button>
+                        </div>
+                      )}
+
+                      {activeDetails.isDeniedByWebhook && (
+                        <div className="rounded-xl border border-red-200 bg-red-50 p-3.5 space-y-0.5 text-xs text-red-900">
+                          <p className="font-bold text-red-800 flex items-center gap-1.5">
+                            <AlertCircle className="w-4 h-4 text-red-700 shrink-0" />
+                            <span>Pago negado por Bold</span>
+                          </p>
+                          <p className="text-red-800/90">
+                            La factura continúa pendiente. Puedes intentar el pago nuevamente.
+                          </p>
+                        </div>
+                      )}
+
+                      {!activeDetails.effectiveIsPaid && !activeDetails.isWaitingWebhook && (
+                        <div className="space-y-3">
+                          <BoldPayButton
+                            invoice={activeDetails.effectiveInvoice}
+                            amountCop={activeDetails.breakdown.totalCop}
+                            fullWidth
+                            onCheckoutStarted={handleBoldCheckoutStarted}
+                            onError={(message) =>
+                              setPayErrorByInvoice((prev) => ({
+                                ...prev,
+                                [activeDetails.invoice.id]: message,
+                              }))
+                            }
+                            onClearError={() =>
+                              setPayErrorByInvoice((prev) => {
+                                if (!prev[activeDetails.invoice.id]) return prev;
+                                const next = { ...prev };
+                                delete next[activeDetails.invoice.id];
+                                return next;
+                              })
+                            }
+                          />
+
+                          <p className="text-xs text-slate-500 leading-relaxed">
+                            Se abrirá el botón de pagos oficial de Bold con el valor exacto ya
+                            cargado.
+                          </p>
+                        </div>
+                      )}
+
+                      {activeDetails.payError && (
+                        <p
+                          role="alert"
+                          className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800 flex items-start gap-2"
+                        >
+                          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                          <span>{activeDetails.payError}</span>
+                        </p>
+                      )}
                     </div>
-                  );
-                })}
+
+                    <div className="pt-3 border-t border-slate-200 text-[11px] text-slate-500">
+                      Medios habilitados: PSE · Tarjetas · Nequi · Botón Bancolombia
+                    </div>
+                  </div>
+                </div>
               </div>
-            </div>
-          ) : (
-            <div className="rounded-[28px] border border-border-subtle bg-surface-secondary p-6 text-center space-y-2">
-              <p className="text-sm font-bold text-ink">
-                No se encontraron facturas registradas para la cédula {searchedCedula}.
-              </p>
-              <p className="text-xs text-ink-muted">
-                Si consideras que debes tener un registro activo, comunícate con nuestra área
-                administrativa al teléfono {phoneMain} o al correo {emailAdmin}.
-              </p>
-            </div>
-          )}
+            ) : (
+              <div className="px-5 sm:px-8 py-10 text-center space-y-2 bg-white">
+                <p className="text-sm sm:text-base font-bold text-[#121E6C]">
+                  No se encontraron facturas registradas para la cédula {searchedCedula}.
+                </p>
+                <p className="text-xs sm:text-sm text-slate-600 max-w-lg mx-auto">
+                  Si consideras que debes tener un registro activo, comunícate con nuestra área
+                  administrativa al teléfono {phoneMain} o al correo {emailAdmin}.
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Unified Bold Trust Footer */}
+        <div className="px-5 sm:px-8 py-3.5 bg-[#F8FAFC] border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
+            <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span>Procesado con Botón de Pagos Bold · Confirmación por webhook</span>
+          </span>
+          <span>PSE · Visa · Mastercard · Amex · Nequi · Bancolombia</span>
         </div>
-      )}
+      </div>
     </div>
   );
 }
