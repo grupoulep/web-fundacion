@@ -536,12 +536,26 @@ async function probeBoldIdentityKey(
   }
 }
 
-async function resolveBoldCredentials(forceRefresh = false): Promise<ResolvedBoldCredentials> {
+function readRawBoldEnvVars() {
   const rawApiKey = normalizeBoldSecretValue(
-    process.env.BOLD_API_KEY || process.env.VITE_BOLD_API_KEY
+    process.env.BOLD_API_KEY ||
+      process.env.BOLD_IDENTITY_KEY ||
+      process.env.BOLD_PUBLIC_API_KEY ||
+      process.env.BOLD_PUBLIC_KEY ||
+      process.env.VITE_BOLD_API_KEY
   );
-  const rawSecretKey = normalizeBoldSecretValue(process.env.BOLD_SECRET_KEY);
+  const rawSecretKey = normalizeBoldSecretValue(
+    process.env.BOLD_SECRET_KEY || process.env.BOLD_INTEGRITY_KEY || process.env.BOLD_SECRET
+  );
   const rawWebhookSecret = normalizeBoldSecretValue(process.env.BOLD_WEBHOOK_SECRET);
+  return { rawApiKey, rawSecretKey, rawWebhookSecret };
+}
+
+async function resolveBoldCredentials(
+  forceRefresh = false,
+  skipExternalProbe = false
+): Promise<ResolvedBoldCredentials> {
+  const { rawApiKey, rawSecretKey, rawWebhookSecret } = readRawBoldEnvVars();
   const keyLengths = {
     apiKey: rawApiKey.length,
     secretKey: rawSecretKey.length,
@@ -580,6 +594,12 @@ async function resolveBoldCredentials(forceRefresh = false): Promise<ResolvedBol
 
   if (!rawApiKey && !rawSecretKey && !effectiveWebhookSecret) {
     resolved.lastError = 'Faltan BOLD_API_KEY y BOLD_SECRET_KEY en el servidor.';
+    return resolved;
+  }
+
+  // Botón de Pagos does not require Bold's API Link permission (which often returns HTTP 403 on
+  // sandbox or Botón-only accounts), so skip external probing when both keys are already set.
+  if (skipExternalProbe && rawApiKey && rawSecretKey && !apiEqualsSecret) {
     return resolved;
   }
 
@@ -1598,11 +1618,10 @@ function setBoldSandboxMode(enabled: boolean): boolean {
 }
 
 function getSyncBoldWebhookSecretCandidates(): string[] {
-  const candidates = [
-    normalizeBoldSecretValue(process.env.BOLD_WEBHOOK_SECRET),
-    normalizeBoldSecretValue(process.env.BOLD_SECRET_KEY),
-    normalizeBoldSecretValue(process.env.BOLD_API_KEY || process.env.VITE_BOLD_API_KEY),
-  ].filter((val) => Boolean(val) && !/^https?:\/\//i.test(val));
+  const { rawApiKey, rawSecretKey, rawWebhookSecret } = readRawBoldEnvVars();
+  const candidates = [rawWebhookSecret, rawSecretKey, rawApiKey].filter(
+    (val) => Boolean(val) && !/^https?:\/\//i.test(val)
+  );
   return Array.from(new Set(candidates));
 }
 
@@ -2099,14 +2118,14 @@ async function startServer() {
       return;
     }
 
-    const creds = await resolveBoldCredentials();
+    const creds = await resolveBoldCredentials(false, true);
     const boldApiKey = creds.apiKey;
     const boldSecretKey = creds.secretKey;
     if (!boldApiKey) {
       res.status(503).json({
         code: 'BOLD_NOT_CONFIGURED',
         error:
-          'El botón de pagos Bold aún no está activado. El administrador debe configurar BOLD_API_KEY y BOLD_SECRET_KEY en las variables de entorno del servidor.',
+          'El botón de pagos Bold aún no está activado en este servidor. Configura BOLD_API_KEY y BOLD_SECRET_KEY en las variables de entorno del servidor donde está desplegada la aplicación.',
       });
       return;
     }
@@ -2419,14 +2438,14 @@ async function startServer() {
       return;
     }
 
-    const creds = await resolveBoldCredentials();
+    const creds = await resolveBoldCredentials(false, true);
     const boldApiKey = creds.apiKey;
     const boldSecretKey = creds.secretKey;
     if (!boldApiKey) {
       res.status(503).json({
         code: 'BOLD_NOT_CONFIGURED',
         error:
-          'El botón de donaciones Bold aún no está activado. El administrador debe configurar BOLD_API_KEY y BOLD_SECRET_KEY en las variables de entorno del servidor.',
+          'El botón de donaciones Bold aún no está activado en este servidor. Configura BOLD_API_KEY y BOLD_SECRET_KEY en las variables de entorno del servidor donde está desplegada la aplicación.',
       });
       return;
     }
