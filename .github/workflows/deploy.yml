@@ -18,6 +18,7 @@ concurrency:
 
 jobs:
   build:
+    environment: production
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -68,6 +69,7 @@ jobs:
         uses: actions/deploy-pages@v4
 
   deploy-supabase:
+    environment: production
     runs-on: ubuntu-latest
     steps:
       - name: Check Supabase deployment configuration
