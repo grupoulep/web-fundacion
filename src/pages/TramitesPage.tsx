@@ -48,6 +48,12 @@ import {
   DEFAULT_BILLING_SETTINGS,
 } from '../utils/billingCalc';
 import { downloadInvoicePdf } from '../utils/invoicePdf';
+import {
+  clearVirtualSearchParams,
+  getCurrentVirtualRoute,
+  subscribeVirtualRoute,
+  updateVirtualHash,
+} from '../security/navigation';
 
 type TramitesPanelId =
   | 'consulta-pagos'
@@ -581,7 +587,8 @@ function PublicConsultaPagosPanel({
 
   // Handle return redirect from Bold (?bold-order-id=ULEP-<cedula>-<refSlug>-<suffix>)
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
+    const virtualSearch = getCurrentVirtualRoute().search || window.location.search;
+    const params = new URLSearchParams(virtualSearch);
     const boldOrderId = (params.get('bold-order-id') || '').trim();
     if (
       params.get('bold_donation') === '1' ||
@@ -599,7 +606,8 @@ function PublicConsultaPagosPanel({
     const resolvedCedula = (params.get('cedula') || parsedOrder?.[1] || '').replace(/\D/g, '');
     const resolvedRef = (params.get('ref') || parsedOrder?.[2] || '').trim();
 
-    window.history.replaceState(null, '', `${window.location.pathname}#consulta-pagos`);
+    clearVirtualSearchParams();
+    updateVirtualHash('consulta-pagos');
 
     if (CEDULA_REGEX.test(resolvedCedula)) {
       setCedulaInput(resolvedCedula);
@@ -1442,7 +1450,13 @@ function PublicPazYSalvoPanel({
 export default function TramitesPage() {
   const media = getMediaData();
   const org = getOrgData();
-  const [activePanel, setActivePanel] = useState<TramitesPanelId>('consulta-pagos');
+  const [activePanel, setActivePanel] = useState<TramitesPanelId>(() => {
+    const initialHash = (getCurrentVirtualRoute().hash || window.location.hash).replace(
+      /^#/,
+      ''
+    ) as TramitesPanelId;
+    return VALID_PANELS.has(initialHash) ? initialHash : 'consulta-pagos';
+  });
   const [adminOpen, setAdminOpen] = useState(false);
   const [donationReturnNotice, setDonationReturnNotice] = useState<DonationReturnStatus | null>(
     null
@@ -1450,15 +1464,23 @@ export default function TramitesPage() {
   const panelContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    const syncFromHash = () => {
-      const hash = window.location.hash.replace(/^#/, '') as TramitesPanelId;
-      if (VALID_PANELS.has(hash)) {
-        setActivePanel(hash);
+    const syncPanel = (rawHash: string) => {
+      const clean = rawHash.replace(/^#/, '') as TramitesPanelId;
+      if (VALID_PANELS.has(clean)) {
+        setActivePanel(clean);
       }
     };
-    syncFromHash();
 
-    const params = new URLSearchParams(window.location.search);
+    const currentRoute = getCurrentVirtualRoute();
+    syncPanel(currentRoute.hash || window.location.hash);
+
+    const unsubscribeRoute = subscribeVirtualRoute((nextRoute) => {
+      if (nextRoute.page === 'tramites' && nextRoute.hash) {
+        syncPanel(nextRoute.hash);
+      }
+    });
+
+    const params = new URLSearchParams(currentRoute.search || window.location.search);
     const boldOrderId = (params.get('bold-order-id') || '').trim().toUpperCase();
     if (params.get('bold_donation') === '1' || boldOrderId.startsWith('DON-ULEP-')) {
       const txStatus = (params.get('bold-tx-status') || '').trim().toLowerCase();
@@ -1484,11 +1506,16 @@ export default function TramitesPage() {
           text: 'Gracias por utilizar el botón de donaciones Bold de La Fundación ULEP.',
         });
       }
-      window.history.replaceState(null, '', `${window.location.pathname}#donaciones`);
+      clearVirtualSearchParams();
+      updateVirtualHash('donaciones');
     }
 
-    window.addEventListener('hashchange', syncFromHash);
-    return () => window.removeEventListener('hashchange', syncFromHash);
+    const handleNativeHashChange = () => syncPanel(window.location.hash);
+    window.addEventListener('hashchange', handleNativeHashChange);
+    return () => {
+      unsubscribeRoute();
+      window.removeEventListener('hashchange', handleNativeHashChange);
+    };
   }, []);
 
   const handleSelectPanel = (
@@ -1497,7 +1524,7 @@ export default function TramitesPage() {
   ) => {
     e.preventDefault();
     setActivePanel(panelId);
-    window.history.replaceState(null, '', `#${panelId}`);
+    updateVirtualHash(panelId);
   };
 
   const serviceTabs: {

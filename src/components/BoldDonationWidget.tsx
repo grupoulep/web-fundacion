@@ -208,7 +208,7 @@ export default function BoldDonationWidget({
           : `Donación voluntaria La Fundación ULEP${amountHint}`.slice(0, 100);
         const redirectionUrl =
           window.location.protocol === 'https:'
-            ? `${window.location.origin}/tramites.html`
+            ? `${window.location.origin}/`
             : undefined;
 
         try {

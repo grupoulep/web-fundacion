@@ -152,7 +152,7 @@ Deno.serve(async (req: Request) => {
   const redirectionOrigin = allowedOrigin.startsWith('https://')
     ? allowedOrigin
     : 'https://fundacionulep.fun';
-  const redirectionUrl = `${redirectionOrigin}/tramites.html`;
+  const redirectionUrl = `${redirectionOrigin}/`;
 
   if (mode === 'donation') {
     const rawDonationAmount =

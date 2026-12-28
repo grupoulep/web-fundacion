@@ -2232,7 +2232,7 @@ async function startServer() {
     // Pure HTTPS URL without query params or hash fragments (Bold appends ?bold-order-id=...&bold-tx-status=...)
     const publicOrigin = resolvePublicOrigin(req);
     const redirectionUrl = publicOrigin.startsWith('https://')
-      ? `${publicOrigin}/tramites.html`
+      ? `${publicOrigin}/`
       : '';
 
     const sessionPayload = {
@@ -2328,7 +2328,7 @@ async function startServer() {
 
     const publicOrigin = resolvePublicOrigin(req);
     const callbackUrl = publicOrigin.startsWith('https://')
-      ? `${publicOrigin}/tramites.html`
+      ? `${publicOrigin}/`
       : '';
 
     // Official Bold POST /online/link/v1 schema (no top-level `reference` property)
@@ -2540,7 +2540,7 @@ async function startServer() {
     // Pure HTTPS URL without query params or hash fragments (Bold appends ?bold-order-id=...&bold-tx-status=...)
     const publicOrigin = resolvePublicOrigin(req);
     const redirectionUrl = publicOrigin.startsWith('https://')
-      ? `${publicOrigin}/tramites.html`
+      ? `${publicOrigin}/`
       : '';
 
     try {
@@ -2631,7 +2631,7 @@ async function startServer() {
 
     const publicOrigin = resolvePublicOrigin(req);
     const callbackUrl = publicOrigin.startsWith('https://')
-      ? `${publicOrigin}/tramites.html`
+      ? `${publicOrigin}/`
       : '';
 
     // Official Bold POST /online/link/v1 schema (no top-level `reference` property)

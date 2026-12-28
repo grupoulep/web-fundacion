@@ -18,6 +18,7 @@ import { withBase } from '../security/paths';
 import { isValidEmail, isValidPhone } from '../security/security';
 import { createEmpresaSubmissionInFirestore } from '../security/firestoreForms';
 import { getEmpresaData, getOrgData } from '../security/vault';
+import { getCurrentVirtualRoute } from '../security/navigation';
 
 const benefitIconMap: Record<string, React.ComponentType<{ className?: string }>> = {
   grad: GraduationCap,
@@ -30,7 +31,8 @@ const benefitIconMap: Record<string, React.ComponentType<{ className?: string }>
 
 function getInitialRequestType(requestTypes: string[]): string {
   if (typeof window === 'undefined') return requestTypes[0];
-  const param = new URLSearchParams(window.location.search).get('tipo');
+  const virtualSearch = getCurrentVirtualRoute().search || window.location.search;
+  const param = new URLSearchParams(virtualSearch).get('tipo');
   if (param && requestTypes.includes(param)) {
     return param;
   }
