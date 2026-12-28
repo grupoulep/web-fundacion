@@ -9,6 +9,8 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { getBillingSettingsFromFirestore } from '../security/firestoreTramites';
+import { getBillingSettingsFromSupabase } from '../security/supabaseTramites';
+import { isSupabaseConfigured } from '../lib/supabase';
 import { sanitizeBoldPublicApiKey } from '../utils/billingCalc';
 import { resolveApiUrl, resolveSupabaseEdgeFunction } from '../lib/apiUrl';
 
@@ -190,7 +192,9 @@ export default function BoldDonationWidget({
       const tryOpenPublicDonationCheckout = async (): Promise<boolean> => {
         let publicApiKey = sanitizeBoldPublicApiKey(import.meta.env.VITE_BOLD_API_KEY);
         if (!publicApiKey) {
-          const settings = await getBillingSettingsFromFirestore().catch(() => null);
+          const settings = isSupabaseConfigured
+            ? await getBillingSettingsFromSupabase().catch(() => null)
+            : await getBillingSettingsFromFirestore().catch(() => null);
           publicApiKey = sanitizeBoldPublicApiKey(settings?.boldPublicApiKey);
         }
 

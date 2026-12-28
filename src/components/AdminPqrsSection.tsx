@@ -276,8 +276,8 @@ export default function AdminPqrsSection({
       {/* PQRS List */}
       {!isFirebaseAdmin ? (
         <div className="rounded-xl border border-border-subtle bg-surface-secondary py-10 px-4 text-center text-sm text-ink-muted">
-          Conecta tu cuenta Google autorizada en la parte superior para visualizar y gestionar las
-          PQRS registradas.
+          Conecta tu cuenta administradora autorizada en la parte superior para visualizar y gestionar
+          las PQRS registradas.
         </div>
       ) : loading ? (
         <div className="rounded-xl border border-border-subtle bg-surface-secondary py-10 px-4 text-center text-sm text-ink-muted">

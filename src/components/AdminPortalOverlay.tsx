@@ -28,10 +28,33 @@ import {
   supabaseProjectUrl,
 } from '../lib/supabase';
 import {
+  createPaymentInSupabase,
+  createPazYSalvoInSupabase,
+  deletePaymentInSupabase,
+  deletePazYSalvoInSupabase,
   listAdminBoldPaymentsFromSupabase,
   markBoldPaymentSyncedInSupabase,
+  saveBillingSettingsInSupabase,
   subscribeAdminBoldPaymentsSupabase,
+  subscribeAdminPaymentsSupabase,
+  subscribeAdminPazYSalvosSupabase,
+  subscribeBillingSettingsSupabase,
+  togglePaymentPaidInSupabase,
+  updatePaymentInSupabase,
+  updatePazYSalvoInSupabase,
 } from '../security/supabaseTramites';
+import {
+  deleteEmpresaSubmissionInSupabase,
+  deletePqrsSubmissionInSupabase,
+  subscribeAdminEmpresaSubmissionsSupabase,
+  subscribeAdminPqrsSubmissionsSupabase,
+  updatePqrsStatusInSupabase,
+} from '../security/supabaseForms';
+import {
+  appendSupabaseAuditLog,
+  fetchSupabaseAuditLogsOnce,
+  subscribeSupabaseAuditLogs,
+} from '../security/supabaseAudit';
 import type { User as SupabaseUser } from '@supabase/supabase-js';
 import {
   auth,
@@ -601,7 +624,7 @@ export default function AdminPortalOverlay({
       try {
         const resolvedContext =
           event.context ?? (token ? await fetchServerAuditContext(token) : {});
-        await appendFirestoreAuditLog({
+        const payload = {
           action: event.action,
           module: event.module,
           targetKey: event.targetKey,
@@ -609,7 +632,12 @@ export default function AdminPortalOverlay({
           details: event.details,
           requestMethod: event.requestMethod,
           context: resolvedContext,
-        });
+        };
+        if (isSupabaseConfigured) {
+          await appendSupabaseAuditLog(payload);
+        } else {
+          await appendFirestoreAuditLog(payload);
+        }
       } catch (err) {
         console.error('No se pudo registrar el evento de auditoría:', err);
       }
@@ -625,7 +653,9 @@ export default function AdminPortalOverlay({
     setLoadingAudit(true);
     setAuditError('');
     try {
-      const items = await fetchFirestoreAuditLogsOnce();
+      const items = isSupabaseConfigured
+        ? await fetchSupabaseAuditLogsOnce()
+        : await fetchFirestoreAuditLogsOnce();
       setAuditLogs(items);
     } catch {
       setAuditError('No se pudieron actualizar los registros de auditoría.');
@@ -702,7 +732,11 @@ export default function AdminPortalOverlay({
         }
 
         if (matchedInvoice && !matchedInvoice.isPaid && isFirebaseAdmin) {
-          await togglePaymentPaidInFirestore(matchedInvoice, true);
+          if (isSupabaseConfigured) {
+            await togglePaymentPaidInSupabase(matchedInvoice, true);
+          } else {
+            await togglePaymentPaidInFirestore(matchedInvoice, true);
+          }
           onDataChanged?.();
           void recordFirestoreAuditEvent(authToken, {
             action: 'CAMBIAR_ESTADO',
@@ -851,7 +885,10 @@ export default function AdminPortalOverlay({
       );
       if (!active || !data) return;
       setAuthConfigured(data.configured);
-      if (authToken && !data.authenticated && !isFirebaseAdminUser(auth.currentUser)) {
+      const hasClientAdmin = isSupabaseConfigured
+        ? isSupabaseAdminUser(supabaseUser)
+        : isFirebaseAdminUser(auth.currentUser);
+      if (authToken && !data.authenticated && !hasClientAdmin) {
         setAuthToken(null);
       }
     };
@@ -859,7 +896,7 @@ export default function AdminPortalOverlay({
     return () => {
       active = false;
     };
-  }, [isOpen, authToken, buildAuditHeaders]);
+  }, [isOpen, authToken, buildAuditHeaders, supabaseUser]);
 
   // Real-time listeners for all admin collections (Supabase or Firestore)
   useEffect(() => {
@@ -883,7 +920,26 @@ export default function AdminPortalOverlay({
     setPqrsError('');
     setEmpresaError('');
 
-    const unsubPayments = subscribeAdminPayments(
+    const subscribePaymentsFn = isSupabaseConfigured
+      ? subscribeAdminPaymentsSupabase
+      : subscribeAdminPayments;
+    const subscribePazFn = isSupabaseConfigured
+      ? subscribeAdminPazYSalvosSupabase
+      : subscribeAdminPazYSalvos;
+    const subscribeAuditFn = isSupabaseConfigured
+      ? subscribeSupabaseAuditLogs
+      : subscribeFirestoreAuditLogs;
+    const subscribePqrsFn = isSupabaseConfigured
+      ? subscribeAdminPqrsSubmissionsSupabase
+      : subscribeAdminPqrsSubmissions;
+    const subscribeEmpresaFn = isSupabaseConfigured
+      ? subscribeAdminEmpresaSubmissionsSupabase
+      : subscribeAdminEmpresaSubmissions;
+    const subscribeBillingFn = isSupabaseConfigured
+      ? subscribeBillingSettingsSupabase
+      : subscribeBillingSettings;
+
+    const unsubPayments = subscribePaymentsFn(
       (items) => {
         setPayments(items);
         setLoadingPayments(false);
@@ -894,7 +950,7 @@ export default function AdminPortalOverlay({
       }
     );
 
-    const unsubPaz = subscribeAdminPazYSalvos(
+    const unsubPaz = subscribePazFn(
       (items) => {
         setPazYSalvos(items);
         setLoadingPaz(false);
@@ -905,20 +961,22 @@ export default function AdminPortalOverlay({
       }
     );
 
-    const unsubAudit = subscribeFirestoreAuditLogs(
+    const unsubAudit = subscribeAuditFn(
       (items) => {
         setAuditLogs(items);
         setLoadingAudit(false);
       },
       () => {
         setAuditError(
-          'No se pudo leer el historial de auditoría en Firestore. Verifica que tu cuenta Google administradora esté activa.'
+          isSupabaseConfigured
+            ? 'No se pudo leer el historial de auditoría en Supabase. Verifica tu sesión administradora.'
+            : 'No se pudo leer el historial de auditoría en Firestore. Verifica que tu cuenta Google administradora esté activa.'
         );
         setLoadingAudit(false);
       }
     );
 
-    const unsubPqrs = subscribeAdminPqrsSubmissions(
+    const unsubPqrs = subscribePqrsFn(
       (items) => {
         setPqrsSubmissions(items);
         setLoadingPqrs(false);
@@ -929,7 +987,7 @@ export default function AdminPortalOverlay({
       }
     );
 
-    const unsubEmpresa = subscribeAdminEmpresaSubmissions(
+    const unsubEmpresa = subscribeEmpresaFn(
       (items) => {
         setEmpresaSubmissions(items);
         setLoadingEmpresa(false);
@@ -940,7 +998,7 @@ export default function AdminPortalOverlay({
       }
     );
 
-    const unsubBilling = subscribeBillingSettings((settings) => {
+    const unsubBilling = subscribeBillingFn((settings) => {
       setBillingSettings(settings);
     });
 
@@ -1035,7 +1093,7 @@ export default function AdminPortalOverlay({
         setAuthToken(data.session.access_token);
         setUsername('');
         setPassword('');
-        void appendFirestoreAuditLog({
+        void appendSupabaseAuditLog({
           action: 'INICIO_SESION',
           module: 'ACCESO',
           targetKey: data.user.email || 'Panel administrativo',
@@ -1144,6 +1202,25 @@ export default function AdminPortalOverlay({
     setAuditError('');
     setConnectingFirestoreGoogle(true);
     try {
+      if (isSupabaseConfigured) {
+        const client = getSupabaseClient();
+        if (!client) {
+          setAuditError('Supabase no está disponible en este momento.');
+          return;
+        }
+        const { error } = await client.auth.signInWithOAuth({
+          provider: 'google',
+          options: {
+            redirectTo: window.location.href,
+            queryParams: { prompt: 'select_account' },
+          },
+        });
+        if (error) {
+          setAuditError(error.message || 'No se pudo conectar la cuenta Google con Supabase.');
+        }
+        return;
+      }
+
       const result = await signInWithPopup(auth, googleProvider);
       if (!isFirebaseAdminUser(result.user)) {
         await signOut(auth);
@@ -1192,14 +1269,17 @@ export default function AdminPortalOverlay({
 
   const handleLogout = async () => {
     if (authToken) {
-      if (isFirebaseAdminUser(auth.currentUser)) {
+      const canAuditLogout = isSupabaseConfigured
+        ? isSupabaseAdminUser(supabaseUser)
+        : isFirebaseAdminUser(auth.currentUser);
+      if (canAuditLogout) {
         await recordFirestoreAuditEvent(authToken, {
           action: 'CIERRE_SESION',
           module: 'ACCESO',
           targetKey: 'Panel administrativo',
           summary: 'Cerró sesión en el panel administrativo',
           details: 'Sesión finalizada manualmente',
-          requestMethod: 'POST /api/admin/logout',
+          requestMethod: isSupabaseConfigured ? 'SUPABASE_AUTH_SIGNOUT' : 'POST /api/admin/logout',
         });
       }
       try {
@@ -1244,8 +1324,9 @@ export default function AdminPortalOverlay({
     if (!authToken) {
       return { ok: false, message: 'Tu sesión administrativa no está activa.' };
     }
+    const dbName = isSupabaseConfigured ? 'Supabase' : 'Firestore';
     if (!isFirebaseAdmin) {
-      const msg = 'Conecta primero tu cuenta Google autorizada para guardar registros en Firestore.';
+      const msg = `Conecta primero tu cuenta Google autorizada para guardar registros en ${dbName}.`;
       setPaymentNotice({ type: 'err', text: msg });
       return { ok: false, message: msg };
     }
@@ -1286,13 +1367,17 @@ export default function AdminPortalOverlay({
         dueDate: cleanDueDate,
       };
       const isEdit = Boolean(editingTarget);
-      const saved = editingTarget
-        ? await updatePaymentInFirestore(editingTarget, payload)
-        : await createPaymentInFirestore(payload);
+      const saved = isSupabaseConfigured
+        ? editingTarget
+          ? await updatePaymentInSupabase(editingTarget, payload)
+          : await createPaymentInSupabase(payload)
+        : editingTarget
+          ? await updatePaymentInFirestore(editingTarget, payload)
+          : await createPaymentInFirestore(payload);
 
       const okMsg = isEdit
-        ? `Factura ${saved.reference} actualizada en Firestore para la cédula ${cleanCedula}.`
-        : `Factura ${saved.reference} registrada en Firestore para la cédula ${cleanCedula}.`;
+        ? `Factura ${saved.reference} actualizada en ${dbName} para la cédula ${cleanCedula}.`
+        : `Factura ${saved.reference} registrada en ${dbName} para la cédula ${cleanCedula}.`;
       setPaymentNotice({ type: 'ok', text: okMsg });
       onDataChanged?.();
       void recordFirestoreAuditEvent(authToken, {
@@ -1305,14 +1390,14 @@ export default function AdminPortalOverlay({
         details: `Ref: ${saved.reference} · Estado: ${
           saved.isPaid ? 'Pagado' : 'Pendiente por pagar'
         }${saved.amount ? ` · Valor: ${saved.amount}` : ''}`,
-        requestMethod: 'FIRESTORE payments',
+        requestMethod: isSupabaseConfigured ? 'SUPABASE payments' : 'FIRESTORE payments',
       });
       return { ok: true, message: okMsg };
     } catch (error) {
       const errMsg =
         error instanceof Error
           ? error.message
-          : 'No se pudo guardar el registro de pago en Firestore.';
+          : `No se pudo guardar el registro de pago en ${dbName}.`;
       setPaymentNotice({ type: 'err', text: errMsg });
       return { ok: false, message: errMsg };
     }
@@ -1320,10 +1405,11 @@ export default function AdminPortalOverlay({
 
   const handleBulkPaymentsFile = async (file: File) => {
     if (!file || !authToken) return;
+    const dbName = isSupabaseConfigured ? 'Supabase' : 'Firestore';
     if (!isFirebaseAdmin) {
       setPaymentNotice({
         type: 'err',
-        text: 'Conecta primero tu cuenta Google autorizada para cargar usuarios en Firestore.',
+        text: `Conecta primero tu cuenta Google autorizada para cargar usuarios en ${dbName}.`,
       });
       return;
     }
@@ -1419,11 +1505,15 @@ export default function AdminPortalOverlay({
         const matchedExisting = existingByKey.get(lookupKey);
 
         if (matchedExisting) {
-          const updated = await updatePaymentInFirestore(matchedExisting, rowPayload);
+          const updated = isSupabaseConfigured
+            ? await updatePaymentInSupabase(matchedExisting, rowPayload)
+            : await updatePaymentInFirestore(matchedExisting, rowPayload);
           existingByKey.set(lookupKey, updated);
           updatedCount += 1;
         } else {
-          const created = await createPaymentInFirestore(rowPayload);
+          const created = isSupabaseConfigured
+            ? await createPaymentInSupabase(rowPayload)
+            : await createPaymentInFirestore(rowPayload);
           existingByKey.set(lookupKey, created);
           createdCount += 1;
         }
@@ -1436,7 +1526,7 @@ export default function AdminPortalOverlay({
         type: totalOk > 0 ? 'ok' : 'err',
         text:
           totalOk > 0
-            ? `Carga en Firestore completada: ${createdCount} nuevo(s), ${updatedCount} actualizado(s)${
+            ? `Carga en ${dbName} completada: ${createdCount} nuevo(s), ${updatedCount} actualizado(s)${
                 skipped > 0 ? `, ${skipped} omitido(s)${errSnippet}` : ''
               }.`
             : `No se cargó ningún registro. ${skipped} fila(s) omitida(s)${errSnippet}.`,
@@ -1449,13 +1539,13 @@ export default function AdminPortalOverlay({
           targetKey: `${totalOk} usuario(s)`,
           summary: `Cargó masivamente ${totalOk} registro(s) en Pagos`,
           details: `Nuevos: ${createdCount} · Actualizados: ${updatedCount} · Omitidos: ${skipped}`,
-          requestMethod: 'FIRESTORE payment_queries/bulk',
+          requestMethod: isSupabaseConfigured ? 'SUPABASE payments/bulk' : 'FIRESTORE payment_queries/bulk',
         });
       }
     } catch {
       setPaymentNotice({
         type: 'err',
-        text: 'Error al leer o subir el archivo CSV a Firestore.',
+        text: `Error al leer o subir el archivo CSV a ${dbName}.`,
       });
     } finally {
       setPaymentImporting(false);
@@ -1464,12 +1554,13 @@ export default function AdminPortalOverlay({
 
   const handleTogglePaymentStatus = async (item: PaymentRecord) => {
     if (!authToken || !isFirebaseAdmin) return;
+    const dbName = isSupabaseConfigured ? 'Supabase' : 'Firestore';
     const nextIsPaid = !item.isPaid;
     try {
       if (nextIsPaid) {
         const breakdown = calculateInvoiceBreakdown(item.amount, false, billingSettings);
         if (breakdown.hasChargesApplied && breakdown.totalDisplay) {
-          await updatePaymentInFirestore(item, {
+          const updatedPayload = {
             cedula: item.cedula,
             reference: item.reference,
             amount: breakdown.totalDisplay,
@@ -1477,10 +1568,19 @@ export default function AdminPortalOverlay({
             isPaid: true,
             hasDueDate: item.hasDueDate,
             dueDate: item.dueDate,
-          });
+          };
+          if (isSupabaseConfigured) {
+            await updatePaymentInSupabase(item, updatedPayload);
+          } else {
+            await updatePaymentInFirestore(item, updatedPayload);
+          }
+        } else if (isSupabaseConfigured) {
+          await togglePaymentPaidInSupabase(item, true);
         } else {
           await togglePaymentPaidInFirestore(item, true);
         }
+      } else if (isSupabaseConfigured) {
+        await togglePaymentPaidInSupabase(item, false);
       } else {
         await togglePaymentPaidInFirestore(item, false);
       }
@@ -1493,12 +1593,12 @@ export default function AdminPortalOverlay({
         details: `${item.isPaid ? 'Pagado' : 'Pendiente por pagar'} → ${
           nextIsPaid ? 'Pagado' : 'Pendiente por pagar'
         } · Ref: ${item.reference}`,
-        requestMethod: `FIRESTORE payments/${item.id}`,
+        requestMethod: `${isSupabaseConfigured ? 'SUPABASE' : 'FIRESTORE'} payments/${item.id}`,
       });
     } catch {
       setPaymentNotice({
         type: 'err',
-        text: 'No se pudo actualizar el estado del pago en Firestore.',
+        text: `No se pudo actualizar el estado del pago en ${dbName}.`,
       });
     }
   };
@@ -1511,6 +1611,7 @@ export default function AdminPortalOverlay({
     boldFixedCop: number;
     boldPublicApiKey?: string;
   }): Promise<{ ok: boolean; message: string }> => {
+    const dbName = isSupabaseConfigured ? 'Supabase' : 'Firestore';
     if (!authToken || !isFirebaseAdmin) {
       return {
         ok: false,
@@ -1519,7 +1620,9 @@ export default function AdminPortalOverlay({
     }
 
     try {
-      const saved = await saveBillingSettingsInFirestore(input);
+      const saved = isSupabaseConfigured
+        ? await saveBillingSettingsInSupabase(input)
+        : await saveBillingSettingsInFirestore(input);
       setBillingSettings(saved);
       onDataChanged?.();
       const unpaidCount = payments.filter((p) => !p.isPaid).length;
@@ -1534,14 +1637,14 @@ export default function AdminPortalOverlay({
         details: `${saved.taxLabel}: ${saved.taxPercent}% + ${formatCopAmount(
           saved.taxFixedCop
         )} · Bold: ${saved.boldPercent}% + ${formatCopAmount(saved.boldFixedCop)} (solo no pagas)`,
-        requestMethod: 'FIRESTORE billing_settings/global',
+        requestMethod: `${isSupabaseConfigured ? 'SUPABASE' : 'FIRESTORE'} billing_settings/global`,
       });
       return { ok: true, message: msg };
     } catch (error) {
       const msg =
         error instanceof Error && error.message
           ? error.message
-          : 'No se pudo guardar la configuración de impuestos y Bold en Firestore.';
+          : `No se pudo guardar la configuración de impuestos y Bold en ${dbName}.`;
       setPaymentNotice({ type: 'err', text: msg });
       return { ok: false, message: msg };
     }
@@ -1549,8 +1652,13 @@ export default function AdminPortalOverlay({
 
   const handleDeletePayment = async (item: PaymentRecord) => {
     if (!authToken || !isFirebaseAdmin) return;
+    const dbName = isSupabaseConfigured ? 'Supabase' : 'Firestore';
     try {
-      await deletePaymentInFirestore(item);
+      if (isSupabaseConfigured) {
+        await deletePaymentInSupabase(item);
+      } else {
+        await deletePaymentInFirestore(item);
+      }
       setPaymentNotice({
         type: 'ok',
         text: `Factura ${item.reference} de la cédula ${item.cedula} eliminada.`,
@@ -1561,13 +1669,13 @@ export default function AdminPortalOverlay({
         module: 'PAGOS',
         targetKey: item.cedula,
         summary: `Eliminó la factura ${item.reference} de la cédula ${item.cedula}`,
-        details: `Registro eliminado de Firestore`,
-        requestMethod: `FIRESTORE payments/${item.id}`,
+        details: `Registro eliminado de ${dbName}`,
+        requestMethod: `${isSupabaseConfigured ? 'SUPABASE' : 'FIRESTORE'} payments/${item.id}`,
       });
     } catch {
       setPaymentNotice({
         type: 'err',
-        text: 'No se pudo eliminar el registro de pago en Firestore.',
+        text: `No se pudo eliminar el registro de pago en ${dbName}.`,
       });
     }
   };
@@ -1580,9 +1688,10 @@ export default function AdminPortalOverlay({
     if (!authToken) {
       return { ok: false, message: 'Sesión administrativa no disponible.' };
     }
+    const dbName = isSupabaseConfigured ? 'Supabase' : 'Firestore';
     if (!isFirebaseAdmin) {
       const msg =
-        'Conecta primero tu cuenta Google autorizada para guardar Paz y Salvos en Firestore.';
+        `Conecta primero tu cuenta Google autorizada para guardar Paz y Salvos en ${dbName}.`;
       setPazNotice({ type: 'err', text: msg });
       return { ok: false, message: msg };
     }
@@ -1614,25 +1723,24 @@ export default function AdminPortalOverlay({
 
     try {
       const isEditing = Boolean(editingTarget);
-      const saved = editingTarget
-        ? await updatePazYSalvoInFirestore(
-            editingTarget.id,
-            {
-              cedula: cleanCedula,
-              registrationNumber: cleanReg,
-              name: cleanName,
-              description: cleanDesc,
-              downloadUrl: cleanUrl,
-            },
-            editingTarget.cedula
-          )
-        : await createPazYSalvoInFirestore({
-            cedula: cleanCedula,
-            registrationNumber: cleanReg,
-            name: cleanName,
-            description: cleanDesc,
-            downloadUrl: cleanUrl,
-          });
+      const pazPayload = {
+        cedula: cleanCedula,
+        registrationNumber: cleanReg,
+        name: cleanName,
+        description: cleanDesc,
+        downloadUrl: cleanUrl,
+      };
+      const saved = isSupabaseConfigured
+        ? editingTarget
+          ? await updatePazYSalvoInSupabase(editingTarget.id, pazPayload)
+          : await createPazYSalvoInSupabase(pazPayload)
+        : editingTarget
+          ? await updatePazYSalvoInFirestore(
+              editingTarget.id,
+              pazPayload,
+              editingTarget.cedula
+            )
+          : await createPazYSalvoInFirestore(pazPayload);
 
       const okMsg = isEditing
         ? `Paz y Salvo "${cleanName}" actualizado para la cédula ${cleanCedula}.`
@@ -1647,14 +1755,14 @@ export default function AdminPortalOverlay({
           ? `Editó el Paz y Salvo "${saved.name}" (C.C. ${saved.cedula})`
           : `Registró el Paz y Salvo "${saved.name}" (C.C. ${saved.cedula})`,
         details: `Cédula: ${saved.cedula} · Registro N.º ${saved.registrationNumber} · Link: ${saved.downloadUrl}`,
-        requestMethod: `FIRESTORE paz_y_salvos/${saved.id}`,
+        requestMethod: `${isSupabaseConfigured ? 'SUPABASE' : 'FIRESTORE'} paz_y_salvos/${saved.id}`,
       });
       return { ok: true, message: okMsg };
     } catch (error) {
       const errMsg =
         error instanceof Error
           ? error.message
-          : 'No se pudo guardar el registro de Paz y Salvo en Firestore.';
+          : `No se pudo guardar el registro de Paz y Salvo en ${dbName}.`;
       setPazNotice({ type: 'err', text: errMsg });
       return { ok: false, message: errMsg };
     }
@@ -1662,10 +1770,11 @@ export default function AdminPortalOverlay({
 
   const handleBulkPazFile = async (file: File) => {
     if (!file || !authToken) return;
+    const dbName = isSupabaseConfigured ? 'Supabase' : 'Firestore';
     if (!isFirebaseAdmin) {
       setPazNotice({
         type: 'err',
-        text: 'Conecta primero tu cuenta Google autorizada para cargar Paz y Salvos en Firestore.',
+        text: `Conecta primero tu cuenta Google autorizada para cargar Paz y Salvos en ${dbName}.`,
       });
       return;
     }
@@ -1736,13 +1845,23 @@ export default function AdminPortalOverlay({
           continue;
         }
 
-        await createPazYSalvoInFirestore({
-          cedula,
-          registrationNumber,
-          name,
-          description,
-          downloadUrl,
-        });
+        if (isSupabaseConfigured) {
+          await createPazYSalvoInSupabase({
+            cedula,
+            registrationNumber,
+            name,
+            description,
+            downloadUrl,
+          });
+        } else {
+          await createPazYSalvoInFirestore({
+            cedula,
+            registrationNumber,
+            name,
+            description,
+            downloadUrl,
+          });
+        }
         created += 1;
       }
 
@@ -1752,7 +1871,7 @@ export default function AdminPortalOverlay({
         type: created > 0 ? 'ok' : 'err',
         text:
           created > 0
-            ? `Carga en Firestore completada: ${created} Paz y Salvo(s) agregado(s)${
+            ? `Carga en ${dbName} completada: ${created} Paz y Salvo(s) agregado(s)${
                 skipped > 0 ? `, ${skipped} omitido(s)${errSnippet}` : ''
               }.`
             : `No se cargó ningún registro. ${skipped} fila(s) omitida(s)${errSnippet}.`,
@@ -1765,13 +1884,13 @@ export default function AdminPortalOverlay({
           targetKey: `${created} registro(s)`,
           summary: `Cargó masivamente ${created} registro(s) de Paz y Salvo`,
           details: `Agregados: ${created} · Omitidos: ${skipped}`,
-          requestMethod: 'FIRESTORE paz_y_salvos/bulk',
+          requestMethod: `${isSupabaseConfigured ? 'SUPABASE' : 'FIRESTORE'} paz_y_salvos/bulk`,
         });
       }
     } catch {
       setPazNotice({
         type: 'err',
-        text: 'Error al leer o subir el archivo CSV a Firestore.',
+        text: `Error al leer o subir el archivo CSV a ${dbName}.`,
       });
     } finally {
       setPazImporting(false);
@@ -1780,8 +1899,13 @@ export default function AdminPortalOverlay({
 
   const handleDeletePazRecord = async (deletedItem: PazYSalvoRecord) => {
     if (!authToken || !isFirebaseAdmin) return;
+    const dbName = isSupabaseConfigured ? 'Supabase' : 'Firestore';
     try {
-      await deletePazYSalvoInFirestore(deletedItem.id, deletedItem.cedula);
+      if (isSupabaseConfigured) {
+        await deletePazYSalvoInSupabase(deletedItem.id);
+      } else {
+        await deletePazYSalvoInFirestore(deletedItem.id, deletedItem.cedula);
+      }
       setPazNotice({
         type: 'ok',
         text: `Paz y Salvo "${deletedItem.name}" eliminado correctamente.`,
@@ -1793,12 +1917,12 @@ export default function AdminPortalOverlay({
         targetKey: `${deletedItem.cedula ? `C.C. ${deletedItem.cedula} · ` : ''}${deletedItem.registrationNumber}`,
         summary: `Eliminó el Paz y Salvo "${deletedItem.name}"`,
         details: `${deletedItem.cedula ? `Cédula: ${deletedItem.cedula} · ` : ''}Registro N.º ${deletedItem.registrationNumber}`,
-        requestMethod: `FIRESTORE paz_y_salvos/${deletedItem.id}`,
+        requestMethod: `${isSupabaseConfigured ? 'SUPABASE' : 'FIRESTORE'} paz_y_salvos/${deletedItem.id}`,
       });
     } catch {
       setPazNotice({
         type: 'err',
-        text: 'No se pudo eliminar el Paz y Salvo en Firestore.',
+        text: `No se pudo eliminar el Paz y Salvo en ${dbName}.`,
       });
     }
   };
@@ -1972,7 +2096,11 @@ export default function AdminPortalOverlay({
     setPqrsError('');
     setUpdatingPqrsId(record.id);
     try {
-      await updatePqrsStatusInFirestore(record.id, nextStatus);
+      if (isSupabaseConfigured) {
+        await updatePqrsStatusInSupabase(record.id, nextStatus);
+      } else {
+        await updatePqrsStatusInFirestore(record.id, nextStatus);
+      }
       void recordFirestoreAuditEvent(authToken, {
         action: 'CAMBIAR_ESTADO',
         module: 'PQRS',
@@ -1982,7 +2110,7 @@ export default function AdminPortalOverlay({
             ? `Marcó como hecha la solicitud PQRS ${record.radicado}`
             : `Reabrió la solicitud PQRS ${record.radicado}`,
         details: `${record.fullName} · ${record.pqrsType} · Estado: ${record.status} → ${nextStatus}`,
-        requestMethod: `FIRESTORE pqrs_submissions/${record.id}`,
+        requestMethod: `${isSupabaseConfigured ? 'SUPABASE' : 'FIRESTORE'} pqrs_submissions/${record.id}`,
       });
     } catch (err) {
       setPqrsError(
@@ -1998,14 +2126,18 @@ export default function AdminPortalOverlay({
     setPqrsError('');
     setUpdatingPqrsId(record.id);
     try {
-      await deletePqrsSubmissionInFirestore(record.id);
+      if (isSupabaseConfigured) {
+        await deletePqrsSubmissionInSupabase(record.id);
+      } else {
+        await deletePqrsSubmissionInFirestore(record.id);
+      }
       void recordFirestoreAuditEvent(authToken, {
         action: 'ELIMINAR',
         module: 'PQRS',
         targetKey: record.radicado || record.id,
         summary: `Eliminó la solicitud PQRS ${record.radicado}`,
         details: `Solicitante: ${record.fullName} · ${record.subject}`,
-        requestMethod: `FIRESTORE pqrs_submissions/${record.id}`,
+        requestMethod: `${isSupabaseConfigured ? 'SUPABASE' : 'FIRESTORE'} pqrs_submissions/${record.id}`,
       });
     } catch (err) {
       setPqrsError(err instanceof Error ? err.message : 'No se pudo eliminar la solicitud PQRS.');
@@ -2055,14 +2187,18 @@ export default function AdminPortalOverlay({
     setEmpresaError('');
     setDeletingEmpresaId(record.id);
     try {
-      await deleteEmpresaSubmissionInFirestore(record.id);
+      if (isSupabaseConfigured) {
+        await deleteEmpresaSubmissionInSupabase(record.id);
+      } else {
+        await deleteEmpresaSubmissionInFirestore(record.id);
+      }
       void recordFirestoreAuditEvent(authToken, {
         action: 'ELIMINAR',
         module: 'FORM_EMPRESA',
         targetKey: record.companyName || record.id,
         summary: `Eliminó el formulario empresarial de ${record.companyName}`,
         details: `Contacto: ${record.contactName} · ${record.requestType}`,
-        requestMethod: `FIRESTORE empresa_submissions/${record.id}`,
+        requestMethod: `${isSupabaseConfigured ? 'SUPABASE' : 'FIRESTORE'} empresa_submissions/${record.id}`,
       });
     } catch (err) {
       setEmpresaError(
@@ -2475,10 +2611,12 @@ export default function AdminPortalOverlay({
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="text-xs text-ink-muted leading-relaxed">
                       <p className="font-bold text-brand-dark">
-                        Conecta tu cuenta administradora para operar en Firestore
+                        Conecta tu cuenta administradora para operar en{' '}
+                        {isSupabaseConfigured ? 'Supabase' : 'Firestore'}
                       </p>
                       <p className="mt-0.5">
-                        Inicia sesión con la cuenta Google autorizada ({PRIMARY_ADMIN_EMAIL}) para
+                        Inicia sesión con la cuenta Google autorizada (
+                        {isSupabaseConfigured ? SUPABASE_ADMIN_EMAIL : PRIMARY_ADMIN_EMAIL}) para
                         ver, registrar y actualizar datos en tiempo real.
                       </p>
                     </div>
@@ -2524,10 +2662,12 @@ export default function AdminPortalOverlay({
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="text-xs text-ink-muted leading-relaxed">
                       <p className="font-bold text-brand-dark">
-                        Conecta tu cuenta administradora para operar en Firestore
+                        Conecta tu cuenta administradora para operar en{' '}
+                        {isSupabaseConfigured ? 'Supabase' : 'Firestore'}
                       </p>
                       <p className="mt-0.5">
-                        Inicia sesión con la cuenta Google autorizada ({PRIMARY_ADMIN_EMAIL}) para
+                        Inicia sesión con la cuenta Google autorizada (
+                        {isSupabaseConfigured ? SUPABASE_ADMIN_EMAIL : PRIMARY_ADMIN_EMAIL}) para
                         ver, registrar y actualizar datos en tiempo real.
                       </p>
                     </div>
@@ -2569,10 +2709,12 @@ export default function AdminPortalOverlay({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="text-xs text-ink-muted leading-relaxed">
                   <p className="font-bold text-brand-dark">
-                    Conecta tu cuenta administradora para operar en Firestore
+                    Conecta tu cuenta administradora para operar en{' '}
+                    {isSupabaseConfigured ? 'Supabase' : 'Firestore'}
                   </p>
                   <p className="mt-0.5">
-                    Inicia sesión con la cuenta Google autorizada ({PRIMARY_ADMIN_EMAIL}) para ver,
+                    Inicia sesión con la cuenta Google autorizada (
+                    {isSupabaseConfigured ? SUPABASE_ADMIN_EMAIL : PRIMARY_ADMIN_EMAIL}) para ver,
                     registrar y actualizar datos en tiempo real.
                   </p>
                 </div>

@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   AlertCircle,
 } from 'lucide-react';
+import { isSupabaseConfigured } from '../lib/supabase';
 import type { FirestoreAuditLogRecord } from '../security/firestoreAudit';
 
 interface AuditLogsTableSectionProps {
@@ -141,7 +142,7 @@ export default function AuditLogsTableSection({
             Auditoría de movimientos
           </h3>
           <p className="text-xs sm:text-sm text-ink-muted mt-1">
-            Tabla de registros almacenados en Firestore con fecha, acción realizada, dirección IP,
+            Tabla de registros almacenados en {isSupabaseConfigured ? 'Supabase' : 'Firestore'} con fecha, acción realizada, dirección IP,
             ubicación aproximada y usuario responsable.
           </p>
         </div>
@@ -198,12 +199,14 @@ export default function AuditLogsTableSection({
             </div>
             <div>
               <h4 className="text-sm font-bold text-brand-dark">
-                Conecta tu cuenta administradora para consultar Firestore
+                Conecta tu cuenta administradora para consultar{' '}
+                {isSupabaseConfigured ? 'Supabase' : 'Firestore'}
               </h4>
               <p className="text-xs text-ink-muted mt-1 leading-relaxed max-w-xl">
-                Por seguridad, los registros de auditoría en Firestore (direcciones IP, ubicación
-                aproximada y usuarios) solo son visibles al verificar la sesión con la cuenta Google
-                autorizada.
+                Por seguridad, los registros de auditoría en{' '}
+                {isSupabaseConfigured ? 'Supabase' : 'Firestore'} (direcciones IP, ubicación
+                aproximada y usuarios) solo son visibles al verificar la sesión con la cuenta
+                administradora autorizada.
               </p>
             </div>
           </div>
@@ -316,7 +319,8 @@ export default function AuditLogsTableSection({
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted pt-0.5">
               <span>
                 Mostrando <strong className="text-brand-dark">{filteredLogs.length}</strong> de{' '}
-                <strong className="text-brand-dark">{logs.length}</strong> registros en Firestore
+                <strong className="text-brand-dark">{logs.length}</strong> registros en{' '}
+                {isSupabaseConfigured ? 'Supabase' : 'Firestore'}
               </span>
 
               {hasActiveFilters && (
@@ -335,12 +339,12 @@ export default function AuditLogsTableSection({
           {/* Audit Table */}
           {loading && logs.length === 0 ? (
             <div className="rounded-xl border border-border-subtle bg-surface-secondary py-12 px-4 text-center text-sm text-ink-muted">
-              Cargando registros de auditoría desde Firestore...
+              Cargando registros de auditoría desde {isSupabaseConfigured ? 'Supabase' : 'Firestore'}...
             </div>
           ) : filteredLogs.length === 0 ? (
             <div className="rounded-xl border border-border-subtle bg-surface-secondary py-12 px-4 text-center text-sm text-ink-muted">
               {logs.length === 0
-                ? 'Aún no hay eventos registrados en Firestore. Las acciones realizadas en el panel aparecerán aquí automáticamente.'
+                ? `Aún no hay eventos registrados en ${isSupabaseConfigured ? 'Supabase' : 'Firestore'}. Las acciones realizadas en el panel aparecerán aquí automáticamente.`
                 : 'No se encontraron registros que coincidan con los filtros seleccionados.'}
             </div>
           ) : (

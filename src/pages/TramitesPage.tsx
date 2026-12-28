@@ -40,8 +40,10 @@ import {
 import { auth, isFirebaseAdminUser } from '../security/firebase';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
+  getBillingSettingsFromSupabase,
   getPublicBoldStatusByCedulaFromSupabase,
-  getPublicPaymentsByCedulaFromSupabaseSafe,
+  getPublicPaymentsByCedulaFromSupabase,
+  getPublicPazYSalvosByCedulaFromSupabase,
 } from '../security/supabaseTramites';
 import {
   calculateInvoiceBreakdown,
@@ -190,6 +192,7 @@ function PublicConsultaPagosPanel({
   const normalizeRefSlug = (raw: string) => raw.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
 
   const syncApprovedInvoiceToFirestoreIfAdmin = (invoice: PaymentRecord) => {
+    if (isSupabaseConfigured) return;
     if (invoice.isPaid) return;
     if (!isFirebaseAdminUser(auth.currentUser)) return;
     if (syncedFirestoreInvoiceIdsRef.current.has(invoice.id)) return;
@@ -346,37 +349,19 @@ function PublicConsultaPagosPanel({
         cancelled: [] as BoldWebhookRecord[],
       };
 
-      const [firestorePayments, supabasePayments, boldStatusApi, boldStatusSupabase, liveBillingSettings] =
+      const [payments, boldStatusApi, boldStatusSupabase, liveBillingSettings] =
         await Promise.all([
-          getPublicPaymentsByCedulaFromFirestore(cleanCedula).catch(() => [] as PaymentRecord[]),
           isSupabaseConfigured
-            ? getPublicPaymentsByCedulaFromSupabaseSafe(cleanCedula).catch(
-                () => [] as PaymentRecord[]
-              )
-            : Promise.resolve([] as PaymentRecord[]),
+            ? getPublicPaymentsByCedulaFromSupabase(cleanCedula)
+            : getPublicPaymentsByCedulaFromFirestore(cleanCedula),
           fetchPublicBoldWebhookStatus(cleanCedula),
           isSupabaseConfigured
             ? getPublicBoldStatusByCedulaFromSupabase(cleanCedula).catch(() => emptyBoldStatus)
             : Promise.resolve(emptyBoldStatus),
-          getBillingSettingsFromFirestore().catch(() => ({ ...DEFAULT_BILLING_SETTINGS })),
+          isSupabaseConfigured
+            ? getBillingSettingsFromSupabase().catch(() => ({ ...DEFAULT_BILLING_SETTINGS }))
+            : getBillingSettingsFromFirestore().catch(() => ({ ...DEFAULT_BILLING_SETTINGS })),
         ]);
-
-      // Merge Firestore & Supabase invoices cleanly without duplicates (preserving paid status)
-      const mergedPaymentsMap = new Map<string, PaymentRecord>();
-      for (const inv of firestorePayments) {
-        const key = `${inv.cedula}|${inv.reference.trim().toLowerCase()}`;
-        mergedPaymentsMap.set(key, inv);
-      }
-      for (const sbInv of supabasePayments) {
-        const key = `${sbInv.cedula}|${sbInv.reference.trim().toLowerCase()}`;
-        const existing = mergedPaymentsMap.get(key);
-        if (!existing) {
-          mergedPaymentsMap.set(key, sbInv);
-        } else if (sbInv.isPaid && !existing.isPaid) {
-          mergedPaymentsMap.set(key, { ...existing, isPaid: true });
-        }
-      }
-      const payments = Array.from(mergedPaymentsMap.values());
 
       const mergedApproved = dedupeBoldRecords([
         ...boldStatusApi.approved,
@@ -1281,7 +1266,9 @@ function PublicPazYSalvoPanel({
     setExpandedId(null);
 
     try {
-      const results = await getPublicPazYSalvosByCedulaFromFirestore(cleanCedula);
+      const results = isSupabaseConfigured
+        ? await getPublicPazYSalvosByCedulaFromSupabase(cleanCedula)
+        : await getPublicPazYSalvosByCedulaFromFirestore(cleanCedula);
       setItems(results);
     } catch {
       setErrorMsg('No se pudo consultar tu Paz y Salvo en este momento. Intenta de nuevo.');
