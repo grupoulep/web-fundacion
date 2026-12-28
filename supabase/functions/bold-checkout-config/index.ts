@@ -191,7 +191,18 @@ Deno.serve(async (req: Request) => {
     : 'https://fundacionulep.fun';
   const redirectionUrl = `${redirectionOrigin}/tramites.html`;
 
-  const supabaseUrl = (Deno.env.get('SUPABASE_URL') ?? '').trim();
+  const rawSupabaseUrl = (Deno.env.get('SUPABASE_URL') ?? '').trim();
+  let supabaseUrl = '';
+  if (rawSupabaseUrl) {
+    try {
+      const parsed = new URL(rawSupabaseUrl);
+      if (parsed.protocol === 'https:' && parsed.hostname) {
+        supabaseUrl = parsed.origin;
+      }
+    } catch {
+      supabaseUrl = '';
+    }
+  }
   const serviceRoleKey = (Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '').trim();
   if (supabaseUrl && serviceRoleKey) {
     try {

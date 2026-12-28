@@ -124,8 +124,19 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
-  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+  const rawSupabaseUrl = (Deno.env.get('SUPABASE_URL') ?? '').trim();
+  let supabaseUrl = '';
+  if (rawSupabaseUrl) {
+    try {
+      const parsed = new URL(rawSupabaseUrl);
+      if (parsed.protocol === 'https:' && parsed.hostname) {
+        supabaseUrl = parsed.origin;
+      }
+    } catch {
+      supabaseUrl = '';
+    }
+  }
+  const serviceRoleKey = (Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '').trim();
   const secretCandidates = Array.from(
     new Set(
       [

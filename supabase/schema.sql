@@ -390,16 +390,60 @@ begin
       bp.payment_link_id,
       bp.payment_method,
       bp.amount_display,
-      bp.updated_at::text as transaction_date
+      coalesce(nullif(bp.transaction_date, ''), bp.updated_at::text) as transaction_date
     from public.bold_payments bp
     where bp.cedula = v_clean
-      and bp.status in ('PENDING', 'APPROVED')
-      and bp.updated_at >= (now() - interval '24 hours')
+      and bp.status = 'APPROVED'
     order by bp.updated_at desc;
 end;
 $$;
 
 grant execute on function public.lookup_approved_bold_payments_by_cedula(text) to anon, authenticated;
+
+create or replace function public.lookup_bold_status_by_cedula(p_cedula text)
+returns table (
+  invoice_id text,
+  reference text,
+  payment_link_id text,
+  status text,
+  payment_method text,
+  amount_display text,
+  transaction_date text
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_clean text := regexp_replace(coalesce(p_cedula, ''), '[^0-9]', '', 'g');
+begin
+  if v_clean !~ '^[0-9]{5,15}$' then
+    return;
+  end if;
+
+  return query
+    select
+      bp.invoice_id,
+      bp.reference,
+      bp.payment_link_id,
+      bp.status,
+      bp.payment_method,
+      bp.amount_display,
+      coalesce(nullif(bp.transaction_date, ''), bp.updated_at::text) as transaction_date
+    from public.bold_payments bp
+    where bp.cedula = v_clean
+      and (
+        bp.status = 'APPROVED'
+        or (
+          bp.status in ('PENDING', 'REJECTED', 'VOIDED')
+          and bp.updated_at >= (now() - interval '24 hours')
+        )
+      )
+    order by bp.updated_at desc;
+end;
+$$;
+
+grant execute on function public.lookup_bold_status_by_cedula(text) to anon, authenticated;
 
 alter table public.bold_payments enable row level security;
 

@@ -2,31 +2,36 @@ import { createClient, type Session, type SupabaseClient, type User } from '@sup
 
 export const SUPABASE_ADMIN_EMAIL = 'grupoulep@gmail.com';
 
-const rawSupabaseUrl = (import.meta.env.VITE_SUPABASE_URL ?? '').trim().replace(/\/+$/, '');
+const rawSupabaseUrlInput = (import.meta.env.VITE_SUPABASE_URL ?? '').trim().replace(/\/+$/, '');
 const rawSupabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY ?? '').trim();
 
-function isValidHttpsUrl(value: string): boolean {
-  if (!value) return false;
+function normalizeSupabaseOrigin(value: string): string {
+  if (!value) return '';
   try {
     const parsed = new URL(value);
-    return parsed.protocol === 'https:' && Boolean(parsed.hostname);
+    if (parsed.protocol === 'https:' && parsed.hostname) {
+      return parsed.origin;
+    }
+    return '';
   } catch {
-    return false;
+    return '';
   }
 }
 
+const normalizedSupabaseUrl = normalizeSupabaseOrigin(rawSupabaseUrlInput);
+
 export const isSupabaseConfigured = Boolean(
-  isValidHttpsUrl(rawSupabaseUrl) && rawSupabaseAnonKey.length >= 20
+  normalizedSupabaseUrl && rawSupabaseAnonKey.length >= 20
 );
 
-export const supabaseProjectUrl = isSupabaseConfigured ? rawSupabaseUrl : '';
+export const supabaseProjectUrl = isSupabaseConfigured ? normalizedSupabaseUrl : '';
 
 let clientInstance: SupabaseClient | null = null;
 
 export function getSupabaseClient(): SupabaseClient | null {
   if (!isSupabaseConfigured) return null;
   if (!clientInstance) {
-    clientInstance = createClient(rawSupabaseUrl, rawSupabaseAnonKey, {
+    clientInstance = createClient(normalizedSupabaseUrl, rawSupabaseAnonKey, {
       auth: {
         persistSession: true,
         autoRefreshToken: true,

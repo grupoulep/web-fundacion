@@ -597,26 +597,136 @@ interface BoldPaymentTableRow {
   updated_at: string;
 }
 
-export async function getPublicApprovedBoldPaymentsByCedulaFromSupabase(
-  rawCedula: string
-): Promise<SupabaseBoldApprovedRecord[]> {
-  const cleanCedula = rawCedula.replace(/\D/g, '');
-  if (!CEDULA_REGEX.test(cleanCedula)) return [];
-  const client = getSupabaseClient();
-  if (!client) return [];
+let supabasePublicBoldPausedUntil = 0;
 
-  const { data, error } = await client.rpc('lookup_approved_bold_payments_by_cedula', {
-    p_cedula: cleanCedula,
-  });
-  if (error || !Array.isArray(data)) return [];
-  return data.map((row: Record<string, unknown>) => ({
+export interface SupabaseBoldStatusResponse {
+  approved: SupabaseBoldApprovedRecord[];
+  inProcess: SupabaseBoldApprovedRecord[];
+  cancelled: SupabaseBoldApprovedRecord[];
+}
+
+function mapBoldStatusRow(row: Record<string, unknown>): SupabaseBoldApprovedRecord {
+  return {
     invoiceId: String(row.invoice_id ?? ''),
     reference: String(row.reference ?? ''),
     paymentLinkId: String(row.payment_link_id ?? ''),
     paymentMethod: String(row.payment_method ?? ''),
     amountDisplay: String(row.amount_display ?? ''),
     transactionDate: String(row.transaction_date ?? ''),
-  }));
+  };
+}
+
+function isRpcMissingError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  const code = String(error.code ?? '').toUpperCase();
+  const msg = String(error.message ?? '').toLowerCase();
+  return (
+    code === 'PGRST202' ||
+    code === '42883' ||
+    msg.includes('could not find the function') ||
+    msg.includes('does not exist')
+  );
+}
+
+export async function getPublicPaymentsByCedulaFromSupabaseSafe(
+  rawCedula: string
+): Promise<PaymentRecord[]> {
+  if (Date.now() < supabasePublicBoldPausedUntil) return [];
+  const cleanCedula = rawCedula.replace(/\D/g, '');
+  if (!CEDULA_REGEX.test(cleanCedula)) return [];
+  const client = getSupabaseClient();
+  if (!client) return [];
+
+  try {
+    const { data, error } = await client.rpc('lookup_payments_by_cedula', {
+      p_cedula: cleanCedula,
+    });
+    if (error || !Array.isArray(data)) {
+      if (error && !isRpcMissingError(error)) {
+        supabasePublicBoldPausedUntil = Date.now() + 10 * 60 * 1000;
+      }
+      return [];
+    }
+    return (data as PaymentRow[]).map(mapRowToPayment);
+  } catch {
+    supabasePublicBoldPausedUntil = Date.now() + 10 * 60 * 1000;
+    return [];
+  }
+}
+
+export async function getPublicApprovedBoldPaymentsByCedulaFromSupabase(
+  rawCedula: string
+): Promise<SupabaseBoldApprovedRecord[]> {
+  if (Date.now() < supabasePublicBoldPausedUntil) return [];
+  const cleanCedula = rawCedula.replace(/\D/g, '');
+  if (!CEDULA_REGEX.test(cleanCedula)) return [];
+  const client = getSupabaseClient();
+  if (!client) return [];
+
+  try {
+    const { data, error } = await client.rpc('lookup_approved_bold_payments_by_cedula', {
+      p_cedula: cleanCedula,
+    });
+    if (error || !Array.isArray(data)) {
+      if (error) {
+        supabasePublicBoldPausedUntil = Date.now() + 10 * 60 * 1000;
+      }
+      return [];
+    }
+    return (data as Record<string, unknown>[]).map(mapBoldStatusRow);
+  } catch {
+    supabasePublicBoldPausedUntil = Date.now() + 10 * 60 * 1000;
+    return [];
+  }
+}
+
+export async function getPublicBoldStatusByCedulaFromSupabase(
+  rawCedula: string
+): Promise<SupabaseBoldStatusResponse> {
+  const empty: SupabaseBoldStatusResponse = { approved: [], inProcess: [], cancelled: [] };
+  if (Date.now() < supabasePublicBoldPausedUntil) return empty;
+  const cleanCedula = rawCedula.replace(/\D/g, '');
+  if (!CEDULA_REGEX.test(cleanCedula)) return empty;
+  const client = getSupabaseClient();
+  if (!client) return empty;
+
+  try {
+    const { data, error } = await client.rpc('lookup_bold_status_by_cedula', {
+      p_cedula: cleanCedula,
+    });
+
+    if (error) {
+      if (isRpcMissingError(error)) {
+        const legacyApproved = await getPublicApprovedBoldPaymentsByCedulaFromSupabase(cleanCedula);
+        return { approved: legacyApproved, inProcess: [], cancelled: [] };
+      }
+      supabasePublicBoldPausedUntil = Date.now() + 10 * 60 * 1000;
+      return empty;
+    }
+
+    if (!Array.isArray(data)) return empty;
+
+    const approved: SupabaseBoldApprovedRecord[] = [];
+    const inProcess: SupabaseBoldApprovedRecord[] = [];
+    const cancelled: SupabaseBoldApprovedRecord[] = [];
+
+    for (const rawRow of data as Record<string, unknown>[]) {
+      const status = String(rawRow.status ?? '').trim().toUpperCase();
+      const mapped = mapBoldStatusRow(rawRow);
+      if (status === 'APPROVED') {
+        approved.push(mapped);
+      } else if (status === 'REJECTED' || status === 'VOIDED') {
+        cancelled.push(mapped);
+      } else if (status === 'PENDING') {
+        inProcess.push(mapped);
+      }
+    }
+
+    return { approved, inProcess, cancelled };
+  } catch {
+    supabasePublicBoldPausedUntil = Date.now() + 10 * 60 * 1000;
+    return empty;
+  }
 }
 
 export async function listAdminBoldPaymentsFromSupabase(): Promise<

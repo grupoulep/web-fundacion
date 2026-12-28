@@ -39,7 +39,10 @@ import {
 } from '../security/firestoreTramites';
 import { auth, isFirebaseAdminUser } from '../security/firebase';
 import { isSupabaseConfigured } from '../lib/supabase';
-import { getPublicApprovedBoldPaymentsByCedulaFromSupabase } from '../security/supabaseTramites';
+import {
+  getPublicBoldStatusByCedulaFromSupabase,
+  getPublicPaymentsByCedulaFromSupabaseSafe,
+} from '../security/supabaseTramites';
 import {
   calculateInvoiceBreakdown,
   DEFAULT_BILLING_SETTINGS,
@@ -331,20 +334,56 @@ function PublicConsultaPagosPanel({
     setPayErrorByInvoice({});
 
     try {
-      const [payments, boldStatusApi, boldStatusSupabase, liveBillingSettings] = await Promise.all([
-        getPublicPaymentsByCedulaFromFirestore(cleanCedula),
-        fetchPublicBoldWebhookStatus(cleanCedula),
-        isSupabaseConfigured
-          ? getPublicApprovedBoldPaymentsByCedulaFromSupabase(cleanCedula).catch(
-              () => [] as BoldWebhookRecord[]
-            )
-          : Promise.resolve([] as BoldWebhookRecord[]),
-        getBillingSettingsFromFirestore().catch(() => ({ ...DEFAULT_BILLING_SETTINGS })),
-      ]);
+      const emptyBoldStatus = {
+        approved: [] as BoldWebhookRecord[],
+        inProcess: [] as BoldWebhookRecord[],
+        cancelled: [] as BoldWebhookRecord[],
+      };
 
-      const mergedApproved = dedupeBoldRecords([...boldStatusApi.approved, ...boldStatusSupabase]);
-      const mergedInProcess = dedupeBoldRecords(boldStatusApi.inProcess);
-      const mergedCancelled = dedupeBoldRecords(boldStatusApi.cancelled);
+      const [firestorePayments, supabasePayments, boldStatusApi, boldStatusSupabase, liveBillingSettings] =
+        await Promise.all([
+          getPublicPaymentsByCedulaFromFirestore(cleanCedula).catch(() => [] as PaymentRecord[]),
+          isSupabaseConfigured
+            ? getPublicPaymentsByCedulaFromSupabaseSafe(cleanCedula).catch(
+                () => [] as PaymentRecord[]
+              )
+            : Promise.resolve([] as PaymentRecord[]),
+          fetchPublicBoldWebhookStatus(cleanCedula),
+          isSupabaseConfigured
+            ? getPublicBoldStatusByCedulaFromSupabase(cleanCedula).catch(() => emptyBoldStatus)
+            : Promise.resolve(emptyBoldStatus),
+          getBillingSettingsFromFirestore().catch(() => ({ ...DEFAULT_BILLING_SETTINGS })),
+        ]);
+
+      // Merge Firestore & Supabase invoices cleanly without duplicates (preserving paid status)
+      const mergedPaymentsMap = new Map<string, PaymentRecord>();
+      for (const inv of firestorePayments) {
+        const key = `${inv.cedula}|${inv.reference.trim().toLowerCase()}`;
+        mergedPaymentsMap.set(key, inv);
+      }
+      for (const sbInv of supabasePayments) {
+        const key = `${sbInv.cedula}|${sbInv.reference.trim().toLowerCase()}`;
+        const existing = mergedPaymentsMap.get(key);
+        if (!existing) {
+          mergedPaymentsMap.set(key, sbInv);
+        } else if (sbInv.isPaid && !existing.isPaid) {
+          mergedPaymentsMap.set(key, { ...existing, isPaid: true });
+        }
+      }
+      const payments = Array.from(mergedPaymentsMap.values());
+
+      const mergedApproved = dedupeBoldRecords([
+        ...boldStatusApi.approved,
+        ...boldStatusSupabase.approved,
+      ]);
+      const mergedInProcess = dedupeBoldRecords([
+        ...boldStatusApi.inProcess,
+        ...boldStatusSupabase.inProcess,
+      ]);
+      const mergedCancelled = dedupeBoldRecords([
+        ...boldStatusApi.cancelled,
+        ...boldStatusSupabase.cancelled,
+      ]);
 
       const syncedPayments = payments.map((inv) => {
         const matchedApproved = mergedApproved.some((e) => matchesBoldEntry(inv, e));
@@ -401,19 +440,22 @@ function PublicConsultaPagosPanel({
       if (!active || inFlight) return;
       inFlight = true;
       try {
-        const [apiStatus, sbApproved] = await Promise.all([
+        const emptyBoldStatus = {
+          approved: [] as BoldWebhookRecord[],
+          inProcess: [] as BoldWebhookRecord[],
+          cancelled: [] as BoldWebhookRecord[],
+        };
+        const [apiStatus, sbStatus] = await Promise.all([
           fetchPublicBoldWebhookStatus(searchedCedula),
           isSupabaseConfigured
-            ? getPublicApprovedBoldPaymentsByCedulaFromSupabase(searchedCedula).catch(
-                () => [] as BoldWebhookRecord[]
-              )
-            : Promise.resolve([] as BoldWebhookRecord[]),
+            ? getPublicBoldStatusByCedulaFromSupabase(searchedCedula).catch(() => emptyBoldStatus)
+            : Promise.resolve(emptyBoldStatus),
         ]);
         if (!active) return;
 
-        const nextApproved = dedupeBoldRecords([...apiStatus.approved, ...sbApproved]);
-        const nextInProcess = dedupeBoldRecords(apiStatus.inProcess);
-        const nextCancelled = dedupeBoldRecords(apiStatus.cancelled);
+        const nextApproved = dedupeBoldRecords([...apiStatus.approved, ...sbStatus.approved]);
+        const nextInProcess = dedupeBoldRecords([...apiStatus.inProcess, ...sbStatus.inProcess]);
+        const nextCancelled = dedupeBoldRecords([...apiStatus.cancelled, ...sbStatus.cancelled]);
 
         setBoldApprovedList(nextApproved);
         setBoldInProcessList(nextInProcess);

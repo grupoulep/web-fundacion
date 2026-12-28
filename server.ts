@@ -793,7 +793,33 @@ function resolvePublicOrigin(req: Request): string {
   return `${proto}://${rawHost}`;
 }
 
+let supabaseUnreachableUntil = 0;
+
+function isNetworkUnreachableError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: string; message?: string; cause?: { code?: string; message?: string } };
+  const code = String(e.cause?.code || e.code || '').toUpperCase();
+  if (
+    code === 'ENOTFOUND' ||
+    code === 'EAI_AGAIN' ||
+    code === 'ECONNREFUSED' ||
+    code === 'UND_ERR_CONNECT_TIMEOUT'
+  ) {
+    return true;
+  }
+  const msg = `${e.message || ''} ${e.cause?.message || ''}`;
+  return /ENOTFOUND|EAI_AGAIN|fetch failed/i.test(msg);
+}
+
+function markServerSupabaseUnreachable(err: unknown): void {
+  if (isNetworkUnreachableError(err)) {
+    // Pause optional Supabase mirror retries for 10 minutes when host cannot be resolved
+    supabaseUnreachableUntil = Date.now() + 10 * 60 * 1000;
+  }
+}
+
 function getServerSupabaseConfig(): { url: string; serviceKey: string } | null {
+  if (Date.now() < supabaseUnreachableUntil) return null;
   const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '')
     .trim()
     .replace(/\/+$/, '');
@@ -1083,7 +1109,7 @@ async function recordBoldSessionInSupabase(input: {
       console.warn('Supabase pending Bold session log HTTP', res.status);
     }
   } catch (err) {
-    console.warn('Supabase pending Bold session log skipped:', err);
+    markServerSupabaseUnreachable(err);
   }
 }
 
@@ -1152,7 +1178,8 @@ async function findPendingBoldSessionInSupabase(
       paymentMethod: String(match.payment_method ?? ''),
       transactionDate: String(match.transaction_date ?? ''),
     };
-  } catch {
+  } catch (err) {
+    markServerSupabaseUnreachable(err);
     return null;
   }
 }
@@ -1362,7 +1389,7 @@ async function markInvoicePaidInSupabase(params: {
       }
     }
   } catch (err) {
-    console.error('Supabase markInvoicePaid error:', err);
+    markServerSupabaseUnreachable(err);
   }
 
   return {
@@ -1509,7 +1536,7 @@ async function mirrorConfirmedBoldToSupabase(params: {
       });
     }
   } catch (sbErr) {
-    console.error('Supabase Bold sync error:', sbErr);
+    markServerSupabaseUnreachable(sbErr);
   }
 
   return {
