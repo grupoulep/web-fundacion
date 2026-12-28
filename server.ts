@@ -2141,18 +2141,25 @@ async function startServer() {
       return;
     }
 
-    const amountCop = parseCopAmount(rawAmount);
-    if (amountCop > 0 && amountCop < 1000) {
+    const explicitAmountCop =
+      typeof req.body?.amountCop === 'number' && Number.isFinite(req.body.amountCop)
+        ? Math.round(req.body.amountCop)
+        : 0;
+    const parsedAmountCop = parseCopAmount(rawAmount);
+    const amountCop = explicitAmountCop >= 1000 ? explicitAmountCop : parsedAmountCop;
+
+    if (amountCop < 1000) {
       res.status(400).json({
-        error: 'Bold requiere un monto mínimo de $1.000 COP para pagos con valor definido.',
+        error:
+          'Esta factura no tiene un valor válido (mínimo $1.000 COP) para enviarla a la pasarela Bold.',
       });
       return;
     }
 
-    if (amountCop >= 1000 && !boldSecretKey) {
+    if (!boldSecretKey) {
       res.status(503).json({
         error:
-          'Falta configurar BOLD_SECRET_KEY en el servidor para firmar el Botón de Pagos Bold.',
+          'Falta configurar BOLD_SECRET_KEY en el servidor para enviar el valor firmado a Bold.',
       });
       return;
     }
@@ -2165,14 +2172,12 @@ async function startServer() {
     const orderId = `ULEP-${rawCedula}-${refSlug}-${uniqueSuffix}`.slice(0, 60);
 
     const currency = 'COP';
-    const amountStr = amountCop >= 1000 ? String(amountCop) : '';
+    const amountStr = String(amountCop);
     // Bold Botón de Pagos official integrity signature: SHA-256(orderId + amount + currency + secretKey)
-    const integritySignature = amountStr
-      ? crypto
-          .createHash('sha256')
-          .update(`${orderId}${amountStr}${currency}${boldSecretKey}`, 'utf8')
-          .digest('hex')
-      : '';
+    const integritySignature = crypto
+      .createHash('sha256')
+      .update(`${orderId}${amountStr}${currency}${boldSecretKey}`, 'utf8')
+      .digest('hex');
 
     const description = (
       rawConcept ? `Factura ${reference} - ${rawConcept}` : `Factura ${reference} - La Fundación ULEP`
@@ -3176,7 +3181,7 @@ async function startServer() {
     );
   };
 
-  // PUBLIC: Exact-cedula approved Bold webhook lookup (so citizen immediately sees confirmed payments)
+  // PUBLIC: Exact-cedula Bold webhook status lookup (purely driven by Bold webhook events)
   app.get('/api/public/bold-status/:cedula', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const cleanCedula = String(req.params.cedula ?? '').replace(/\D/g, '');
@@ -3185,100 +3190,7 @@ async function startServer() {
       return;
     }
 
-    // Reconcile up to 3 recent PENDING Bold sessions for this exact cedula directly with Bold API
-    const pendingForCedula: {
-      paymentLinkId: string;
-      invoiceId: string;
-      cedula: string;
-      reference: string;
-      amountCop: number;
-      createdAt?: string;
-    }[] = [];
-    const seenPending = new Set<string>();
-    const addPending = (entry: {
-      paymentLinkId: string;
-      invoiceId: string;
-      cedula: string;
-      reference: string;
-      amountCop: number;
-      createdAt?: string;
-    }) => {
-      if (!entry.paymentLinkId || seenPending.has(entry.paymentLinkId)) return;
-      seenPending.add(entry.paymentLinkId);
-      pendingForCedula.push(entry);
-    };
-
-    for (const item of ensureFallbackLedgerLoaded()) {
-      if (item.cedula === cleanCedula && item.status === 'PENDING' && item.paymentLinkId) {
-        addPending({
-          paymentLinkId: item.paymentLinkId,
-          invoiceId: item.invoiceId,
-          cedula: item.cedula,
-          reference: item.reference,
-          amountCop: item.amountCop,
-          createdAt: item.createdAt,
-        });
-      }
-    }
-
     const sb = getServerSupabaseConfig();
-    if (sb) {
-      try {
-        const pendingRes = await fetch(
-          `${sb.url}/rest/v1/bold_payments?select=payment_link_id,invoice_id,cedula,reference,amount_cop,created_at&cedula=eq.${encodeURIComponent(
-            cleanCedula
-          )}&status=eq.PENDING&order=created_at.desc&limit=3`,
-          {
-            headers: {
-              apikey: sb.serviceKey,
-              Authorization: `Bearer ${sb.serviceKey}`,
-            },
-            signal: AbortSignal.timeout(4000),
-          }
-        );
-        if (pendingRes.ok) {
-          const pRows = (await pendingRes.json().catch(() => [])) as Record<string, unknown>[];
-          if (Array.isArray(pRows)) {
-            for (const row of pRows) {
-              addPending({
-                paymentLinkId: String(row.payment_link_id ?? ''),
-                invoiceId: String(row.invoice_id ?? ''),
-                cedula: String(row.cedula ?? cleanCedula),
-                reference: String(row.reference ?? ''),
-                amountCop: Number(row.amount_cop) || 0,
-                createdAt: String(row.created_at ?? ''),
-              });
-            }
-          }
-        }
-      } catch {
-        // Continue with already collected sessions
-      }
-    }
-
-    if (isSqlConfigured) {
-      try {
-        const sqlPendingRows = await listBoldPaymentsByCedula(cleanCedula, 25);
-        for (const row of sqlPendingRows) {
-          if (String(row.status || '').toUpperCase() === 'PENDING' && row.paymentLinkId) {
-            addPending({
-              paymentLinkId: row.paymentLinkId,
-              invoiceId: row.invoiceId,
-              cedula: row.cedula || cleanCedula,
-              reference: row.reference,
-              amountCop: Number(row.amountCop) || 0,
-              createdAt: row.createdAt.toISOString(),
-            });
-          }
-        }
-      } catch {
-        // Continue with already collected sessions
-      }
-    }
-
-    if (pendingForCedula.length > 0) {
-      await reconcilePendingBoldSessions(pendingForCedula, 4);
-    }
 
     type PublicBoldEntry = {
       invoiceId: string;

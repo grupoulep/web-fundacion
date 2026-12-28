@@ -1,10 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { CreditCard, Loader2 } from 'lucide-react';
-import {
-  getBillingSettingsFromFirestore,
-  type PaymentRecord,
-} from '../security/firestoreTramites';
-import { sanitizeBoldPublicApiKey } from '../utils/billingCalc';
+import type { PaymentRecord } from '../security/firestoreTramites';
+import { formatCopAmount, parseCopAmount } from '../utils/billingCalc';
 import { resolveApiUrl } from '../lib/apiUrl';
 
 const BOLD_BUTTON_SCRIPT_SRC = 'https://checkout.bold.co/library/boldPaymentButton.js';
@@ -18,6 +15,14 @@ interface BoldCheckoutConfig {
   description?: string;
   redirectionUrl?: string;
   renderMode?: 'embedded' | 'redirect';
+}
+
+interface SignedBoldInvoiceConfig extends BoldCheckoutConfig {
+  orderId: string;
+  apiKey: string;
+  currency: string;
+  amount: string;
+  integritySignature: string;
 }
 
 interface BoldCheckoutInstance {
@@ -73,69 +78,47 @@ function loadBoldPaymentButtonScript(): Promise<boolean> {
   return boldScriptPromise;
 }
 
-function isAllowedBoldCheckoutUrl(rawUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'https:') return false;
-    const host = parsed.hostname.toLowerCase();
-    return host === 'bold.co' || host.endsWith('.bold.co');
-  } catch {
-    return false;
-  }
-}
-
-function navigateToBoldUrl(checkoutUrl: string) {
-  if (!isAllowedBoldCheckoutUrl(checkoutUrl)) return;
-  let isEmbedded = false;
-  try {
-    isEmbedded = window.self !== window.top;
-  } catch {
-    isEmbedded = true;
-  }
-
-  if (!isEmbedded) {
-    window.location.assign(checkoutUrl);
-    return;
-  }
-
-  const anchor = document.createElement('a');
-  anchor.href = checkoutUrl;
-  anchor.target = '_blank';
-  anchor.rel = 'noopener noreferrer';
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-}
-
 interface BoldPayButtonProps {
   invoice: PaymentRecord;
+  amountCop: number;
   disabled?: boolean;
   onError: (message: string) => void;
   onClearError: () => void;
-  onFallbackCheckoutUrl?: (url: string) => void;
-  onCheckoutStarted?: (invoice: PaymentRecord, orderId?: string) => void;
+  onCheckoutStarted?: (invoice: PaymentRecord, orderId: string) => void;
 }
 
 export default function BoldPayButton({
   invoice,
+  amountCop,
   disabled = false,
   onError,
   onClearError,
-  onFallbackCheckoutUrl,
   onCheckoutStarted,
 }: BoldPayButtonProps) {
   const [busy, setBusy] = useState(false);
 
-  // Preload official Bold Payment Button library while invoice is open
+  // Preload official Bold Botón de Pagos script while the invoice is visible
   useEffect(() => {
     void loadBoldPaymentButtonScript();
   }, []);
 
-  const handleOpenBoldButton = async () => {
+  const resolvedAmountCop =
+    Number.isFinite(amountCop) && amountCop > 0
+      ? Math.round(amountCop)
+      : parseCopAmount(invoice.amount);
+
+  const handleOpenBoldCheckout = async () => {
     if (busy || disabled) return;
-    setBusy(true);
     onClearError();
 
+    if (resolvedAmountCop < 1000) {
+      onError(
+        'Esta factura no tiene un valor válido (mínimo $1.000 COP) para enviarla a la pasarela Bold.'
+      );
+      return;
+    }
+
+    setBusy(true);
     try {
       const [configRes, scriptLoaded] = await Promise.all([
         fetch(resolveApiUrl('/api/bold/checkout-config'), {
@@ -147,66 +130,20 @@ export default function BoldPayButton({
             cedula: invoice.cedula,
             reference: invoice.reference,
             amount: invoice.amount,
+            amountCop: resolvedAmountCop,
             concept: invoice.concept,
           }),
         }),
         loadBoldPaymentButtonScript(),
       ]);
 
-      const tryOpenPublicEmbeddedCheckout = async (): Promise<boolean> => {
-        let publicApiKey = sanitizeBoldPublicApiKey(import.meta.env.VITE_BOLD_API_KEY);
-        if (!publicApiKey) {
-          const settings = await getBillingSettingsFromFirestore().catch(() => null);
-          publicApiKey = sanitizeBoldPublicApiKey(settings?.boldPublicApiKey);
-        }
-
-        if (!publicApiKey || !scriptLoaded || typeof window.BoldCheckout !== 'function') {
-          return false;
-        }
-
-        const amountNote = invoice.amount ? ` · Total: ${invoice.amount}` : '';
-        const description = `Factura ${invoice.reference} CC ${invoice.cedula}${amountNote}${
-          invoice.concept ? ` - ${invoice.concept}` : ''
-        }`.slice(0, 100);
-        const redirectionUrl =
-          window.location.protocol === 'https:'
-            ? `${window.location.origin}/tramites.html?bold_return=1&cedula=${encodeURIComponent(
-                invoice.cedula
-              )}&ref=${encodeURIComponent(invoice.reference)}#consulta-pagos`
-            : undefined;
-
-        try {
-          document.querySelectorAll('bold-embedded-checkout').forEach((el) => el.remove());
-          const checkout = new window.BoldCheckout({
-            apiKey: publicApiKey,
-            description,
-            redirectionUrl,
-            renderMode: 'embedded',
-          });
-          onCheckoutStarted?.(invoice);
-          checkout.open();
-          return true;
-        } catch {
-          return false;
-        }
-      };
-
       const contentType = configRes.headers.get('content-type') || '';
       if (!contentType.toLowerCase().includes('application/json')) {
-        // Static hosting (e.g. GitHub Pages) has no /api/* server: open Bold's official
-        // zero-backend Botón de Pagos (open-amount) using ONLY the public Identity Key.
-        if (await tryOpenPublicEmbeddedCheckout()) {
-          return;
-        }
-
-        onError(
-          'Para activar pagos directos sin servidor, ingresa tu Llave de identidad pública de Bold en Panel Admin → Pagos → Impuestos y Bold.'
-        );
+        onError('No se pudo conectar con el servidor de pagos Bold. Intenta nuevamente.');
         return;
       }
 
       const data = (await configRes.json()) as {
-        code?: string;
         apiKey?: string;
         orderId?: string;
         amount?: string;
@@ -218,111 +155,78 @@ export default function BoldPayButton({
       };
 
       if (
-        (!configRes.ok &&
-          (configRes.status === 503 || data.code === 'BOLD_NOT_CONFIGURED')) &&
-        (await tryOpenPublicEmbeddedCheckout())
+        !configRes.ok ||
+        !data.apiKey ||
+        !data.orderId ||
+        !data.amount ||
+        !data.integritySignature
       ) {
-        return;
-      }
-
-      if (!configRes.ok || !data.apiKey || !data.orderId) {
         onError(
-          data.error || 'No se pudo inicializar el Botón de Pagos Bold. Intenta nuevamente.'
+          data.error ||
+            'No se pudo preparar el pago con el valor exacto en Bold. Verifica la configuración e intenta nuevamente.'
         );
         return;
       }
 
-      if (scriptLoaded && typeof window.BoldCheckout === 'function') {
-        const checkoutParams: BoldCheckoutConfig = {
-          orderId: data.orderId,
-          apiKey: data.apiKey,
-          description: data.description || `Factura ${invoice.reference}`,
-          renderMode: 'embedded',
-        };
-
-        if (data.amount && data.integritySignature) {
-          checkoutParams.amount = data.amount;
-          checkoutParams.currency = data.currency || 'COP';
-          checkoutParams.integritySignature = data.integritySignature;
-        }
-
-        if (data.redirectionUrl) {
-          checkoutParams.redirectionUrl = data.redirectionUrl;
-        }
-
-        try {
-          document.querySelectorAll('bold-embedded-checkout').forEach((el) => el.remove());
-          const checkout = new window.BoldCheckout(checkoutParams);
-          onCheckoutStarted?.(invoice, data.orderId);
-          checkout.open();
-          return;
-        } catch {
-          // Retry Bold official Botón de Pagos in redirect mode (uses Botón de Pagos keys, no Link API needed)
-          try {
-            const redirectCheckout = new window.BoldCheckout({
-              ...checkoutParams,
-              renderMode: 'redirect',
-            });
-            onCheckoutStarted?.(invoice, data.orderId);
-            redirectCheckout.open();
-            return;
-          } catch {
-            // Fall through to hosted Bold Payment Link below
-          }
-        }
-      }
-
-      // Fallback to hosted Bold Payment Link if browser blocks third-party checkout script
-      const linkRes = await fetch(resolveApiUrl('/api/bold/create-link'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          invoiceId: invoice.id,
-          storageMode: invoice.storageMode,
-          cedula: invoice.cedula,
-          reference: invoice.reference,
-          amount: invoice.amount,
-          concept: invoice.concept,
-        }),
-      });
-
-      const linkData = (await linkRes.json().catch(() => null)) as {
-        paymentLinkId?: string;
-        url?: string;
-        error?: string;
-      } | null;
-
-      if (!linkRes.ok || !linkData?.url || !isAllowedBoldCheckoutUrl(linkData.url)) {
+      if (!scriptLoaded || typeof window.BoldCheckout !== 'function') {
         onError(
-          linkData?.error ||
-            'No se pudo cargar la librería de Bold en tu navegador. Verifica tu conexión o desactiva bloqueadores e intenta nuevamente.'
+          'No se pudo cargar la pasarela de Bold en tu navegador. Verifica tu conexión o desactiva bloqueadores e intenta nuevamente.'
         );
         return;
       }
 
-      onCheckoutStarted?.(invoice, linkData.paymentLinkId);
-      onFallbackCheckoutUrl?.(linkData.url);
-      navigateToBoldUrl(linkData.url);
+      const checkoutParams: SignedBoldInvoiceConfig = {
+        orderId: data.orderId,
+        apiKey: data.apiKey,
+        currency: data.currency || 'COP',
+        amount: data.amount,
+        integritySignature: data.integritySignature,
+        description: data.description || `Factura ${invoice.reference}`,
+        renderMode: 'embedded',
+      };
+
+      if (data.redirectionUrl) {
+        checkoutParams.redirectionUrl = data.redirectionUrl;
+      }
+
+      try {
+        document.querySelectorAll('bold-embedded-checkout').forEach((el) => el.remove());
+        const checkout = new window.BoldCheckout(checkoutParams);
+        onCheckoutStarted?.(invoice, data.orderId);
+        checkout.open();
+      } catch {
+        const redirectCheckout = new window.BoldCheckout({
+          ...checkoutParams,
+          renderMode: 'redirect',
+        });
+        onCheckoutStarted?.(invoice, data.orderId);
+        redirectCheckout.open();
+      }
     } catch {
-      onError('Error de conexión al abrir el Botón de Pagos Bold. Intenta nuevamente.');
+      onError('Error de conexión al abrir la pasarela de pagos Bold. Intenta nuevamente.');
     } finally {
       setBusy(false);
     }
   };
 
+  const buttonLabel =
+    resolvedAmountCop >= 1000
+      ? `Pagar ${formatCopAmount(resolvedAmountCop)}`
+      : 'Pagar con Bold';
+
   return (
     <button
       type="button"
-      onClick={() => void handleOpenBoldButton()}
-      disabled={busy || disabled}
-      className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[#121E6C] hover:bg-[#1B2B8F] disabled:opacity-60 text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shadow-xs"
+      onClick={() => void handleOpenBoldCheckout()}
+      disabled={busy || disabled || resolvedAmountCop < 1000}
+      className="inline-flex items-center justify-center gap-2 min-h-[40px] px-5 py-2 rounded-full bg-[#121E6C] hover:bg-[#1B2B8F] disabled:opacity-60 text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shadow-xs"
     >
       {busy ? (
         <Loader2 className="w-4 h-4 text-white animate-spin" />
       ) : (
         <CreditCard className="w-4 h-4 text-[#FF2947]" />
       )}
-      <span>{busy ? 'Cargando...' : 'Cancelar saldo'}</span>
+      <span>{busy ? 'Conectando a Bold...' : buttonLabel}</span>
     </button>
   );
 }

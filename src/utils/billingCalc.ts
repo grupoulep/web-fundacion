@@ -57,7 +57,8 @@ export function clampCopAmount(val: unknown): number {
 export function parseCopAmount(raw: string): number {
   const cleaned = (raw || '').trim();
   if (!cleaned) return 0;
-  const digits = cleaned.replace(/[^\d]/g, '');
+  const withoutTrailingDecimals = cleaned.replace(/[.,]\d{2}(?=\s*(?:cop)?$)/i, '');
+  const digits = withoutTrailingDecimals.replace(/[^\d]/g, '');
   if (!digits) return 0;
   const parsed = Number.parseInt(digits, 10);
   if (!Number.isFinite(parsed) || parsed <= 0) return 0;
