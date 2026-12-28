@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { getBillingSettingsFromFirestore } from '../security/firestoreTramites';
 import { sanitizeBoldPublicApiKey } from '../utils/billingCalc';
-import { resolveApiUrl } from '../lib/apiUrl';
+import { resolveApiUrl, resolveSupabaseEdgeFunction } from '../lib/apiUrl';
 
 const BOLD_BUTTON_SCRIPT_SRC = 'https://checkout.bold.co/library/boldPaymentButton.js';
 const PRESET_AMOUNTS = [20_000, 50_000, 100_000, 200_000];
@@ -226,8 +226,61 @@ export default function BoldDonationWidget({
         }
       };
 
-      const contentType = configRes.headers.get('content-type') || '';
-      if (!contentType.toLowerCase().includes('application/json')) {
+      const parseJsonResult = async (res: Response) => {
+        const contentType = res.headers.get('content-type') || '';
+        if (!contentType.toLowerCase().includes('application/json')) {
+          return { ok: false, isJson: false, status: res.status, data: null };
+        }
+        const json = (await res.json()) as {
+          code?: string;
+          apiKey?: string;
+          orderId?: string;
+          amount?: string;
+          currency?: string;
+          integritySignature?: string;
+          description?: string;
+          redirectionUrl?: string;
+          error?: string;
+        };
+        return { ok: res.ok, isJson: true, status: res.status, data: json };
+      };
+
+      let resolvedResult = await parseJsonResult(configRes);
+
+      const shouldTryEdgeFallback =
+        !resolvedResult.ok &&
+        (!resolvedResult.isJson ||
+          resolvedResult.status === 404 ||
+          resolvedResult.status === 405 ||
+          resolvedResult.status === 503 ||
+          resolvedResult.data?.code === 'BOLD_NOT_CONFIGURED');
+
+      if (shouldTryEdgeFallback) {
+        const edgeFn = resolveSupabaseEdgeFunction('bold-checkout-config');
+        if (edgeFn) {
+          try {
+            const edgeRes = await fetch(edgeFn.url, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                apikey: edgeFn.anonKey,
+                Authorization: `Bearer ${edgeFn.anonKey}`,
+              },
+              body: JSON.stringify({ ...payload, mode: 'donation' }),
+            });
+            const edgeResult = await parseJsonResult(edgeRes);
+            if (edgeResult.ok && edgeResult.data?.apiKey && edgeResult.data?.orderId) {
+              resolvedResult = edgeResult;
+            } else if (!resolvedResult.isJson && edgeResult.isJson) {
+              resolvedResult = edgeResult;
+            }
+          } catch {
+            // Keep primary response
+          }
+        }
+      }
+
+      if (!resolvedResult.isJson) {
         // Static hosting (e.g. GitHub Pages) has no /api/* server: open Bold's official
         // zero-backend Botón de Pagos (open-amount) using ONLY the public Identity Key.
         if (await tryOpenPublicDonationCheckout()) {
@@ -235,32 +288,22 @@ export default function BoldDonationWidget({
         }
 
         setErrorMsg(
-          'Para activar donaciones directas sin servidor, ingresa tu Llave de identidad pública de Bold en Panel Admin → Pagos → Impuestos y Bold.'
+          'Para activar donaciones directas sin servidor, despliega la función bold-checkout-config en Supabase o ingresa tu Llave de identidad pública de Bold en Panel Admin → Pagos → Impuestos y Bold.'
         );
         return;
       }
 
-      const data = (await configRes.json()) as {
-        code?: string;
-        apiKey?: string;
-        orderId?: string;
-        amount?: string;
-        currency?: string;
-        integritySignature?: string;
-        description?: string;
-        redirectionUrl?: string;
-        error?: string;
-      };
+      const data = resolvedResult.data!;
 
       if (
-        (!configRes.ok &&
-          (configRes.status === 503 || data.code === 'BOLD_NOT_CONFIGURED')) &&
+        !resolvedResult.ok &&
+        (resolvedResult.status === 503 || data.code === 'BOLD_NOT_CONFIGURED') &&
         (await tryOpenPublicDonationCheckout())
       ) {
         return;
       }
 
-      if (!configRes.ok || !data.apiKey || !data.orderId) {
+      if (!resolvedResult.ok || !data.apiKey || !data.orderId) {
         setErrorMsg(
           data.error || 'No se pudo iniciar la donación con Bold. Intenta nuevamente.'
         );

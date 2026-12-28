@@ -133,6 +133,106 @@ Deno.serve(async (req: Request) => {
     });
   }
 
+  const mode = body.mode === 'donation' ? 'donation' : 'invoice';
+
+  const rawSupabaseUrl = (Deno.env.get('SUPABASE_URL') ?? '').trim();
+  let supabaseUrl = '';
+  if (rawSupabaseUrl) {
+    try {
+      const parsed = new URL(rawSupabaseUrl);
+      if (parsed.protocol === 'https:' && parsed.hostname) {
+        supabaseUrl = parsed.origin;
+      }
+    } catch {
+      supabaseUrl = '';
+    }
+  }
+  const serviceRoleKey = (Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '').trim();
+
+  const redirectionOrigin = allowedOrigin.startsWith('https://')
+    ? allowedOrigin
+    : 'https://fundacionulep.fun';
+  const redirectionUrl = `${redirectionOrigin}/tramites.html`;
+
+  if (mode === 'donation') {
+    const rawDonationAmount =
+      typeof body.amount === 'number'
+        ? String(Math.round(body.amount))
+        : typeof body.amount === 'string'
+        ? body.amount.trim().slice(0, 40)
+        : '';
+    const donorName =
+      typeof body.donorName === 'string'
+        ? body.donorName.replace(/[\r\n<>]/g, ' ').trim().slice(0, 60)
+        : '';
+
+    const amountCop = parseCopAmount(rawDonationAmount);
+    if (amountCop > 0 && amountCop < 1000) {
+      return new Response(
+        JSON.stringify({
+          error: 'Bold requiere un valor mínimo de $1.000 COP para donaciones en línea.',
+        }),
+        { status: 400, headers }
+      );
+    }
+    if (amountCop > 50_000_000) {
+      return new Response(
+        JSON.stringify({
+          error: 'El monto máximo por transacción en línea es de $50.000.000 COP.',
+        }),
+        { status: 400, headers }
+      );
+    }
+
+    const orderId = `DON-ULEP-${Date.now().toString(36).toUpperCase()}-${randomHex(3)}`.slice(0, 60);
+    const currency = 'COP';
+    const amountStr = amountCop >= 1000 ? String(amountCop) : '';
+    const integritySignature = amountStr
+      ? await sha256Hex(`${orderId}${amountStr}${currency}${boldSecretKey}`)
+      : '';
+    const description = (
+      donorName
+        ? `Donación La Fundación ULEP - ${donorName}`
+        : 'Donación voluntaria La Fundación ULEP'
+    ).slice(0, 100);
+
+    if (supabaseUrl && serviceRoleKey) {
+      try {
+        const supabase = createClient(supabaseUrl, serviceRoleKey);
+        await supabase.from('bold_payments').insert({
+          payment_link_id: orderId,
+          checkout_url: 'https://checkout.bold.co/library/boldPaymentButton.js',
+          invoice_id: 'DONACION',
+          cedula: '',
+          reference: orderId,
+          concept: description,
+          amount_display: amountCop >= 1000 ? `$${amountCop.toLocaleString('es-CO')}` : 'Monto abierto',
+          amount_cop: amountStr || '0',
+          currency,
+          status: 'PENDING',
+          event_type: 'SESSION_CREATED',
+          firestore_synced: false,
+        });
+      } catch {
+        // Non-blocking audit log
+      }
+    }
+
+    return new Response(
+      JSON.stringify({
+        apiKey: boldApiKey,
+        orderId,
+        amount: amountStr || undefined,
+        currency,
+        integritySignature: integritySignature || undefined,
+        description,
+        redirectionUrl,
+        amountCop,
+      }),
+      { status: 201, headers }
+    );
+  }
+
   const rawCedula = typeof body.cedula === 'string' ? body.cedula.replace(/\D/g, '') : '';
   const reference = typeof body.reference === 'string' ? body.reference.trim().slice(0, 60) : '';
   const invoiceId = typeof body.invoiceId === 'string' ? body.invoiceId.trim() : '';
@@ -186,24 +286,6 @@ Deno.serve(async (req: Request) => {
     rawConcept ? `Factura ${reference} - ${rawConcept}` : `Factura ${reference} - La Fundación ULEP`
   ).slice(0, 100);
 
-  const redirectionOrigin = allowedOrigin.startsWith('https://')
-    ? allowedOrigin
-    : 'https://fundacionulep.fun';
-  const redirectionUrl = `${redirectionOrigin}/tramites.html`;
-
-  const rawSupabaseUrl = (Deno.env.get('SUPABASE_URL') ?? '').trim();
-  let supabaseUrl = '';
-  if (rawSupabaseUrl) {
-    try {
-      const parsed = new URL(rawSupabaseUrl);
-      if (parsed.protocol === 'https:' && parsed.hostname) {
-        supabaseUrl = parsed.origin;
-      }
-    } catch {
-      supabaseUrl = '';
-    }
-  }
-  const serviceRoleKey = (Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '').trim();
   if (supabaseUrl && serviceRoleKey) {
     try {
       const supabase = createClient(supabaseUrl, serviceRoleKey);
