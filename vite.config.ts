@@ -43,7 +43,6 @@ export default defineConfig(({ command }) => {
               // Ignore invalid URL
             }
           }
-          const chatFlowOrigin = 'https://chat-pagina-web.onrender.com';
           const csp = [
             "default-src 'self'",
             "script-src 'self' https://checkout.bold.co https://apis.google.com https://www.gstatic.com https://fluted-graph-72ts5.firebaseapp.com",
@@ -51,8 +50,8 @@ export default defineConfig(({ command }) => {
             "img-src 'self' https: data:",
             "font-src 'self' https: data: https://fonts.gstatic.com",
             "media-src 'self'",
-            `connect-src 'self'${extraApiOrigin}${extraSupabaseOrigins} https://*.supabase.co wss://*.supabase.co ${chatFlowOrigin} https://checkout.bold.co https://*.bold.co https://formsubmit.co https://*.googleapis.com https://apis.google.com https://accounts.google.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com`,
-            `frame-src 'self' ${chatFlowOrigin} https://checkout.bold.co https://*.bold.co https://fluted-graph-72ts5.firebaseapp.com https://accounts.google.com https://apis.google.com`,
+            `connect-src 'self'${extraApiOrigin}${extraSupabaseOrigins} https://*.supabase.co wss://*.supabase.co https://checkout.bold.co https://*.bold.co https://formsubmit.co https://*.googleapis.com https://apis.google.com https://accounts.google.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com`,
+            "frame-src 'self' https://checkout.bold.co https://*.bold.co https://fluted-graph-72ts5.firebaseapp.com https://accounts.google.com https://apis.google.com",
             "form-action 'self' https://checkout.bold.co https://*.bold.co https://formsubmit.co",
             "base-uri 'self'",
             "object-src 'none'",

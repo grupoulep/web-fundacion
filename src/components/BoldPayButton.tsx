@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import type { PaymentRecord } from '../security/firestoreTramites';
 import { formatCopAmount, parseCopAmount } from '../utils/billingCalc';
-import { resolveApiUrl } from '../lib/apiUrl';
+import { resolveApiUrl, resolveSupabaseEdgeFunction } from '../lib/apiUrl';
 
 const BOLD_BUTTON_SCRIPT_SRC = 'https://checkout.bold.co/library/boldPaymentButton.js';
 
@@ -140,49 +140,121 @@ export default function BoldPayButton({
 
     setBusy(true);
     try {
-      const [configRes, scriptLoaded] = await Promise.all([
-        fetch(resolveApiUrl('/api/bold/checkout-config'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            invoiceId: invoice.id,
-            storageMode: invoice.storageMode,
-            cedula: invoice.cedula,
-            reference: invoice.reference,
-            amount: invoice.amount,
-            amountCop: resolvedAmountCop,
-            concept: invoice.concept,
-          }),
-        }),
+      const requestPayload = JSON.stringify({
+        invoiceId: invoice.id,
+        storageMode: invoice.storageMode,
+        cedula: invoice.cedula,
+        reference: invoice.reference,
+        amount: invoice.amount,
+        amountCop: resolvedAmountCop,
+        concept: invoice.concept,
+      });
+
+      const parseCheckoutResponse = async (res: Response) => {
+        const contentType = res.headers.get('content-type') || '';
+        if (!contentType.toLowerCase().includes('application/json')) {
+          return { ok: false, isJson: false, status: res.status, data: null };
+        }
+        const json = (await res.json()) as {
+          apiKey?: string;
+          orderId?: string;
+          amount?: string;
+          currency?: string;
+          integritySignature?: string;
+          description?: string;
+          redirectionUrl?: string;
+          code?: string;
+          error?: string;
+        };
+        return { ok: res.ok, isJson: true, status: res.status, data: json };
+      };
+
+      const fetchSignedCheckoutConfig = async () => {
+        let primaryResult: Awaited<ReturnType<typeof parseCheckoutResponse>> | null = null;
+        try {
+          const primaryRes = await fetch(resolveApiUrl('/api/bold/checkout-config'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: requestPayload,
+          });
+          primaryResult = await parseCheckoutResponse(primaryRes);
+          if (
+            primaryResult.ok &&
+            primaryResult.data?.apiKey &&
+            primaryResult.data?.orderId &&
+            primaryResult.data?.amount &&
+            primaryResult.data?.integritySignature
+          ) {
+            return primaryResult;
+          }
+        } catch {
+          primaryResult = null;
+        }
+
+        // Static GitHub Pages or unconfigured backend fallback -> Supabase Edge Function
+        const shouldTryEdgeFallback =
+          !primaryResult ||
+          !primaryResult.isJson ||
+          primaryResult.status === 404 ||
+          primaryResult.status === 405 ||
+          primaryResult.status === 503 ||
+          primaryResult.data?.code === 'BOLD_NOT_CONFIGURED';
+
+        if (shouldTryEdgeFallback) {
+          const edgeFn = resolveSupabaseEdgeFunction('bold-checkout-config');
+          if (edgeFn) {
+            try {
+              const edgeRes = await fetch(edgeFn.url, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  apikey: edgeFn.anonKey,
+                  Authorization: `Bearer ${edgeFn.anonKey}`,
+                },
+                body: requestPayload,
+              });
+              const edgeResult = await parseCheckoutResponse(edgeRes);
+              if (
+                edgeResult.ok &&
+                edgeResult.data?.apiKey &&
+                edgeResult.data?.orderId &&
+                edgeResult.data?.amount &&
+                edgeResult.data?.integritySignature
+              ) {
+                return edgeResult;
+              }
+              if (!primaryResult?.isJson && edgeResult.isJson) {
+                return edgeResult;
+              }
+            } catch {
+              // Keep primary result error
+            }
+          }
+        }
+
+        return primaryResult;
+      };
+
+      const [configResult, scriptLoaded] = await Promise.all([
+        fetchSignedCheckoutConfig(),
         loadBoldPaymentButtonScript(),
       ]);
 
-      const contentType = configRes.headers.get('content-type') || '';
-      if (!contentType.toLowerCase().includes('application/json')) {
+      if (!configResult || !configResult.isJson) {
         onError('No se pudo conectar con el servidor de pagos Bold. Intenta nuevamente.');
         return;
       }
 
-      const data = (await configRes.json()) as {
-        apiKey?: string;
-        orderId?: string;
-        amount?: string;
-        currency?: string;
-        integritySignature?: string;
-        description?: string;
-        redirectionUrl?: string;
-        error?: string;
-      };
-
+      const data = configResult.data;
       if (
-        !configRes.ok ||
-        !data.apiKey ||
-        !data.orderId ||
-        !data.amount ||
-        !data.integritySignature
+        !configResult.ok ||
+        !data?.apiKey ||
+        !data?.orderId ||
+        !data?.amount ||
+        !data?.integritySignature
       ) {
         onError(
-          data.error ||
+          data?.error ||
             'No se pudo preparar el pago con el valor exacto en Bold. Verifica la configuración e intenta nuevamente.'
         );
         return;
