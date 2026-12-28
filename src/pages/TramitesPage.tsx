@@ -12,7 +12,6 @@ import {
   AlertCircle,
   ChevronDown,
   Download,
-  ShieldCheck,
   Lock,
   Loader2,
 } from 'lucide-react';
@@ -657,9 +656,6 @@ function PublicConsultaPagosPanel({
               <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-white truncate">
                 Botón de Pagos en Línea
               </h2>
-              <p className="text-xs text-white/75 tabular-nums truncate">
-                La Fundación ULEP · NIT {nit}
-              </p>
             </div>
           </div>
 
@@ -668,27 +664,6 @@ function PublicConsultaPagosPanel({
               <Lock className="w-3.5 h-3.5 text-[#FF2947] shrink-0" />
               <span className="whitespace-nowrap">Pago seguro</span>
             </div>
-            <span aria-hidden="true" className="h-4 w-px bg-white/20" />
-            <svg
-              viewBox="0 0 88 26"
-              fill="none"
-              role="img"
-              aria-label="Bold"
-              className="h-6 w-auto shrink-0"
-            >
-              <text
-                x="0"
-                y="21"
-                fill="#FFFFFF"
-                fontFamily="system-ui, -apple-system, sans-serif"
-                fontWeight="900"
-                fontSize="24"
-                letterSpacing="-0.04em"
-              >
-                bold
-              </text>
-              <circle cx="62" cy="18.5" r="3.2" fill="#FF2947" />
-            </svg>
           </div>
         </div>
 
@@ -1219,11 +1194,7 @@ function PublicConsultaPagosPanel({
         )}
 
         {/* Unified Bold Trust Footer */}
-        <div className="px-5 sm:px-8 py-3.5 bg-[#F8FAFC] border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-          <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
-            <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
-            <span>Procesado con Botón de Pagos Bold · Confirmación por webhook</span>
-          </span>
+        <div className="px-5 sm:px-8 py-3.5 bg-[#F8FAFC] border-t border-slate-200 flex flex-wrap items-center justify-end gap-2 text-xs text-slate-500">
           <span>PSE · Visa · Mastercard · Amex · Nequi · Bancolombia</span>
         </div>
       </div>
