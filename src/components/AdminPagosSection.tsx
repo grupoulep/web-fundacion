@@ -930,11 +930,11 @@ export default function AdminPagosSection({
                               <div className="space-y-0.5">
                                 <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700">
                                   <CheckCircle2 className="w-4 h-4 shrink-0" />
-                                  <span>Aprobado · Pagado</span>
+                                  <span>Ya pagada</span>
                                 </span>
                                 {boldApproved && (
                                   <p className="text-[11px] font-semibold text-emerald-600">
-                                    Confirmado por webhook Bold
+                                    Transacción aprobada vía Bold
                                   </p>
                                 )}
                               </div>
@@ -989,7 +989,7 @@ export default function AdminPagosSection({
                                   onClick={() => void handleToggleRowStatus(item)}
                                   className="px-2.5 py-1.5 rounded-lg border border-border-subtle bg-surface hover:bg-surface-secondary disabled:opacity-50 text-xs font-semibold text-ink transition-colors cursor-pointer"
                                 >
-                                  {item.isPaid ? 'Marcar pendiente' : 'Marcar pagado'}
+                                  {item.isPaid ? 'Marcar pendiente' : 'Marcar pagada'}
                                 </button>
                                 <button
                                   type="button"

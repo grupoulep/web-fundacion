@@ -2689,9 +2689,32 @@ async function startServer() {
     raw: unknown
   ): 'APPROVED' | 'REJECTED' | 'PENDING' | 'VOIDED' | 'EXPIRED' => {
     const val = String(raw ?? '').trim().toUpperCase();
-    if (val === 'PAID' || val === 'APPROVED' || val === 'SALE_APPROVED') return 'APPROVED';
-    if (val === 'REJECTED' || val === 'FAILED' || val === 'SALE_REJECTED') return 'REJECTED';
-    if (val === 'VOIDED' || val === 'CANCELLED' || val === 'VOID_APPROVED') return 'VOIDED';
+    if (
+      val === 'PAID' ||
+      val === 'APPROVED' ||
+      val === 'SALE_APPROVED' ||
+      val === 'COMPLETED' ||
+      val === 'SUCCEEDED' ||
+      val === 'SUCCESS'
+    ) {
+      return 'APPROVED';
+    }
+    if (
+      val === 'REJECTED' ||
+      val === 'FAILED' ||
+      val === 'SALE_REJECTED' ||
+      val === 'DECLINED'
+    ) {
+      return 'REJECTED';
+    }
+    if (
+      val === 'VOIDED' ||
+      val === 'CANCELLED' ||
+      val === 'CANCELED' ||
+      val === 'VOID_APPROVED'
+    ) {
+      return 'VOIDED';
+    }
     if (val === 'EXPIRED') return 'EXPIRED';
     return 'PENDING';
   };
@@ -2761,7 +2784,13 @@ async function startServer() {
                 ? (remote.payload as Record<string, unknown>)
                 : remote;
             const rawStatus =
-              payload.payment_status ?? payload.status ?? remote.payment_status ?? remote.status;
+              payload.payment_status ??
+              payload.tx_status ??
+              payload.transaction_status ??
+              payload.status ??
+              remote.payment_status ??
+              remote.tx_status ??
+              remote.status;
             const normalizedStatus = normalizeBoldRemoteStatus(rawStatus);
             const totalObj =
               payload.amount && typeof payload.amount === 'object'
@@ -2801,15 +2830,36 @@ async function startServer() {
             let reconciledCedula = knownCedula;
             let reconciledRef = knownReference;
 
-            // Server-to-server verified approval directly from Bold API: reconcile immediately
-            if (normalizedStatus === 'APPROVED') {
+            // Server-to-server verified terminal status directly from Bold API: reconcile immediately
+            if (
+              normalizedStatus === 'APPROVED' ||
+              normalizedStatus === 'REJECTED' ||
+              normalizedStatus === 'VOIDED' ||
+              normalizedStatus === 'EXPIRED'
+            ) {
+              const apiEventType =
+                normalizedStatus === 'APPROVED'
+                  ? 'API_VERIFIED_APPROVED'
+                  : normalizedStatus === 'VOIDED'
+                    ? 'API_VERIFIED_VOIDED'
+                    : normalizedStatus === 'EXPIRED'
+                      ? 'API_VERIFIED_EXPIRED'
+                      : 'API_VERIFIED_REJECTED';
+
+              const persistedStatus: 'APPROVED' | 'REJECTED' | 'VOIDED' =
+                normalizedStatus === 'APPROVED'
+                  ? 'APPROVED'
+                  : normalizedStatus === 'VOIDED'
+                    ? 'VOIDED'
+                    : 'REJECTED';
+
               const sbSync = await mirrorConfirmedBoldToSupabase({
                 candidates: [rawId, remotePaymentId].filter(Boolean),
                 invoiceId: knownInvoiceId,
                 cedula: knownCedula,
                 reference: knownReference,
-                status: 'APPROVED',
-                eventType: 'API_VERIFIED_APPROVED',
+                status: persistedStatus,
+                eventType: apiEventType,
                 boldPaymentId: remotePaymentId,
                 boldSubject: rawId,
                 paymentMethod,
@@ -2824,13 +2874,25 @@ async function startServer() {
               reconciledCedula = sbSync.cedula || knownCedula;
               reconciledRef = sbSync.reference || knownReference;
 
+              let invoiceMarkedPaid = sbSync.supabasePaymentUpdated;
+
+              if (persistedStatus === 'APPROVED' && isSqlConfigured && reconciledCedula) {
+                const sqlPaidRow = await markPaymentPaidByCedula(
+                  reconciledCedula,
+                  'bold-api-verify'
+                ).catch(() => null);
+                if (sqlPaidRow?.isPaid) {
+                  invoiceMarkedPaid = true;
+                }
+              }
+
               upsertFallbackBoldConfirmation({
                 candidates: [rawId, remotePaymentId].filter(Boolean),
                 invoiceId: reconciledInvoiceId,
                 cedula: reconciledCedula,
                 reference: reconciledRef,
-                status: 'APPROVED',
-                eventType: 'API_VERIFIED_APPROVED',
+                status: persistedStatus,
+                eventType: apiEventType,
                 boldPaymentId: remotePaymentId,
                 boldSubject: rawId,
                 paymentMethod,
@@ -2839,14 +2901,14 @@ async function startServer() {
                 amountCop: safeAmountCop,
                 currency,
                 transactionDate,
-                firestoreSynced: sbSync.supabasePaymentUpdated,
+                firestoreSynced: invoiceMarkedPaid,
               });
 
               if (isSqlConfigured) {
-                await recordBoldWebhookEvent({
+                const sqlRec = await recordBoldWebhookEvent({
                   webhookEventId: '',
-                  eventType: 'API_VERIFIED_APPROVED',
-                  status: 'APPROVED',
+                  eventType: apiEventType,
+                  status: persistedStatus,
                   boldPaymentId: remotePaymentId,
                   boldSubject: rawId,
                   metadataReference: rawId,
@@ -2855,7 +2917,10 @@ async function startServer() {
                   amountCop: safeAmountCop,
                   currency,
                   transactionDate,
-                }).catch(() => undefined);
+                }).catch(() => null);
+                if (invoiceMarkedPaid && sqlRec?.row?.id) {
+                  await markBoldPaymentFirestoreSynced(sqlRec.row.id).catch(() => {});
+                }
               }
             }
 
@@ -2999,11 +3064,22 @@ async function startServer() {
           const rawStatus =
             payload.payment_status ??
             payload.tx_status ??
+            payload.transaction_status ??
             payload.status ??
             remote.payment_status ??
+            remote.tx_status ??
             remote.status;
           const normalized = normalizeBoldRemoteStatus(rawStatus);
-          if (normalized !== 'APPROVED') return;
+          if (normalized === 'PENDING') return;
+
+          const apiEventType =
+            normalized === 'APPROVED'
+              ? 'API_RECONCILED_APPROVED'
+              : normalized === 'VOIDED'
+                ? 'API_RECONCILED_VOIDED'
+                : normalized === 'EXPIRED'
+                  ? 'API_RECONCILED_EXPIRED'
+                  : 'API_RECONCILED_REJECTED';
 
           const totalObj =
             payload.amount && typeof payload.amount === 'object'
@@ -3020,13 +3096,20 @@ async function startServer() {
           ).trim();
           const remotePaymentId = String(payload.payment_id ?? payload.transaction_id ?? '').trim();
 
+          const persistedStatus: 'APPROVED' | 'REJECTED' | 'VOIDED' =
+            normalized === 'APPROVED'
+              ? 'APPROVED'
+              : normalized === 'VOIDED'
+                ? 'VOIDED'
+                : 'REJECTED';
+
           const sbSync = await mirrorConfirmedBoldToSupabase({
             candidates: [orderId, remotePaymentId].filter(Boolean),
             invoiceId: session.invoiceId,
             cedula: session.cedula,
             reference: session.reference,
-            status: 'APPROVED',
-            eventType: 'API_RECONCILED_APPROVED',
+            status: persistedStatus,
+            eventType: apiEventType,
             boldPaymentId: remotePaymentId,
             boldSubject: orderId,
             paymentMethod,
@@ -3038,13 +3121,25 @@ async function startServer() {
             updatedBy: 'bold-api-reconcile',
           });
 
+          const resolvedCedula = sbSync.cedula || session.cedula;
+          let invoiceMarkedPaid = sbSync.supabasePaymentUpdated;
+          if (persistedStatus === 'APPROVED' && isSqlConfigured && resolvedCedula) {
+            const sqlPaidRow = await markPaymentPaidByCedula(
+              resolvedCedula,
+              'bold-api-reconcile'
+            ).catch(() => null);
+            if (sqlPaidRow?.isPaid) {
+              invoiceMarkedPaid = true;
+            }
+          }
+
           upsertFallbackBoldConfirmation({
             candidates: [orderId, remotePaymentId].filter(Boolean),
             invoiceId: sbSync.invoiceId || session.invoiceId,
-            cedula: sbSync.cedula || session.cedula,
+            cedula: resolvedCedula,
             reference: sbSync.reference || session.reference,
-            status: 'APPROVED',
-            eventType: 'API_RECONCILED_APPROVED',
+            status: persistedStatus,
+            eventType: apiEventType,
             boldPaymentId: remotePaymentId,
             boldSubject: orderId,
             paymentMethod,
@@ -3053,14 +3148,14 @@ async function startServer() {
             amountCop: safeAmt,
             currency,
             transactionDate,
-            firestoreSynced: sbSync.supabasePaymentUpdated,
+            firestoreSynced: invoiceMarkedPaid,
           });
 
           if (isSqlConfigured) {
-            await recordBoldWebhookEvent({
+            const sqlRec = await recordBoldWebhookEvent({
               webhookEventId: '',
-              eventType: 'API_RECONCILED_APPROVED',
-              status: 'APPROVED',
+              eventType: apiEventType,
+              status: persistedStatus,
               boldPaymentId: remotePaymentId,
               boldSubject: orderId,
               metadataReference: orderId,
@@ -3069,7 +3164,10 @@ async function startServer() {
               amountCop: safeAmt,
               currency,
               transactionDate,
-            }).catch(() => undefined);
+            }).catch(() => null);
+            if (invoiceMarkedPaid && sqlRec?.row?.id) {
+              await markBoldPaymentFirestoreSynced(sqlRec.row.id).catch(() => {});
+            }
           }
         } catch {
           // Non-fatal: skip transient Bold API timeout
@@ -3158,8 +3256,28 @@ async function startServer() {
       }
     }
 
+    if (isSqlConfigured) {
+      try {
+        const sqlPendingRows = await listBoldPaymentsByCedula(cleanCedula, 25);
+        for (const row of sqlPendingRows) {
+          if (String(row.status || '').toUpperCase() === 'PENDING' && row.paymentLinkId) {
+            addPending({
+              paymentLinkId: row.paymentLinkId,
+              invoiceId: row.invoiceId,
+              cedula: row.cedula || cleanCedula,
+              reference: row.reference,
+              amountCop: Number(row.amountCop) || 0,
+              createdAt: row.createdAt.toISOString(),
+            });
+          }
+        }
+      } catch {
+        // Continue with already collected sessions
+      }
+    }
+
     if (pendingForCedula.length > 0) {
-      await reconcilePendingBoldSessions(pendingForCedula, 3);
+      await reconcilePendingBoldSessions(pendingForCedula, 4);
     }
 
     type PublicBoldEntry = {

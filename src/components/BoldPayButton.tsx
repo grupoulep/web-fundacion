@@ -113,7 +113,7 @@ interface BoldPayButtonProps {
   onError: (message: string) => void;
   onClearError: () => void;
   onFallbackCheckoutUrl?: (url: string) => void;
-  onCheckoutStarted?: (invoice: PaymentRecord) => void;
+  onCheckoutStarted?: (invoice: PaymentRecord, orderId?: string) => void;
 }
 
 export default function BoldPayButton({
@@ -253,7 +253,7 @@ export default function BoldPayButton({
         try {
           document.querySelectorAll('bold-embedded-checkout').forEach((el) => el.remove());
           const checkout = new window.BoldCheckout(checkoutParams);
-          onCheckoutStarted?.(invoice);
+          onCheckoutStarted?.(invoice, data.orderId);
           checkout.open();
           return;
         } catch {
@@ -263,7 +263,7 @@ export default function BoldPayButton({
               ...checkoutParams,
               renderMode: 'redirect',
             });
-            onCheckoutStarted?.(invoice);
+            onCheckoutStarted?.(invoice, data.orderId);
             redirectCheckout.open();
             return;
           } catch {
@@ -287,6 +287,7 @@ export default function BoldPayButton({
       });
 
       const linkData = (await linkRes.json().catch(() => null)) as {
+        paymentLinkId?: string;
         url?: string;
         error?: string;
       } | null;
@@ -299,7 +300,7 @@ export default function BoldPayButton({
         return;
       }
 
-      onCheckoutStarted?.(invoice);
+      onCheckoutStarted?.(invoice, linkData.paymentLinkId);
       onFallbackCheckoutUrl?.(linkData.url);
       navigateToBoldUrl(linkData.url);
     } catch {
