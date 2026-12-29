@@ -302,7 +302,7 @@ export const DIRTY_DOZEN_TESTS: SecurityTestCase[] = [
     payload: {
       sessionId: 'chat_1234567890abcdefghij',
       sender: 'company',
-      senderName: 'La Fundación ULEP',
+      senderName: 'Fundación ULEP',
       text: 'Respuesta falsa',
     },
     expectedResult: 'PERMISSION_DENIED',

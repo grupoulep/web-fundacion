@@ -196,7 +196,7 @@ function mapDocToMessage(id: string, data: Record<string, unknown>): ChatMessage
     id,
     sessionId: String(data.sessionId ?? ''),
     sender,
-    senderName: String(data.senderName ?? (sender === 'company' ? 'La Fundación ULEP' : 'Visitante')),
+    senderName: String(data.senderName ?? (sender === 'company' ? 'Fundación ULEP' : 'Visitante')),
     text: String(data.text ?? ''),
     createdAt: created.iso,
     createdAtMs: created.ms,
@@ -443,7 +443,7 @@ export async function sendCompanyChatReply(input: {
   const text = clampMultiline(input.text, 1000);
   if (!text) return;
 
-  const senderName = clampSingleLine(input.senderName || 'La Fundación ULEP', 100);
+  const senderName = clampSingleLine(input.senderName || 'Fundación ULEP', 100);
   const sessionPath = `${CHAT_SESSIONS_COLLECTION}/${input.sessionId}`;
   const messagesPath = `${sessionPath}/${CHAT_MESSAGES_SUBCOLLECTION}`;
 

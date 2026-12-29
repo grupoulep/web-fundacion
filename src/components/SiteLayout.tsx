@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   ChevronDown,
+  ChevronRight,
   Menu,
   X,
   MapPin,
@@ -11,7 +12,12 @@ import {
   Facebook,
   Instagram,
   Linkedin,
-  Youtube
+  Youtube,
+  ReceiptText,
+  FileCheck2,
+  HeartHandshake,
+  FileText,
+  HelpCircle
 } from 'lucide-react';
 import { withBase } from '../security/paths';
 import { getMediaData, getOrgData } from '../security/vault';
@@ -25,7 +31,9 @@ interface SiteLayoutProps {
 
 interface SectionHighlight {
   label: string;
+  subtitle?: string;
   href: string;
+  icon?: React.ComponentType<{ className?: string }>;
 }
 
 interface SubItem {
@@ -53,9 +61,9 @@ const navGroups: NavGroup[] = [
     subitems: [
       {
         label: 'Inicio',
-        title: 'La Fundación ULEP',
+        title: 'Fundación ULEP',
         description:
-          'Conoce La Fundación ULEP, nuestra misión educativa, nuestra trayectoria institucional y el impacto social que impulsamos desde Popayán para estudiantes, emprendedores y comunidades de toda Colombia.',
+          'Conoce Fundación ULEP, nuestra misión educativa, nuestra trayectoria institucional y el impacto social que impulsamos desde Popayán para estudiantes, emprendedores y comunidades de toda Colombia.',
         href: '/',
         highlights: []
       },
@@ -75,10 +83,36 @@ const navGroups: NavGroup[] = [
         href: '/tramites.html',
         showRedirects: true,
         highlights: [
-          { label: 'Consulta de Pagos y tickets', href: '/tramites.html#consulta-pagos' },
-          { label: 'Solicitud de Paz y Salvo', href: '/tramites.html#paz-y-salvo' },
-          { label: 'Radicación de PQRS', href: '/tramites.html#pqrs' },
-          { label: 'Preguntas Frecuentes', href: '/tramites.html#preguntas-frecuentes' }
+          {
+            label: 'Pagos',
+            subtitle: 'Consulta y pago de facturas',
+            href: '/tramites.html#consulta-pagos',
+            icon: ReceiptText
+          },
+          {
+            label: 'Paz y Salvo',
+            subtitle: 'Descarga de certificados',
+            href: '/tramites.html#paz-y-salvo',
+            icon: FileCheck2
+          },
+          {
+            label: 'Donaciones',
+            subtitle: 'Aportes en línea y QR',
+            href: '/tramites.html#donaciones',
+            icon: HeartHandshake
+          },
+          {
+            label: 'PQRS',
+            subtitle: 'Radicación de solicitudes',
+            href: '/tramites.html#pqrs',
+            icon: FileText
+          },
+          {
+            label: 'Preguntas Frecuentes',
+            subtitle: 'Dudas y respuestas rápidas',
+            href: '/tramites.html#preguntas-frecuentes',
+            icon: HelpCircle
+          }
         ]
       },
       {
@@ -100,7 +134,7 @@ const navGroups: NavGroup[] = [
         label: 'Convenios',
         title: 'Convenios Empresariales',
         description:
-          'Conoce los convenios empresariales de La Fundación ULEP, con programas de formación corporativa, respaldo institucional y beneficios pensados para fortalecer a tus equipos de trabajo.',
+          'Conoce los convenios empresariales de la FUNDACIÓN ULEP, con programas de formación corporativa, respaldo institucional y beneficios pensados para fortalecer a tus equipos de trabajo.',
         href: '/empresa.html',
         highlights: []
       },
@@ -250,17 +284,17 @@ export default function SiteLayout({ children, subHeader }: SiteLayoutProps) {
         }`}
       >
         <div className="w-full max-w-6xl mx-auto px-4 sm:px-6">
-          <div className="w-full h-[68px] sm:h-[82px] lg:h-[92px] flex items-center justify-between gap-3 sm:gap-5 py-2 sm:py-3.5 lg:py-4">
+          <div className="w-full h-[60px] sm:h-[82px] lg:h-[92px] flex items-center justify-between gap-3 sm:gap-5 py-2 sm:py-3.5 lg:py-4">
             {/* Brand Logo on Left */}
             <a
               href={withBase('/')}
-              aria-label="Ir al inicio de La Fundación ULEP"
+              aria-label="Ir al inicio de la FUNDACIÓN ULEP"
               className="shrink-0 flex items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand rounded-full"
             >
               <img
                 src={withBase(media.logoPrimary)}
-                alt="La Fundación ULEP Logo"
-                className="w-[70px] sm:w-[92px] lg:w-[106px] h-[52px] sm:h-[72px] lg:h-[84px] object-contain"
+                alt="Fundación ULEP Logo"
+                className="w-[54px] sm:w-[92px] lg:w-[106px] h-[40px] sm:h-[72px] lg:h-[84px] object-contain"
               />
             </a>
 
@@ -316,25 +350,23 @@ export default function SiteLayout({ children, subHeader }: SiteLayoutProps) {
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="Ingresar al Campus Virtual"
-                className="group relative overflow-hidden inline-flex items-center justify-center gap-2 min-h-[40px] md:min-h-[46px] px-4 md:pl-5 md:pr-3 py-2 rounded-full text-[13px] md:text-sm font-bold tracking-tight transition-all duration-200 ease-out hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 bg-brand-dark hover:bg-brand text-on-brand border border-brand-dark hover:border-brand shadow-[0_2px_10px_-2px_rgba(23,37,84,0.32)] hover:shadow-[0_8px_20px_-6px_rgba(29,78,216,0.48)]"
+                className="group relative overflow-hidden inline-flex items-center justify-center gap-2 min-h-[40px] md:min-h-[46px] px-4 md:px-5 py-2 rounded-full text-[13px] md:text-sm font-bold tracking-tight transition-all duration-200 ease-out hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 bg-brand-dark hover:bg-brand text-on-brand border border-brand-dark hover:border-brand shadow-[0_2px_10px_-2px_rgba(23,37,84,0.32)] hover:shadow-[0_8px_20px_-6px_rgba(29,78,216,0.48)]"
               >
                 <span
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-0 -translate-x-full group-hover:translate-x-full transition-transform duration-700 ease-out bg-gradient-to-r from-transparent via-white/15 to-transparent"
                 />
                 <span className="relative z-10">Campus</span>
-                <span
+                <ArrowUpRight
                   aria-hidden="true"
-                  className="relative z-10 hidden md:inline-flex w-6 h-6 rounded-full bg-white/10 group-hover:bg-white/20 items-center justify-center transition-colors duration-200 shrink-0"
-                >
-                  <ArrowUpRight className="w-3.5 h-3.5 text-accent group-hover:text-white transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-                </span>
+                  className="relative z-10 hidden md:block w-4 h-4 text-accent group-hover:text-white transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 shrink-0"
+                />
               </a>
 
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-                className="md:hidden min-w-[42px] min-h-[42px] flex items-center justify-center rounded-full border border-border-subtle bg-white/90 text-brand-dark hover:bg-sky-50 hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand transition-colors cursor-pointer"
+                className="md:hidden min-w-[42px] min-h-[42px] flex items-center justify-center rounded-lg text-brand-dark hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand transition-colors cursor-pointer"
                 aria-label="Menú principal"
                 aria-expanded={mobileMenuOpen}
               >
@@ -380,31 +412,56 @@ export default function SiteLayout({ children, subHeader }: SiteLayoutProps) {
                     })}
                   </div>
 
-                  {/* Center-Left Area: Pure Paragraph Description for Hovered Section (Redirects Only for Trámites) */}
-                  <div className="flex-1 max-w-xl flex items-center text-left">
-                    {activeSubData && activeSubData.description && (
+                  {/* Right Area: Description or Trámites Service Buttons on Hover */}
+                  <div
+                    className={`flex-1 flex items-center text-left overflow-y-auto ${
+                      activeSubData?.showRedirects ? 'max-w-3xl' : 'max-w-xl'
+                    }`}
+                  >
+                    {activeSubData && (
                       <div className="w-full space-y-4 transition-all duration-200">
-                        <p className="text-[15px] lg:text-base leading-relaxed font-medium text-brand-dark/85">
-                          {activeSubData.description}
-                        </p>
-
-                        {activeSubData.showRedirects && activeSubData.highlights.length > 0 && (
-                          <div className="flex flex-col items-start gap-2 pt-3 border-t border-brand/15">
-                            {activeSubData.highlights.map((hl) => (
-                              <a
-                                key={hl.label}
-                                href={withBase(hl.href)}
-                                onClick={() => {
-                                  setMobileMenuOpen(false);
-                                  setActiveDesktopGroup(null);
-                                  setHoveredSubLabel(null);
-                                }}
-                                className="inline-block text-sm font-medium text-brand-dark/90 hover:text-brand origin-left hover:scale-105 transition-all duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand rounded"
-                              >
-                                {hl.label}
-                              </a>
-                            ))}
+                        {activeSubData.showRedirects && activeSubData.highlights.length > 0 ? (
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            {activeSubData.highlights.map((hl) => {
+                              const HighlightIcon = hl.icon;
+                              return (
+                                <a
+                                  key={hl.label}
+                                  href={withBase(hl.href)}
+                                  onClick={() => {
+                                    clearCloseTimeout();
+                                    setMobileMenuOpen(false);
+                                    setActiveDesktopGroup(null);
+                                    setHoveredSubLabel(null);
+                                  }}
+                                  className="group w-full text-left rounded-xl border border-slate-200/80 bg-white/80 hover:border-brand/50 hover:bg-sky-50/50 px-4 py-3 transition-all duration-200 ease-out cursor-pointer flex items-center justify-between gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
+                                >
+                                  <div className="flex items-center gap-3 min-w-0">
+                                    {HighlightIcon && (
+                                      <HighlightIcon className="w-5 h-5 text-brand group-hover:text-brand-dark shrink-0 transition-colors duration-200" />
+                                    )}
+                                    <div className="min-w-0">
+                                      <span className="block text-sm font-extrabold text-brand-dark group-hover:text-brand transition-colors truncate">
+                                        {hl.label}
+                                      </span>
+                                      {hl.subtitle && (
+                                        <span className="block text-xs text-ink-muted mt-0.5 truncate">
+                                          {hl.subtitle}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                  <ChevronRight className="w-4 h-4 text-ink-muted group-hover:text-brand group-hover:translate-x-0.5 transition-all shrink-0" />
+                                </a>
+                              );
+                            })}
                           </div>
+                        ) : (
+                          activeSubData.description && (
+                            <p className="text-[15px] lg:text-base leading-relaxed font-medium text-brand-dark/85">
+                              {activeSubData.description}
+                            </p>
+                          )
                         )}
                       </div>
                     )}
@@ -417,7 +474,7 @@ export default function SiteLayout({ children, subHeader }: SiteLayoutProps) {
 
         {/* Mobile Dropdown Navigation Menu */}
         {mobileMenuOpen && (
-          <div className="md:hidden absolute left-0 right-0 top-full w-full z-50 bg-gradient-to-b from-white/97 via-white/95 to-white/92 backdrop-blur-[48px] border-t border-brand/10 shadow-[0_24px_60px_-20px_rgba(23,37,84,0.22)] max-h-[calc(100vh-68px)] overflow-y-auto">
+          <div className="md:hidden absolute left-0 right-0 top-full w-full z-50 bg-gradient-to-b from-white/97 via-white/95 to-white/92 backdrop-blur-[48px] border-t border-brand/10 shadow-[0_24px_60px_-20px_rgba(23,37,84,0.22)] max-h-[calc(100vh-60px)] overflow-y-auto">
             <div className="max-w-6xl mx-auto px-5 pt-5 pb-7 space-y-5">
               {navGroups.map((group, idx) => (
                 <div
@@ -480,18 +537,18 @@ export default function SiteLayout({ children, subHeader }: SiteLayoutProps) {
               <a
                 href={withBase('/')}
                 className="inline-flex items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded"
-                aria-label="Inicio La Fundación ULEP"
+                aria-label="Inicio Fundación ULEP"
               >
                 <img
                   src={withBase(media.logoFooter)}
-                  alt="La Fundación ULEP Logo"
-                  className="h-11 sm:h-16 object-contain"
+                  alt="Fundación ULEP Logo"
+                  className="h-9 sm:h-16 object-contain"
                 />
               </a>
               <p className="text-[14px] text-on-brand/85 leading-relaxed max-w-sm">
                 Comprometidos con la educación, el acompañamiento integral y el desarrollo social sostenible de nuestra comunidad.
               </p>
-              <div className="flex items-center gap-2.5 sm:gap-3 pt-0.5">
+              <div className="flex items-center gap-4 pt-0.5">
                 {[
                   { label: 'Facebook', icon: Facebook },
                   { label: 'Instagram', icon: Instagram },
@@ -503,9 +560,9 @@ export default function SiteLayout({ children, subHeader }: SiteLayoutProps) {
                     href="#"
                     onClick={(e) => e.preventDefault()}
                     aria-label={label}
-                    className="w-10 h-10 rounded-lg bg-on-brand/10 hover:bg-accent text-on-brand hover:text-ink flex items-center justify-center transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    className="inline-flex items-center justify-center p-1.5 text-on-brand/85 hover:text-accent transition-all duration-200 hover:-translate-y-0.5 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded"
                   >
-                    <Icon className="w-4 h-4" />
+                    <Icon className="w-5 h-5" />
                   </a>
                 ))}
               </div>
@@ -596,7 +653,7 @@ export default function SiteLayout({ children, subHeader }: SiteLayoutProps) {
           {/* Bottom Copyright Bar */}
           <div className="mt-8 sm:mt-12 pt-5 sm:pt-6 border-t border-white/15 flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4 text-center sm:text-left text-[12.5px] text-on-brand/80">
             <p>
-              <span className="text-accent font-semibold">©</span> {new Date().getFullYear()} La Fundación ULEP. Todos los derechos reservados.
+              <span className="text-accent font-semibold">©</span> {new Date().getFullYear()} Fundación ULEP. Todos los derechos reservados.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 leading-relaxed">
               <a
@@ -616,7 +673,7 @@ export default function SiteLayout({ children, subHeader }: SiteLayoutProps) {
               <button
                 type="button"
                 onClick={() => setEmpresaChatOpen(true)}
-                className="inline-flex items-center px-3 py-1 rounded-lg bg-on-brand/10 hover:bg-accent text-on-brand hover:text-ink font-semibold transition-colors duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                className="inline-flex items-center px-3.5 py-1.5 rounded-full bg-on-brand/10 hover:bg-accent border border-white/15 hover:border-accent text-on-brand hover:text-ink font-semibold transition-all duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
                 Modo Empresa
               </button>

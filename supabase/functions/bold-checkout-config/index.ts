@@ -995,8 +995,8 @@ Deno.serve(async (req: Request) => {
     const integritySignature = await sha256Hex(`${orderId}${amountStr}${currency}${boldSecretKey}`);
     const description = (
       donorName
-        ? `Donación La Fundación ULEP - ${donorName}`
-        : 'Donación voluntaria La Fundación ULEP'
+        ? `Donación Fundación ULEP - ${donorName}`
+        : 'Donación voluntaria Fundación ULEP'
     ).slice(0, 100);
 
     let sessionPersisted = false;
@@ -1097,7 +1097,7 @@ Deno.serve(async (req: Request) => {
   const amountStr = String(amountCop);
   const integritySignature = await sha256Hex(`${orderId}${amountStr}${currency}${boldSecretKey}`);
   const description = (
-    rawConcept ? `Factura ${reference} - ${rawConcept}` : `Factura ${reference} - La Fundación ULEP`
+    rawConcept ? `Factura ${reference} - ${rawConcept}` : `Factura ${reference} - Fundación ULEP`
   ).slice(0, 100);
 
   let sessionPersisted = false;
@@ -1110,7 +1110,7 @@ Deno.serve(async (req: Request) => {
         invoice_id: invoiceId,
         cedula: rawCedula,
         reference,
-        concept: rawConcept || 'Pago institucional La Fundación ULEP',
+        concept: rawConcept || 'Pago institucional Fundación ULEP',
         amount_display: rawAmount || `$${amountCop.toLocaleString('es-CO')}`,
         amount_cop: amountStr,
         currency,

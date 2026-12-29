@@ -159,9 +159,7 @@ export default function PqrsPage() {
             <div className="lg:col-span-8 bg-surface rounded-2xl border border-border-subtle p-5 sm:p-9">
               {submittedRecord ? (
                 <div className="py-6 sm:py-8 space-y-5 text-center">
-                  <div className="w-12 h-12 rounded-xl bg-surface-secondary border border-border-subtle text-brand flex items-center justify-center mx-auto">
-                    <CheckCircle2 className="w-6 h-6" />
-                  </div>
+                  <CheckCircle2 className="w-9 h-9 text-brand mx-auto" />
                   <div>
                     <p className="text-xs font-bold text-brand uppercase tracking-wider tabular-nums">
                       Referencia: {submittedRecord.radicado}
@@ -178,7 +176,7 @@ export default function PqrsPage() {
                       <strong className="font-semibold text-ink">
                         {submittedRecord.pqrsType}
                       </strong>{' '}
-                      al equipo de atención de La Fundación ULEP. Recibirás respuesta en el correo{' '}
+                      al equipo de atención de la FUNDACIÓN ULEP. Recibirás respuesta en el correo{' '}
                       <span className="font-medium text-brand break-all">{submittedRecord.email}</span>{' '}
                       dentro de los términos legales vigentes.
                     </p>
@@ -187,7 +185,7 @@ export default function PqrsPage() {
                     <button
                       type="button"
                       onClick={handleResetForm}
-                      className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 rounded-lg bg-brand hover:bg-brand-hover text-on-brand text-sm font-semibold transition-colors cursor-pointer"
+                      className="btn-primary w-full sm:w-auto min-h-[46px] px-6 py-2.5 text-sm"
                     >
                       Radicar otra solicitud
                     </button>
@@ -197,9 +195,7 @@ export default function PqrsPage() {
                 <form onSubmit={handleSubmit} className="space-y-4 sm:space-y-5" noValidate>
 
                   <div className="pb-3.5 sm:pb-4 border-b border-border-subtle flex items-start gap-3">
-                    <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-lg bg-surface-secondary text-brand border border-border-subtle flex items-center justify-center shrink-0 mt-0.5">
-                      <FileText className="w-4 h-4 sm:w-5 sm:h-5" />
-                    </div>
+                    <FileText className="w-5 h-5 text-brand shrink-0 mt-1" />
                     <div>
                       <h2 className="text-lg sm:text-2xl font-extrabold text-brand-dark tracking-tight">
                         Radicar Solicitud PQRS
@@ -398,7 +394,7 @@ export default function PqrsPage() {
                       >
                         Política de Privacidad y Tratamiento de Datos Personales
                       </a>{' '}
-                      de La Fundación ULEP.
+                      de la FUNDACIÓN ULEP.
                     </span>
                   </label>
 
@@ -406,10 +402,10 @@ export default function PqrsPage() {
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-3 rounded-lg bg-brand hover:bg-brand-hover disabled:opacity-60 text-on-brand text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                      className="btn-primary w-full sm:w-auto min-h-[48px] px-7 py-3 text-sm"
                     >
                       {submitting ? 'Radicando solicitud...' : 'Radicar solicitud'}
-                      <ArrowRight className="w-4 h-4 text-on-brand" />
+                      <ArrowRight className="w-4 h-4 text-accent" />
                     </button>
                   </div>
                 </form>
@@ -417,8 +413,8 @@ export default function PqrsPage() {
             </div>
 
             {/* Institutional Guidance Sidebar */}
-            <aside className="lg:col-span-4 space-y-4 sm:space-y-6">
-              <div className="bg-surface rounded-2xl border border-border-subtle border-t-2 border-t-brand p-5 sm:p-6 space-y-3.5 sm:space-y-4">
+            <aside className="lg:col-span-4 space-y-8">
+              <div className="pt-4 border-t-2 border-t-brand space-y-3.5 sm:space-y-4">
                 <div className="flex items-center gap-2.5">
                   <Clock className="w-5 h-5 text-brand shrink-0" />
                   <h3 className="text-base font-bold text-brand-dark">Tiempos de respuesta</h3>
@@ -445,7 +441,7 @@ export default function PqrsPage() {
                 </ul>
               </div>
 
-              <div className="bg-surface rounded-2xl border border-border-subtle border-t-2 border-t-brand p-5 sm:p-6 space-y-3.5 sm:space-y-4">
+              <div className="pt-4 border-t-2 border-t-brand space-y-3.5 sm:space-y-4">
                 <div className="flex items-center gap-2.5">
                   <ShieldCheck className="w-5 h-5 text-brand shrink-0" />
                   <h3 className="text-base font-bold text-brand-dark">Canales oficiales</h3>

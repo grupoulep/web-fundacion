@@ -39,9 +39,9 @@ import {
 const DEFAULT_PUBLIC_CONFIG: PublicChatConfig = {
   isChatOnline: true,
   whatsappPhone: '573169008561',
-  whatsappMessage: 'Hola La Fundación ULEP, me gustaría recibir información.',
+  whatsappMessage: 'Hola Fundación ULEP, me gustaría recibir información.',
   welcomeTitle: 'Atención en línea',
-  welcomeSubtitle: 'La Fundación ULEP',
+  welcomeSubtitle: 'Fundación ULEP',
   flowEnabled: true,
   flow: DEFAULT_CHAT_FLOW,
   updatedAt: '',
@@ -164,7 +164,7 @@ function OrgAvatar({
       {!logoFailed ? (
         <img
           src={logoSrc}
-          alt="La Fundación ULEP"
+          alt="Fundación ULEP"
           referrerPolicy="no-referrer"
           onError={onLogoError}
           className="w-full h-full object-contain scale-[1.16]"
@@ -735,7 +735,7 @@ export default function LiveChatWidget() {
         href={whatsappUrl}
         target="_blank"
         rel="noopener noreferrer"
-        aria-label="Chatear por WhatsApp con La Fundación ULEP"
+        aria-label="Chatear por WhatsApp con la FUNDACIÓN ULEP"
         title="Escríbenos por WhatsApp"
         className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-[90] w-14 h-14 rounded-full bg-[#25D366] hover:bg-[#1ebe5d] text-white flex items-center justify-center shadow-[0_12px_30px_-6px_rgba(37,211,102,0.55)] hover:shadow-[0_16px_34px_-6px_rgba(37,211,102,0.65)] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.97] transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#25D366] focus-visible:ring-offset-2"
       >
@@ -756,16 +756,16 @@ export default function LiveChatWidget() {
     : isClosed
       ? 'Conversación finalizada'
       : storedSession && activeAgentName
-        ? 'Asesor · La Fundación ULEP'
+        ? 'Asesor · Fundación ULEP'
         : storedSession
           ? 'En línea · Un asesor responderá pronto'
-          : `En línea · ${config.welcomeSubtitle || 'La Fundación ULEP'}`;
+          : `En línea · ${config.welcomeSubtitle || 'Fundación ULEP'}`;
 
   return (
     <>
       {isOpen && (
         <section
-          aria-label="Chat de atención de La Fundación ULEP"
+          aria-label="Chat de atención de la FUNDACIÓN ULEP"
           className="chat-drawer-in fixed bottom-[82px] sm:bottom-[92px] right-4 sm:right-6 z-[90] w-[calc(100vw-2rem)] sm:w-[400px] h-[min(600px,calc(100dvh-6.75rem))] flex flex-col rounded-[22px] bg-white border border-slate-200/90 shadow-[0_28px_70px_-18px_rgba(15,23,42,0.34),0_4px_16px_-4px_rgba(15,23,42,0.08)] overflow-hidden"
         >
           {/* Realistic Messenger Header */}
@@ -880,7 +880,7 @@ export default function LiveChatWidget() {
                         >
                           {!isVisitor && !groupedWithPrev && (
                             <p className="text-[11px] font-bold text-brand mb-0.5 leading-tight">
-                              La Fundación ULEP
+                              Fundación ULEP
                             </p>
                           )}
                           <span>{item.text}</span>
@@ -978,7 +978,7 @@ export default function LiveChatWidget() {
                   />
                   <div className="max-w-[85%] rounded-[18px] rounded-bl-[4px] bg-white border border-slate-200/80 px-3.5 py-2.5 text-[13px] leading-relaxed text-ink shadow-[0_1px_2px_rgba(15,23,42,0.06)]">
                     <p className="text-[11px] font-bold text-brand mb-0.5">
-                      Equipo de atención · La Fundación ULEP
+                      Equipo de atención · Fundación ULEP
                     </p>
                     <p>
                       ¡Hola! Déjanos tu nombre y mensaje para conectarte ahora mismo con un asesor en vivo.

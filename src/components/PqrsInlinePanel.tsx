@@ -123,9 +123,7 @@ export default function PqrsInlinePanel() {
       <div className="lg:col-span-8">
         {submittedRecord ? (
           <div className="py-8 space-y-5 text-center">
-            <div className="w-12 h-12 rounded-xl bg-surface-secondary border border-border-subtle text-brand flex items-center justify-center mx-auto">
-              <CheckCircle2 className="w-6 h-6" />
-            </div>
+            <CheckCircle2 className="w-9 h-9 text-brand mx-auto" />
             <div>
               <p className="text-xs font-bold text-brand uppercase tracking-wider tabular-nums">
                 Referencia: {submittedRecord.radicado}
@@ -142,7 +140,7 @@ export default function PqrsInlinePanel() {
                 <strong className="font-semibold text-ink">
                   {submittedRecord.pqrsType}
                 </strong>{' '}
-                al equipo de atención de La Fundación ULEP. Recibirás respuesta en el correo{' '}
+                al equipo de atención de la FUNDACIÓN ULEP. Recibirás respuesta en el correo{' '}
                 <span className="font-medium text-brand">{submittedRecord.email}</span>{' '}
                 dentro de los términos legales vigentes.
               </p>
@@ -151,7 +149,7 @@ export default function PqrsInlinePanel() {
               <button
                 type="button"
                 onClick={handleResetForm}
-                className="px-5 py-2.5 rounded-lg bg-brand hover:bg-brand-hover text-on-brand text-sm font-semibold transition-colors cursor-pointer"
+                className="btn-primary min-h-[46px] px-6 py-2.5 text-sm"
               >
                 Radicar otra solicitud
               </button>
@@ -161,9 +159,7 @@ export default function PqrsInlinePanel() {
           <form onSubmit={handleSubmit} className="space-y-4" noValidate>
 
             <div className="pb-4 border-b border-border-subtle flex items-start gap-3 pr-10 sm:pr-0">
-              <div className="w-10 h-10 rounded-lg bg-surface-secondary text-brand border border-border-subtle flex items-center justify-center shrink-0 mt-0.5">
-                <FileText className="w-5 h-5" />
-              </div>
+              <FileText className="w-5 h-5 text-brand shrink-0 mt-1" />
               <div>
                 <h2 className="text-lg sm:text-xl font-extrabold text-brand-dark tracking-tight">
                   Radicar Solicitud PQRS
@@ -361,7 +357,7 @@ export default function PqrsInlinePanel() {
                 >
                   Política de Privacidad y Tratamiento de Datos Personales
                 </a>{' '}
-                de La Fundación ULEP.
+                de la FUNDACIÓN ULEP.
               </span>
             </label>
 
@@ -369,18 +365,18 @@ export default function PqrsInlinePanel() {
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-lg bg-brand hover:bg-brand-hover disabled:opacity-60 text-on-brand text-sm font-semibold transition-colors cursor-pointer"
+                className="btn-primary w-full sm:w-auto min-h-[48px] px-7 py-3 text-sm"
               >
                 {submitting ? 'Radicando solicitud...' : 'Radicar solicitud'}
-                <ArrowRight className="w-4 h-4 text-on-brand" />
+                <ArrowRight className="w-4 h-4 text-accent" />
               </button>
             </div>
           </form>
         )}
       </div>
 
-      <aside className="lg:col-span-4 space-y-4">
-        <div className="bg-surface-secondary rounded-xl border border-border-subtle border-t-2 border-t-brand p-5 space-y-3">
+      <aside className="lg:col-span-4 space-y-7 lg:pl-6 lg:border-l lg:border-border-subtle">
+        <div className="pt-4 border-t-2 border-t-brand space-y-3">
           <div className="flex items-center gap-2">
             <Clock className="w-4 h-4 text-brand shrink-0" />
             <h3 className="text-sm font-bold text-brand-dark">Tiempos de respuesta</h3>
@@ -407,7 +403,7 @@ export default function PqrsInlinePanel() {
           </ul>
         </div>
 
-        <div className="bg-surface-secondary rounded-xl border border-border-subtle border-t-2 border-t-brand p-5 space-y-3">
+        <div className="pt-4 border-t-2 border-t-brand space-y-3">
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-brand shrink-0" />
             <h3 className="text-sm font-bold text-brand-dark">Canales oficiales</h3>

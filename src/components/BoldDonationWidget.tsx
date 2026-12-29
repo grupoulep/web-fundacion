@@ -294,8 +294,8 @@ export default function BoldDonationWidget({
             ? ` · Aporte sugerido: $${parsedAmount.toLocaleString('es-CO')} COP`
             : '';
         const description = cleanName
-          ? `Donación La Fundación ULEP - ${cleanName}${amountHint}`.slice(0, 100)
-          : `Donación voluntaria La Fundación ULEP${amountHint}`.slice(0, 100);
+          ? `Donación Fundación ULEP - ${cleanName}${amountHint}`.slice(0, 100)
+          : `Donación voluntaria Fundación ULEP${amountHint}`.slice(0, 100);
         const redirectionUrl =
           window.location.protocol === 'https:'
             ? `${window.location.origin}/`
@@ -352,7 +352,7 @@ export default function BoldDonationWidget({
         const checkoutParams: BoldDonationCheckoutConfig = {
           orderId: data.orderId,
           apiKey: data.apiKey,
-          description: data.description || 'Donación voluntaria La Fundación ULEP',
+          description: data.description || 'Donación voluntaria Fundación ULEP',
           renderMode: 'embedded',
         };
 
@@ -430,7 +430,7 @@ export default function BoldDonationWidget({
   const formattedDisplay = formatCopDigits(amountDigits);
 
   return (
-    <div className="rounded-2xl border border-border-subtle bg-surface p-5 sm:p-7 space-y-5 text-left">
+    <div className="space-y-5 text-left">
       <div className="space-y-1.5">
         <div className="flex items-center gap-2 text-brand">
           <HeartHandshake className="w-5 h-5 shrink-0" />
@@ -475,10 +475,8 @@ export default function BoldDonationWidget({
                   key={preset}
                   type="button"
                   onClick={() => handleSelectPreset(preset)}
-                  className={`py-2.5 px-3 rounded-lg border text-xs sm:text-sm font-bold tabular-nums transition-colors cursor-pointer whitespace-nowrap ${
-                    isSelected
-                      ? 'bg-brand border-brand text-on-brand'
-                      : 'bg-surface-secondary/70 border-border-subtle text-brand-dark hover:border-brand hover:bg-surface'
+                  className={`btn-chip py-2.5 px-3 text-xs sm:text-sm tabular-nums ${
+                    isSelected ? 'btn-chip-active' : 'btn-chip-idle'
                   }`}
                 >
                   ${preset.toLocaleString('es-CO')}
@@ -575,9 +573,9 @@ export default function BoldDonationWidget({
             href={fallbackUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg border border-brand bg-surface-secondary hover:bg-surface text-brand text-xs font-semibold transition-colors"
+            className="btn-secondary w-full min-h-[44px] px-5 py-2.5 text-xs"
           >
-            <ExternalLink className="w-3.5 h-3.5" />
+            <ExternalLink className="w-3.5 h-3.5 text-brand" />
             <span>Abrir pasarela Bold en una nueva pestaña</span>
           </a>
         )}
@@ -585,12 +583,12 @@ export default function BoldDonationWidget({
         <button
           type="submit"
           disabled={busy || !isValidAmount}
-          className="w-full inline-flex items-center justify-center gap-2.5 px-5 py-3 rounded-xl bg-[#121E6C] hover:bg-[#1B2B8F] disabled:opacity-60 text-white text-sm font-bold transition-colors cursor-pointer shadow-xs"
+          className="btn-pay w-full min-h-[52px] px-6 py-3.5 text-sm sm:text-base"
         >
           {busy ? (
             <Loader2 className="w-4 h-4 text-white animate-spin" />
           ) : (
-            <CreditCard className="w-4 h-4 text-[#FF2947]" />
+            <CreditCard className="w-4 h-4 text-accent" />
           )}
           <span className="tabular-nums">
             {busy

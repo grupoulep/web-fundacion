@@ -20,18 +20,18 @@ export interface VirtualRouteState {
 }
 
 const PAGE_TITLES: Record<VirtualPageKey, string> = {
-  home: 'La Fundación ULEP | Cursos, Campus Virtual y Alianzas',
-  estudiantes: 'Estudiantes y Cursos | La Fundación ULEP',
-  cursos: 'Cursos | La Fundación ULEP',
-  empresa: 'Empresas y Convenios | La Fundación ULEP',
-  tramites: 'Trámites en Línea y Pagos Bold | La Fundación ULEP',
-  transparencia: 'Transparencia | La Fundación ULEP',
-  pqrs: 'PQRS | La Fundación ULEP',
-  'preguntas-frecuentes': 'Preguntas Frecuentes | La Fundación ULEP',
-  donaciones: 'Donaciones | La Fundación ULEP',
-  campus: 'Campus Virtual | La Fundación ULEP',
-  'politica-privacidad': 'Política de Privacidad | La Fundación ULEP',
-  'terminos-de-uso': 'Términos de Uso | La Fundación ULEP',
+  home: 'Fundación ULEP | Cursos, Campus Virtual y Alianzas',
+  estudiantes: 'Estudiantes y Cursos | Fundación ULEP',
+  cursos: 'Cursos | Fundación ULEP',
+  empresa: 'Empresas y Convenios | Fundación ULEP',
+  tramites: 'Trámites en Línea y Pagos Bold | Fundación ULEP',
+  transparencia: 'Transparencia | Fundación ULEP',
+  pqrs: 'PQRS | Fundación ULEP',
+  'preguntas-frecuentes': 'Preguntas Frecuentes | Fundación ULEP',
+  donaciones: 'Donaciones | Fundación ULEP',
+  campus: 'Campus Virtual | Fundación ULEP',
+  'politica-privacidad': 'Política de Privacidad | Fundación ULEP',
+  'terminos-de-uso': 'Términos de Uso | Fundación ULEP',
 };
 
 const TRAMITES_HASH_IDS = new Set([

@@ -111,7 +111,7 @@ export const DEFAULT_CHAT_SHORTCUTS: ChatQuickShortcut[] = [
     id: 'sc_saludo',
     trigger: 'saludo',
     title: 'Saludo inicial',
-    text: '¡Hola! Gracias por comunicarte con La Fundación ULEP. ¿En qué podemos ayudarte hoy?',
+    text: '¡Hola! Gracias por comunicarte con la FUNDACIÓN ULEP. ¿En qué podemos ayudarte hoy?',
   },
   {
     id: 'sc_horarios',
@@ -176,7 +176,7 @@ export const DEFAULT_CHAT_FLOW: ChatFlowDefinition = {
       id: 'welcome',
       title: 'Saludo inicial',
       message:
-        '¡Hola! Bienvenido a La Fundación ULEP. Selecciona una opción para orientarte de inmediato:',
+        '¡Hola! Bienvenido a la FUNDACIÓN ULEP. Selecciona una opción para orientarte de inmediato:',
       position: { x: 48, y: 120 },
       options: [
         {

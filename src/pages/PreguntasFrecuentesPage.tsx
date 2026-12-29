@@ -21,15 +21,15 @@ function buildFaqCategories(): FaqCategory[] {
   const org = getOrgData();
   return [
     {
-      title: 'Sobre La Fundación ULEP',
+      title: 'Sobre la FUNDACIÓN ULEP',
       items: [
         {
           id: 'faq-1',
           number: '01',
-          question: '¿Qué es La Fundación ULEP?',
+          question: '¿Qué es la Fundación ULEP?',
           answer: (
             <p>
-              <strong className="font-semibold text-brand-dark">La Fundación ULEP</strong> es una Entidad
+              <strong className="font-semibold text-brand-dark">Fundación ULEP</strong> es una Entidad
               Sin Ánimo de Lucro (ESAL) de derecho privado, autónoma y de utilidad común, dedicada a
               transformar realidades y promover el desarrollo comunitario mediante la educación, el
               voluntariado y la inclusión social. Está identificada con el{' '}
@@ -88,7 +88,7 @@ function buildFaqCategories(): FaqCategory[] {
         {
           id: 'faq-5',
           number: '05',
-          question: '¿Qué proyectos impulsa actualmente La Fundación ULEP?',
+          question: '¿Qué proyectos impulsa actualmente la Fundación ULEP?',
           answer: (
             <p>
               Impulsamos iniciativas pedagógicas, sociales y de apropiación tecnológica en comunidades
@@ -140,7 +140,7 @@ function buildFaqCategories(): FaqCategory[] {
         {
           id: 'faq-7',
           number: '07',
-          question: '¿Cómo puedo ser voluntario de La Fundación ULEP?',
+          question: '¿Cómo puedo ser voluntario de la FUNDACIÓN ULEP?',
           answer: (
             <p>
               Cualquier persona comprometida con el impacto social puede postularse diligenciando el
@@ -192,7 +192,7 @@ function buildFaqCategories(): FaqCategory[] {
           question: '¿El voluntariado incluye certificación oficial?',
           answer: (
             <p>
-              Sí. La Fundación ULEP expide un{' '}
+              Sí. Fundación ULEP expide un{' '}
               <strong className="font-semibold text-brand-dark">
                 Certificado de Experiencia de Voluntariado
               </strong>{' '}
@@ -255,7 +255,7 @@ function buildFaqCategories(): FaqCategory[] {
                 {org.websiteUrl}
               </a>{' '}
               o en cuentas bancarias a nombre de{' '}
-              <strong className="font-semibold text-brand-dark">La Fundación ULEP</strong>. Los recursos
+              <strong className="font-semibold text-brand-dark">Fundación ULEP</strong>. Los recursos
               recaudados se destinan al financiamiento y sostenibilidad de nuestros proyectos
               sociales, educativos, deportivos y tecnológicos. Para solicitar comprobantes o soporte
               administrativo de tu aporte, escribe a{' '}
@@ -277,7 +277,7 @@ function buildFaqCategories(): FaqCategory[] {
         {
           id: 'faq-12',
           number: '12',
-          question: '¿Cómo protege La Fundación ULEP mis datos personales y los de menores de edad?',
+          question: '¿Cómo protege la Fundación ULEP mis datos personales y los de menores de edad?',
           answer: (
             <p>
               Cumplimos estrictamente con la Ley 1581 de 2012 (Habeas Data) y las normas de

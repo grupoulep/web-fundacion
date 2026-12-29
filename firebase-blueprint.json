@@ -503,7 +503,7 @@
     },
     "ChatSession": {
       "title": "ChatSession",
-      "description": "Sesión de chat en vivo entre un visitante del sitio y el equipo de La Fundación ULEP en Modo Empresa.",
+      "description": "Sesión de chat en vivo entre un visitante del sitio y el equipo de la FUNDACIÓN ULEP en Modo Empresa.",
       "type": "object",
       "properties": {
         "sessionId": {

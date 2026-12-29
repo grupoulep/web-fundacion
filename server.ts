@@ -2335,7 +2335,7 @@ async function startServer() {
       .digest('hex');
 
     const description = (
-      rawConcept ? `Factura ${reference} - ${rawConcept}` : `Factura ${reference} - La Fundación ULEP`
+      rawConcept ? `Factura ${reference} - ${rawConcept}` : `Factura ${reference} - Fundación ULEP`
     ).slice(0, 100);
 
     // Pure HTTPS URL without query params or hash fragments (Bold appends ?bold-order-id=...&bold-tx-status=...)
@@ -2352,7 +2352,7 @@ async function startServer() {
       storageMode,
       cedula: rawCedula,
       reference,
-      concept: rawConcept || 'Pago institucional La Fundación ULEP',
+      concept: rawConcept || 'Pago institucional Fundación ULEP',
       amountDisplay: rawAmount || (amountCop > 0 ? `$${amountCop.toLocaleString('es-CO')}` : ''),
       amountCop,
       currency,
@@ -2434,7 +2434,7 @@ async function startServer() {
     }
 
     const description = (
-      rawConcept ? `Factura ${reference} - ${rawConcept}` : `Factura ${reference} - La Fundación ULEP`
+      rawConcept ? `Factura ${reference} - ${rawConcept}` : `Factura ${reference} - Fundación ULEP`
     ).slice(0, 100);
 
     const publicOrigin = resolvePublicOrigin(req);
@@ -2519,7 +2519,7 @@ async function startServer() {
         storageMode,
         cedula: rawCedula,
         reference,
-        concept: rawConcept || 'Pago institucional La Fundación ULEP',
+        concept: rawConcept || 'Pago institucional Fundación ULEP',
         amountDisplay: rawAmount || (amountCop > 0 ? `$${amountCop.toLocaleString('es-CO')}` : ''),
         amountCop,
         currency: 'COP',
@@ -2646,8 +2646,8 @@ async function startServer() {
 
     const description = (
       donorName
-        ? `Donación La Fundación ULEP - ${donorName}`
-        : 'Donación voluntaria La Fundación ULEP'
+        ? `Donación Fundación ULEP - ${donorName}`
+        : 'Donación voluntaria Fundación ULEP'
     ).slice(0, 100);
 
     // Pure HTTPS URL without query params or hash fragments (Bold appends ?bold-order-id=...&bold-tx-status=...)
@@ -2746,8 +2746,8 @@ async function startServer() {
     const reference = `DON-ULEP-${uniqueSuffix}`.slice(0, 60);
     const description = (
       donorName
-        ? `Donación La Fundación ULEP - ${donorName}`
-        : 'Donación voluntaria La Fundación ULEP'
+        ? `Donación Fundación ULEP - ${donorName}`
+        : 'Donación voluntaria Fundación ULEP'
     ).slice(0, 100);
 
     const publicOrigin = resolvePublicOrigin(req);

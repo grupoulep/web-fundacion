@@ -307,10 +307,10 @@ export default function EstudiantesPage() {
                     aria-expanded={filterOpen}
                     aria-haspopup="true"
                     aria-label="Filtrar cursos por categoría"
-                    className={`inline-flex items-center justify-center gap-2 min-w-[44px] h-[44px] px-3.5 rounded-lg border text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
+                    className={`btn-chip min-w-[44px] h-[44px] px-4 text-sm ${
                       filterOpen || selectedCategories.length > 0
-                        ? 'bg-brand border-brand text-on-brand'
-                        : 'bg-surface border-border-subtle text-ink hover:border-brand'
+                        ? 'btn-chip-active'
+                        : 'btn-chip-idle'
                     }`}
                   >
                     <SlidersHorizontal
@@ -379,7 +379,7 @@ export default function EstudiantesPage() {
                     setSearchQuery('');
                     setSelectedCategories([]);
                   }}
-                  className="mt-4 px-4 py-2 rounded-lg bg-brand hover:bg-brand-hover text-on-brand text-sm font-semibold transition-colors cursor-pointer"
+                  className="btn-primary mt-4 min-h-[44px] px-6 py-2.5 text-sm"
                 >
                   Ver todos los cursos
                 </button>
@@ -403,7 +403,7 @@ export default function EstudiantesPage() {
                         }
                       }}
                       aria-label={`Ver información del curso ${course.name}`}
-                      className="w-full aspect-[3/4] bg-surface-secondary overflow-hidden cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
+                      className="w-full aspect-square sm:aspect-[3/4] bg-surface-secondary overflow-hidden cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
                     >
                       {failedCourseImages[course.id] ? (
                         <div className="w-full h-full flex flex-col items-center justify-center p-4 sm:p-6 text-center">
@@ -433,7 +433,7 @@ export default function EstudiantesPage() {
                       <button
                         type="button"
                         onClick={() => openEnrollModal(course)}
-                        className="w-full min-h-[40px] sm:min-h-[44px] py-2 sm:py-2.5 px-3 sm:px-4 rounded-lg bg-brand hover:bg-brand-hover text-on-brand text-[13px] sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
+                        className="btn-primary w-full min-h-[40px] sm:min-h-[44px] py-2 sm:py-2.5 px-4 text-[13px] sm:text-sm"
                       >
                         Inscribirme
                       </button>
@@ -515,7 +515,7 @@ export default function EstudiantesPage() {
                 <button
                   type="button"
                   onClick={() => setViewingCourse(null)}
-                  className="min-h-[44px] px-4 py-2.5 rounded-lg border border-border-subtle bg-surface hover:bg-surface-secondary text-ink text-sm font-semibold transition-colors cursor-pointer"
+                  className="btn-secondary min-h-[44px] px-5 py-2.5 text-sm"
                 >
                   Cerrar
                 </button>
@@ -526,7 +526,7 @@ export default function EstudiantesPage() {
                     setViewingCourse(null);
                     openEnrollModal(selected);
                   }}
-                  className="min-h-[44px] px-5 py-2.5 rounded-lg bg-brand hover:bg-brand-hover text-on-brand text-sm font-semibold transition-colors cursor-pointer"
+                  className="btn-primary min-h-[44px] px-6 py-2.5 text-sm"
                 >
                   Inscribirme
                 </button>
@@ -561,9 +561,7 @@ export default function EstudiantesPage() {
 
               {enrollSuccess ? (
                 <div className="pt-4 sm:pt-6 space-y-4 text-center">
-                  <div className="w-11 h-11 rounded-xl bg-surface-secondary border border-border-subtle text-brand flex items-center justify-center mx-auto">
-                    <CheckCircle2 className="w-6 h-6" />
-                  </div>
+                  <CheckCircle2 className="w-9 h-9 text-brand mx-auto" />
                   <div>
                     <h4 className="text-lg font-bold text-ink">
                       Solicitud de inscripción recibida
@@ -577,7 +575,7 @@ export default function EstudiantesPage() {
                   <button
                     type="button"
                     onClick={closeEnrollModal}
-                    className="w-full min-h-[44px] py-2.5 px-4 rounded-lg bg-brand hover:bg-brand-hover text-on-brand text-sm font-semibold transition-colors cursor-pointer"
+                    className="btn-primary w-full min-h-[44px] py-2.5 px-6 text-sm"
                   >
                     Aceptar
                   </button>
@@ -596,7 +594,7 @@ export default function EstudiantesPage() {
                   <input
                     type="hidden"
                     name="_subject"
-                    value={`Nueva inscripción al curso: ${enrollingCourse.name} - La Fundación ULEP`}
+                    value={`Nueva inscripción al curso: ${enrollingCourse.name} - Fundación ULEP`}
                   />
                   <input type="hidden" name="_template" value="table" />
                   <input
@@ -671,7 +669,7 @@ export default function EstudiantesPage() {
                   </div>
                   <button
                     type="submit"
-                    className="w-full min-h-[44px] py-2.5 px-4 rounded-lg bg-brand hover:bg-brand-hover text-on-brand text-sm font-semibold transition-colors cursor-pointer"
+                    className="btn-primary w-full min-h-[46px] py-2.5 px-6 text-sm"
                   >
                     Confirmar inscripción
                   </button>

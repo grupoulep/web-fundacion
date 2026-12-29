@@ -157,7 +157,7 @@ export default function EmpresaPage() {
           <div className="max-w-7xl mx-auto px-5 sm:px-8 pt-9 pb-10 sm:pt-16 sm:pb-16">
             <div className="max-w-3xl">
               <p className="text-[12.5px] sm:text-sm font-semibold text-ink-muted mb-2.5">
-                <span className="text-brand">La Fundación ULEP</span>
+                <span className="text-brand">Fundación ULEP</span>
                 <span aria-hidden="true" className="mx-2 text-border-subtle">
                   ·
                 </span>
@@ -170,7 +170,7 @@ export default function EmpresaPage() {
               </h1>
 
               <p className="text-[15px] sm:text-base lg:text-[1.0625rem] text-ink-muted mt-3.5 sm:mt-5 leading-relaxed max-w-2xl">
-                Únase a la red de empresas aliadas de La Fundación ULEP. Fortalezca su equipo con
+                Únase a la red de empresas aliadas de la FUNDACIÓN ULEP. Fortalezca su equipo con
                 formación especializada, incorpore talento regional y participe en proyectos
                 sociales con respaldo legal y certificación oficial.
               </p>
@@ -179,10 +179,10 @@ export default function EmpresaPage() {
                 <button
                   type="button"
                   onClick={() => handleSelectAndScroll('Convenio Marco de Cooperación')}
-                  className="inline-flex items-center justify-center gap-2 min-h-[46px] px-6 py-3 rounded-lg bg-brand hover:bg-brand-hover text-on-brand text-sm font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
+                  className="btn-primary min-h-[48px] px-7 py-3 text-sm shrink-0"
                 >
                   <span>Unirme al convenio</span>
-                  <ArrowRight className="w-4 h-4 text-on-brand" />
+                  <ArrowRight className="w-4 h-4 text-accent" />
                 </button>
 
                 <a
@@ -191,7 +191,7 @@ export default function EmpresaPage() {
                     e.preventDefault();
                     scrollToSection('proyectos');
                   }}
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-2 py-2 text-sm font-semibold text-ink hover:text-brand transition-colors whitespace-nowrap shrink-0"
+                  className="btn-secondary min-h-[48px] px-6 py-3 text-sm shrink-0"
                 >
                   <span>Explorar proyectos vigentes</span>
                 </a>
@@ -307,18 +307,14 @@ export default function EmpresaPage() {
               </div>
             </div>
 
-            <div className="lg:col-span-8 bg-surface rounded-2xl border border-border-subtle divide-y sm:divide-y-0 sm:grid sm:grid-cols-2 overflow-hidden">
-              {agreementBenefits.map(({ title, description, icon: Icon }, idx) => (
+            <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-7">
+              {agreementBenefits.map(({ title, description, icon: Icon }) => (
                 <div
                   key={title}
-                  className={`p-6 sm:p-8 flex flex-col gap-3 ${
-                    idx % 2 === 1 ? 'sm:border-l sm:border-border-subtle' : ''
-                  } ${idx >= 2 ? 'sm:border-t sm:border-border-subtle' : ''}`}
+                  className="pt-5 border-t border-border-subtle flex flex-col gap-2.5"
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-lg bg-surface-secondary border border-border-subtle text-brand flex items-center justify-center shrink-0">
-                      <Icon className="w-4 h-4" />
-                    </div>
+                  <div className="flex items-center gap-2.5">
+                    <Icon className="w-5 h-5 text-brand shrink-0" />
                     <h3 className="text-base font-bold text-ink leading-snug">{title}</h3>
                   </div>
                   <p className="text-sm text-ink-muted leading-relaxed">{description}</p>
@@ -352,11 +348,11 @@ export default function EmpresaPage() {
               </p>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-8">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-8 sm:gap-10">
               {activeProjects.map((project) => (
                 <article
                   key={project.index}
-                  className="group bg-surface-secondary rounded-2xl border border-border-subtle p-5 sm:p-8 flex flex-col justify-between transition-colors hover:border-brand/60"
+                  className="group pt-5 border-t border-border-subtle flex flex-col justify-between"
                 >
                   <div>
                     <p className="text-xs text-ink-muted mb-2.5">
@@ -376,7 +372,7 @@ export default function EmpresaPage() {
                     </p>
                   </div>
 
-                  <div className="mt-6 pt-4 border-t border-border-subtle">
+                  <div className="mt-5 pt-3">
                     <button
                       type="button"
                       onClick={() => handleSelectAndScroll(project.formType)}
@@ -493,9 +489,7 @@ export default function EmpresaPage() {
               <div className="lg:col-span-8 bg-surface-secondary rounded-2xl border border-border-subtle p-5 sm:p-10">
                 {submittedRecord ? (
                   <div className="py-8 space-y-5 text-center">
-                    <div className="w-12 h-12 rounded-xl bg-surface border border-border-subtle text-brand flex items-center justify-center mx-auto">
-                      <CheckCircle2 className="w-6 h-6" />
-                    </div>
+                    <CheckCircle2 className="w-9 h-9 text-brand mx-auto" />
                     <div>
                       <h3 className="text-2xl font-bold text-ink">
                         Solicitud enviada correctamente
@@ -518,7 +512,7 @@ export default function EmpresaPage() {
                       <button
                         type="button"
                         onClick={handleResetForm}
-                        className="px-5 py-2.5 rounded-lg bg-brand hover:bg-brand-hover text-on-brand text-sm font-semibold transition-colors cursor-pointer"
+                        className="btn-primary min-h-[44px] px-6 py-2.5 text-sm"
                       >
                         Enviar otra solicitud
                       </button>
@@ -718,7 +712,7 @@ export default function EmpresaPage() {
                         >
                           Política de Privacidad y Tratamiento de Datos Personales
                         </a>{' '}
-                        de La Fundación ULEP.
+                        de la FUNDACIÓN ULEP.
                       </span>
                     </label>
 
@@ -726,12 +720,12 @@ export default function EmpresaPage() {
                       <button
                         type="submit"
                         disabled={submitting}
-                        className="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-[46px] px-6 py-3 rounded-lg bg-brand hover:bg-brand-hover disabled:opacity-60 text-on-brand text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
+                        className="btn-primary w-full sm:w-auto min-h-[48px] px-7 py-3 text-sm"
                       >
                         <span>
                           {submitting ? 'Enviando solicitud...' : 'Enviar solicitud empresarial'}
                         </span>
-                        <ArrowRight className="w-4 h-4 text-on-brand" />
+                        <ArrowRight className="w-4 h-4 text-accent" />
                       </button>
                     </div>
                   </form>

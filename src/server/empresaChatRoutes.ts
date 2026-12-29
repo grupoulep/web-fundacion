@@ -875,8 +875,8 @@ export function createEmpresaChatRouter() {
 
       try {
         const senderName = req.empresaUser?.displayName
-          ? `${req.empresaUser.displayName} · La Fundación ULEP`
-          : 'La Fundación ULEP';
+          ? `${req.empresaUser.displayName} · Fundación ULEP`
+          : 'Fundación ULEP';
         const result = await appendCompanyReply({ sessionId, senderName, text });
         if (!result) {
           res.status(404).json({ error: 'Conversación no encontrada.' });

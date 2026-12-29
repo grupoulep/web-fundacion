@@ -307,7 +307,7 @@ export default function EmpresaChatSidePanel({
                   <a
                     href={buildWhatsappRedirectUrl(
                       phoneDigits.length === 10 ? `57${phoneDigits}` : phoneDigits,
-                      `Hola ${contact.fullName || ''}, te escribimos de La Fundación ULEP.`
+                      `Hola ${contact.fullName || ''}, te escribimos de la FUNDACIÓN ULEP.`
                     )}
                     target="_blank"
                     rel="noopener noreferrer"

@@ -126,7 +126,7 @@ function buildPieceFromTemplate(
     return {
       id,
       title: 'Conectar con Asesor',
-      message: 'Te comunicaremos ahora mismo con uno de nuestros asesores de La Fundación ULEP.',
+      message: 'Te comunicaremos ahora mismo con uno de nuestros asesores de la FUNDACIÓN ULEP.',
       position: pos,
       options: [
         {
@@ -210,7 +210,7 @@ function buildBlankFlow(flowName: string): ChatFlowDefinition {
       {
         id: startId,
         title: 'Bienvenida',
-        message: `¡Hola! Gracias por comunicarte con La Fundación ULEP (${flowName}). ¿En qué podemos ayudarte hoy?`,
+        message: `¡Hola! Gracias por comunicarte con la FUNDACIÓN ULEP (${flowName}). ¿En qué podemos ayudarte hoy?`,
         position: { x: 64, y: 120 },
         options: [
           {
@@ -1737,7 +1737,7 @@ export default function EmpresaFlowBuilderPanel({ token }: EmpresaFlowBuilderPan
                   <p className="font-display text-[14px] font-bold leading-tight">
                     Chat en línea
                   </p>
-                  <p className="text-[11px] text-white/75">La Fundación ULEP</p>
+                  <p className="text-[11px] text-white/75">Fundación ULEP</p>
                 </div>
 
                 <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5 bg-slate-50/70">
@@ -1767,7 +1767,7 @@ export default function EmpresaFlowBuilderPanel({ token }: EmpresaFlowBuilderPan
                         >
                           {!isVisitor && (
                             <p className="text-[10.5px] font-bold text-brand-dark mb-0.5">
-                              La Fundación ULEP
+                              Fundación ULEP
                             </p>
                           )}
                           <p>{msg.text}</p>

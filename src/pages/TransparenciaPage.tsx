@@ -80,7 +80,7 @@ export default function TransparenciaPage() {
       category: 'Legal y Políticas',
       reference: 'Ley 1581 de 2012 · Decreto 1377 de 2013',
       description:
-        'Lineamientos sobre recolección, almacenamiento, uso, circulación y derechos de los titulares de datos personales administrados por La Fundación ULEP.',
+        'Lineamientos sobre recolección, almacenamiento, uso, circulación y derechos de los titulares de datos personales administrados por la FUNDACIÓN ULEP.',
       actionLabel: 'Consultar política',
       href: withBase('/politica-privacidad.html'),
       icon: Lock
@@ -189,7 +189,7 @@ export default function TransparenciaPage() {
               className="w-12 sm:w-16 h-1 rounded-full bg-brand-gradient mx-auto mt-3 sm:mt-4"
             />
             <p className="text-[15px] sm:text-base lg:text-[1.0625rem] text-ink-muted mt-3.5 sm:mt-5 leading-relaxed max-w-3xl mx-auto">
-              En La Fundación ULEP creemos que la confianza se construye con claridad. Aquí ponemos a
+              En la FUNDACIÓN ULEP creemos que la confianza se construye con claridad. Aquí ponemos a
               disposición de estudiantes, aliados, empresas y ciudadanía nuestra información
               jurídica, principios de buen gobierno, marco legal y canales oficiales de atención y
               rendición de cuentas.
@@ -204,7 +204,7 @@ export default function TransparenciaPage() {
                 <a
                   key={link.href}
                   href={link.href}
-                  className="inline-flex items-center min-h-[40px] px-3.5 py-1.5 rounded-lg bg-surface-secondary hover:bg-brand text-ink hover:text-on-brand border border-border-subtle hover:border-brand text-[13px] sm:text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                  className="btn-secondary min-h-[40px] px-4 py-1.5 text-[13px] sm:text-sm"
                 >
                   {link.label}
                 </a>
@@ -241,7 +241,7 @@ export default function TransparenciaPage() {
                 <dl className="divide-y divide-border-subtle text-[14px]">
                   <div className="px-5 py-3.5 grid grid-cols-1 sm:grid-cols-3 gap-1 sm:gap-4">
                     <dt className="font-semibold text-ink-muted">Razón social</dt>
-                    <dd className="sm:col-span-2 font-bold text-ink">La Fundación ULEP</dd>
+                    <dd className="sm:col-span-2 font-bold text-ink">Fundación ULEP</dd>
                   </div>
                   <div className="px-5 py-3.5 grid grid-cols-1 sm:grid-cols-3 gap-1 sm:gap-4">
                     <dt className="font-semibold text-ink-muted">Naturaleza jurídica</dt>
@@ -277,7 +277,7 @@ export default function TransparenciaPage() {
                     Objeto social y propósito
                   </h3>
                   <p className="text-[14px] text-ink-muted mt-3 leading-relaxed">
-                    La Fundación ULEP desarrolla programas de formación práctica, educación para el
+                    Fundación ULEP desarrolla programas de formación práctica, educación para el
                     emprendimiento, fortalecimiento empresarial y acompañamiento social orientados a
                     ampliar oportunidades de desarrollo personal y comunitario en Colombia.
                   </p>
@@ -337,15 +337,13 @@ export default function TransparenciaPage() {
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 sm:gap-7">
               {governancePrinciples.map(({ icon: Icon, title, description }) => (
                 <article
                   key={title}
-                  className="rounded-xl bg-surface-secondary border border-border-subtle p-4 sm:p-5 flex flex-col gap-2.5 sm:gap-3 transition-colors hover:border-brand hover:bg-surface"
+                  className="pt-5 border-t border-border-subtle flex flex-col gap-2.5"
                 >
-                  <div className="w-10 h-10 rounded-lg bg-brand/10 text-brand flex items-center justify-center">
-                    <Icon className="w-5 h-5" />
-                  </div>
+                  <Icon className="w-6 h-6 text-brand shrink-0" />
                   <h3 className="text-[15.5px] sm:text-base font-bold text-ink leading-snug">{title}</h3>
                   <p className="text-[14px] text-ink-muted leading-relaxed">{description}</p>
                 </article>
@@ -386,10 +384,8 @@ export default function TransparenciaPage() {
                       role="tab"
                       aria-selected={isActive}
                       onClick={() => setSelectedCategory(category)}
-                      className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold border transition-colors cursor-pointer ${
-                        isActive
-                          ? 'bg-brand border-brand text-on-brand'
-                          : 'bg-surface border-border-subtle text-ink hover:border-brand'
+                      className={`btn-chip min-h-[38px] px-4 py-1.5 text-xs sm:text-sm ${
+                        isActive ? 'btn-chip-active' : 'btn-chip-idle'
                       }`}
                     >
                       {category}
@@ -408,11 +404,9 @@ export default function TransparenciaPage() {
                     className="bg-surface rounded-xl border border-border-subtle p-5 sm:p-6 flex flex-col justify-between gap-4 transition-colors hover:border-brand"
                   >
                     <div>
-                      <div className="flex items-start justify-between gap-3 mb-3">
-                        <div className="w-10 h-10 rounded-lg bg-surface-secondary border border-border-subtle text-brand flex items-center justify-center shrink-0">
-                          <Icon className="w-5 h-5" />
-                        </div>
-                        <span className="text-[11px] font-bold text-brand bg-brand/10 px-2.5 py-1 rounded-md">
+                      <div className="flex items-center justify-between gap-3 mb-3">
+                        <Icon className="w-5 h-5 text-brand shrink-0" />
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-brand">
                           {doc.category}
                         </span>
                       </div>
@@ -448,8 +442,8 @@ export default function TransparenciaPage() {
           id="proteccion-datos"
           className="scroll-mt-18 sm:scroll-mt-24 w-full bg-surface border-b border-border-subtle py-10 sm:py-16"
         >
-          <div className="max-w-5xl mx-auto px-5 sm:px-8 grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-8">
-            <div className="rounded-2xl bg-surface-secondary border border-border-subtle p-5 sm:p-7">
+          <div className="max-w-5xl mx-auto px-5 sm:px-8 grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12">
+            <div className="pt-5 border-t border-border-subtle">
               <div className="flex items-center gap-2.5 mb-3">
                 <Lock className="w-5 h-5 text-brand shrink-0" />
                 <h2 className="text-[17px] sm:text-xl font-extrabold text-ink">
@@ -465,15 +459,15 @@ export default function TransparenciaPage() {
               <div className="mt-5">
                 <a
                   href={withBase('/politica-privacidad.html')}
-                  className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-lg bg-brand hover:bg-brand-hover text-on-brand text-[13.5px] sm:text-sm font-semibold transition-colors"
+                  className="btn-primary min-h-[44px] px-5 py-2.5 text-[13.5px] sm:text-sm"
                 >
                   <span>Consultar Política de Privacidad</span>
-                  <ArrowRight className="w-4 h-4" />
+                  <ArrowRight className="w-4 h-4 text-accent" />
                 </a>
               </div>
             </div>
 
-            <div className="rounded-2xl bg-surface-secondary border border-border-subtle p-5 sm:p-7">
+            <div className="pt-5 border-t border-border-subtle">
               <div className="flex items-center gap-2.5 mb-3">
                 <Scale className="w-5 h-5 text-brand shrink-0" />
                 <h2 className="text-[17px] sm:text-xl font-extrabold text-ink">
@@ -489,10 +483,10 @@ export default function TransparenciaPage() {
               <div className="mt-5">
                 <a
                   href={withBase('/tramites.html#pqrs')}
-                  className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-lg bg-surface hover:bg-brand text-ink hover:text-on-brand border border-border-subtle hover:border-brand text-[13.5px] sm:text-sm font-semibold transition-colors"
+                  className="btn-secondary min-h-[44px] px-5 py-2.5 text-[13.5px] sm:text-sm"
                 >
                   <span>Radicar una solicitud PQRS</span>
-                  <ArrowRight className="w-4 h-4" />
+                  <ArrowRight className="w-4 h-4 text-brand" />
                 </a>
               </div>
             </div>
@@ -505,18 +499,20 @@ export default function TransparenciaPage() {
           className="scroll-mt-18 sm:scroll-mt-24 w-full bg-surface-secondary py-10 sm:py-16"
         >
           <div className="max-w-5xl mx-auto px-5 sm:px-8 space-y-5 sm:space-y-8">
-            <div className="bg-surface rounded-2xl border border-border-subtle p-5 sm:p-8">
-              <h2 className="text-[1.25rem] sm:text-2xl font-extrabold text-ink tracking-tight">
-                Canales oficiales de atención y control ciudadano
-              </h2>
-              <p className="text-[14px] text-ink-muted mt-2 leading-relaxed max-w-2xl">
-                Para verificar comunicaciones, solicitar documentación institucional o reportar
-                cualquier inquietud ética o administrativa, utiliza únicamente nuestros canales
-                verificados:
-              </p>
+            <div className="space-y-6">
+              <div>
+                <h2 className="text-[1.25rem] sm:text-2xl font-extrabold text-ink tracking-tight">
+                  Canales oficiales de atención y control ciudadano
+                </h2>
+                <p className="text-[14px] text-ink-muted mt-2 leading-relaxed max-w-2xl">
+                  Para verificar comunicaciones, solicitar documentación institucional o reportar
+                  cualquier inquietud ética o administrativa, utiliza únicamente nuestros canales
+                  verificados:
+                </p>
+              </div>
 
-              <div className="mt-5 sm:mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4 text-[14px]">
-                <div className="rounded-xl bg-surface-secondary border border-border-subtle p-4">
+              <div className="pt-5 border-t border-border-subtle grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 text-[14px]">
+                <div>
                   <Mail className="w-4 h-4 text-brand mb-2" />
                   <p className="font-bold text-ink">Área Legal y Datos</p>
                   <a
@@ -526,7 +522,7 @@ export default function TransparenciaPage() {
                     {org.emailLegal}
                   </a>
                 </div>
-                <div className="rounded-xl bg-surface-secondary border border-border-subtle p-4">
+                <div>
                   <Mail className="w-4 h-4 text-brand mb-2" />
                   <p className="font-bold text-ink">Administración</p>
                   <a
@@ -536,19 +532,19 @@ export default function TransparenciaPage() {
                     {org.emailAdmin}
                   </a>
                 </div>
-                <div className="rounded-xl bg-surface-secondary border border-border-subtle p-4">
+                <div>
                   <Phone className="w-4 h-4 text-brand mb-2" />
                   <p className="font-bold text-ink">Línea de Atención</p>
                   <p className="text-ink-muted tabular-nums mt-1">{org.phoneMain}</p>
                 </div>
-                <div className="rounded-xl bg-surface-secondary border border-border-subtle p-4">
+                <div>
                   <Clock className="w-4 h-4 text-brand mb-2" />
                   <p className="font-bold text-ink">Horario Oficial</p>
                   <p className="text-ink-muted mt-1">{org.schedule}</p>
                 </div>
               </div>
 
-              <div className="mt-4 rounded-xl bg-surface-secondary border border-border-subtle px-4 py-3 flex items-start gap-2.5 text-[14px] text-ink-muted">
+              <div className="pt-4 border-t border-border-subtle flex items-start gap-2.5 text-[14px] text-ink-muted">
                 <MapPin className="w-4 h-4 text-brand mt-0.5 shrink-0" />
                 <span>
                   <strong className="text-ink">Ubicación:</strong> {org.addressFull}
@@ -569,14 +565,14 @@ export default function TransparenciaPage() {
                 <div className="mt-6 flex flex-col sm:flex-row items-center justify-center gap-3">
                   <a
                     href={withBase('/tramites.html#pqrs')}
-                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-[46px] px-6 py-2.5 rounded-lg bg-surface hover:bg-sky-50 text-brand-dark text-[14px] font-bold transition-colors"
+                    className="btn-on-dark w-full sm:w-auto min-h-[48px] px-7 py-2.5 text-[14px]"
                   >
                     <span>Ir al canal PQRS</span>
                     <ArrowRight className="w-4 h-4 text-brand" />
                   </a>
                   <a
                     href={withBase('/preguntas-frecuentes.html')}
-                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-[46px] px-6 py-2.5 rounded-lg bg-on-brand/10 hover:bg-on-brand/20 text-on-brand border border-on-brand/25 text-[14px] font-bold transition-colors"
+                    className="btn-on-dark-outline w-full sm:w-auto min-h-[48px] px-7 py-2.5 text-[14px]"
                   >
                     <span>Ver Preguntas Frecuentes</span>
                   </a>

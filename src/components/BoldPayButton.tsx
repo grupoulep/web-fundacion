@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import type { PaymentRecord } from '../security/firestoreTramites';
-import { formatCopAmount, parseCopAmount } from '../utils/billingCalc';
+import { parseCopAmount } from '../utils/billingCalc';
 import {
   API_BASE_URL,
   resolveApiUrl,
@@ -92,24 +92,6 @@ interface BoldPayButtonProps {
   onError: (message: string) => void;
   onClearError: () => void;
   onCheckoutStarted?: (invoice: PaymentRecord, orderId: string) => void;
-}
-
-function BoldMarkIcon({ className = 'w-5 h-5' }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 28 28"
-      fill="none"
-      aria-hidden="true"
-      className={className}
-    >
-      <rect width="28" height="28" rx="7" fill="#FFFFFF" fillOpacity="0.14" />
-      <path
-        d="M9.5 7.5h4.8c2.4 0 4 1.2 4 3.2 0 1.3-.7 2.3-1.9 2.7 1.5.4 2.4 1.6 2.4 3.2 0 2.3-1.8 3.9-4.5 3.9H9.5V7.5zm4.4 5.1c1.1 0 1.8-.6 1.8-1.5 0-.9-.7-1.5-1.8-1.5h-1.8v3h1.8zm.3 5.7c1.3 0 2.1-.6 2.1-1.7 0-1.1-.8-1.7-2.1-1.7h-2.1v3.4h2.1z"
-        fill="#FFFFFF"
-      />
-      <circle cx="20.8" cy="19.2" r="2.3" fill="#FF2947" />
-    </svg>
-  );
 }
 
 export default function BoldPayButton({
@@ -368,11 +350,6 @@ export default function BoldPayButton({
     }
   };
 
-  const buttonLabel =
-    resolvedAmountCop >= 1000
-      ? `Pagar ${formatCopAmount(resolvedAmountCop)} con Bold`
-      : 'Pagar con Bold';
-
   return (
     <button
       type="button"
@@ -380,14 +357,10 @@ export default function BoldPayButton({
       disabled={busy || disabled || resolvedAmountCop < 1000}
       className={`${
         fullWidth ? 'w-full' : ''
-      } inline-flex items-center justify-center gap-2.5 min-h-[52px] px-6 py-3 rounded-xl bg-[#121E6C] hover:bg-[#1B2B8F] active:scale-[0.99] disabled:opacity-60 text-white text-sm sm:text-base font-bold transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF2947] focus-visible:ring-offset-2`}
+      } btn-pay min-h-[60px] px-8 py-4 text-base sm:text-lg shrink-0`}
     >
-      {busy ? (
-        <Loader2 className="w-5 h-5 text-white animate-spin shrink-0" />
-      ) : (
-        <BoldMarkIcon className="w-6 h-6 shrink-0" />
-      )}
-      <span className="tabular-nums">{busy ? 'Abriendo pasarela Bold...' : buttonLabel}</span>
+      {busy && <Loader2 className="w-5 h-5 text-white animate-spin shrink-0" />}
+      <span>PAGAR</span>
     </button>
   );
 }

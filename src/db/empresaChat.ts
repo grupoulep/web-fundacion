@@ -440,9 +440,9 @@ async function tryBootstrapEmpresaTablesInSql(): Promise<boolean> {
         slot_key text NOT NULL UNIQUE,
         is_chat_online boolean NOT NULL DEFAULT true,
         whatsapp_phone text NOT NULL DEFAULT '573169008561',
-        whatsapp_message text NOT NULL DEFAULT 'Hola La Fundación ULEP, me gustaría recibir información.',
+        whatsapp_message text NOT NULL DEFAULT 'Hola Fundación ULEP, me gustaría recibir información.',
         welcome_title text NOT NULL DEFAULT 'Chat en línea',
-        welcome_subtitle text NOT NULL DEFAULT 'La Fundación ULEP',
+        welcome_subtitle text NOT NULL DEFAULT 'Fundación ULEP',
         flow_enabled boolean NOT NULL DEFAULT true,
         flow_json text NOT NULL DEFAULT '{}',
         flows_json text NOT NULL DEFAULT '[]',
@@ -756,9 +756,9 @@ async function ensureSettingsRowSql(): Promise<PublicChatConfig> {
         slotKey: GLOBAL_SETTINGS_KEY,
         isChatOnline: true,
         whatsappPhone: '573169008561',
-        whatsappMessage: 'Hola La Fundación ULEP, me gustaría recibir información.',
+        whatsappMessage: 'Hola Fundación ULEP, me gustaría recibir información.',
         welcomeTitle: 'Chat en línea',
-        welcomeSubtitle: 'La Fundación ULEP',
+        welcomeSubtitle: 'Fundación ULEP',
         flowEnabled: true,
         flowJson: JSON.stringify(DEFAULT_CHAT_FLOW),
         updatedBy: 'system',
@@ -790,9 +790,9 @@ async function ensureSettingsRowSql(): Promise<PublicChatConfig> {
       return {
         isChatOnline: true,
         whatsappPhone: '573169008561',
-        whatsappMessage: 'Hola La Fundación ULEP, me gustaría recibir información.',
+        whatsappMessage: 'Hola Fundación ULEP, me gustaría recibir información.',
         welcomeTitle: 'Chat en línea',
-        welcomeSubtitle: 'La Fundación ULEP',
+        welcomeSubtitle: 'Fundación ULEP',
         flowEnabled: true,
         flow: DEFAULT_CHAT_FLOW,
         updatedAt: new Date().toISOString(),
@@ -850,12 +850,12 @@ export async function updateLineSettings(input: {
           whatsappPhone: sanitizeWhatsappPhone(input.whatsappPhone),
           whatsappMessage:
             clampSingleLine(input.whatsappMessage, 300) ||
-            'Hola La Fundación ULEP, me gustaría recibir información.',
+            'Hola Fundación ULEP, me gustaría recibir información.',
           welcomeTitle:
             clampSingleLine(input.welcomeTitle || 'Chat en línea', 60) || 'Chat en línea',
           welcomeSubtitle:
-            clampSingleLine(input.welcomeSubtitle || 'La Fundación ULEP', 80) ||
-            'La Fundación ULEP',
+            clampSingleLine(input.welcomeSubtitle || 'Fundación ULEP', 80) ||
+            'Fundación ULEP',
           updatedBy: clampSingleLine(input.updatedBy, 80),
           updatedAt: new Date(),
         })
@@ -916,14 +916,14 @@ export async function getSavedFlowsCatalog(): Promise<{
             {
               id: 'flow_principal',
               name: 'Flujo principal de atención',
-              description: 'Bienvenida y rutas rápidas para visitantes de La Fundación ULEP.',
+              description: 'Bienvenida y rutas rápidas para visitantes de la FUNDACIÓN ULEP.',
               isActive: true,
               flow: DEFAULT_CHAT_FLOW,
               updatedAt: new Date().toISOString(),
             },
           ],
           whatsappPhone: '573169008561',
-          whatsappMessage: 'Hola La Fundación ULEP, me gustaría recibir información.',
+          whatsappMessage: 'Hola Fundación ULEP, me gustaría recibir información.',
         };
       }
 
@@ -945,7 +945,7 @@ export async function getSavedFlowsCatalog(): Promise<{
           {
             id: 'flow_principal',
             name: 'Flujo principal de atención',
-            description: 'Bienvenida y rutas rápidas para visitantes de La Fundación ULEP.',
+            description: 'Bienvenida y rutas rápidas para visitantes de la FUNDACIÓN ULEP.',
             isActive: row.flowEnabled,
             flow: legacyFlow,
             updatedAt: row.updatedAt.toISOString(),
@@ -1257,7 +1257,7 @@ export async function appendCompanyReply(input: {
       const text = clampMultiline(input.text, 1000);
       if (!text) return null;
 
-      const senderName = clampSingleLine(input.senderName || 'La Fundación ULEP', 100);
+      const senderName = clampSingleLine(input.senderName || 'Fundación ULEP', 100);
       const now = new Date();
 
       const insertedMsg = await db

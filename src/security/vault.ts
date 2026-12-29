@@ -66,10 +66,14 @@ let _media: MediaVault | null = null;
 
 function normalizeBrandText(text: string): string {
   return text
-    .replace(/\b(?:la\s+)?Fundación ULEP\b/gi, 'La Fundación ULEP')
-    .replace(/\bEn ULEP\b/g, 'En La Fundación ULEP')
-    .replace(/\ben ULEP\b/g, 'en La Fundación ULEP')
-    .replace(/\bfacturas ULEP\b/g, 'facturas de La Fundación ULEP');
+    .replace(
+      /\b(de|en|con|para|ante|a|por|sobre|desde|hacia|entre|contra|sin|mediante|según)\s+(?:la\s+)?Fundación ULEP\b/gi,
+      '$1 la Fundación ULEP'
+    )
+    .replace(/\bLa Fundación ULEP\b/g, 'Fundación ULEP')
+    .replace(/\bEn ULEP\b/g, 'En la Fundación ULEP')
+    .replace(/\ben ULEP\b/g, 'en la Fundación ULEP')
+    .replace(/\bfacturas ULEP\b/g, 'facturas de la Fundación ULEP');
 }
 
 export function getOrgData(): OrgVault {

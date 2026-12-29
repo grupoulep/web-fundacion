@@ -118,9 +118,9 @@ export const empresaChatSettings = pgTable('empresa_chat_settings', {
   whatsappPhone: text('whatsapp_phone').notNull().default('573169008561'),
   whatsappMessage: text('whatsapp_message')
     .notNull()
-    .default('Hola La Fundación ULEP, me gustaría recibir información.'),
+    .default('Hola Fundación ULEP, me gustaría recibir información.'),
   welcomeTitle: text('welcome_title').notNull().default('Chat en línea'),
-  welcomeSubtitle: text('welcome_subtitle').notNull().default('La Fundación ULEP'),
+  welcomeSubtitle: text('welcome_subtitle').notNull().default('Fundación ULEP'),
   flowEnabled: boolean('flow_enabled').notNull().default(true),
   flowJson: text('flow_json').notNull().default('{}'),
   flowsJson: text('flows_json').notNull().default('[]'),

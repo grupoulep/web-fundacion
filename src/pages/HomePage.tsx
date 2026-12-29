@@ -54,7 +54,7 @@ export default function HomePage() {
   const carouselImages = [
     {
       url: withBase('/assets/aistudio/1_44bf1e1f.png'),
-      title: 'La Fundación ULEP',
+      title: 'Fundación ULEP',
       subtitle: 'Educación, formación y desarrollo comunitario'
     },
     {
@@ -65,7 +65,7 @@ export default function HomePage() {
     {
       url: withBase('/assets/aistudio/3_3ccb36be.png'),
       title: 'Alegra, nuestros aliados en Contabilidad Inteligente',
-      subtitle: 'Alianza La Fundación ULEP y Alegra'
+      subtitle: 'Alianza Fundación ULEP y Alegra'
     }
   ];
   const newsImageOverrides = [
@@ -174,12 +174,12 @@ export default function HomePage() {
 
   const homeFaqs = [
     {
-      question: '¿Cómo puedo inscribirme en un curso de La Fundación ULEP?',
+      question: '¿Cómo puedo inscribirme en un curso de la FUNDACIÓN ULEP?',
       answer:
         'Ingresa a la sección Cursos, elige el programa de tu interés (como Construye tu Negocio, Escuela de Negocios desde Cero o Ruta Emprendedora 360) y haz clic en Inscribirme para completar tu preinscripción en línea.'
     },
     {
-      question: '¿Cómo ingreso al Campus Virtual de La Fundación ULEP?',
+      question: '¿Cómo ingreso al Campus Virtual de la FUNDACIÓN ULEP?',
       answer:
         'Puedes acceder directamente haciendo clic en el botón Campus ubicado en la parte superior del menú principal o visitando https://campus.fundacionulep.fun/ con tus credenciales asignadas.'
     },
@@ -189,12 +189,12 @@ export default function HomePage() {
         'Dirígete a la sección Trámites en nuestro sitio web. Allí puedes consultar tu estado de pagos y gestionar la solicitud de Paz y Salvo ingresando tu número de documento de identidad.'
     },
     {
-      question: '¿Los cursos de La Fundación ULEP están disponibles en toda Colombia?',
+      question: '¿Los cursos de la FUNDACIÓN ULEP están disponibles en toda Colombia?',
       answer:
         'Sí. Aunque nuestra sede principal está en Popayán, Cauca, nuestros programas virtuales permiten que estudiantes y emprendedores de cualquier departamento de Colombia participen sin barreras geográficas.'
     },
     {
-      question: '¿Cómo puede mi empresa establecer un convenio con La Fundación ULEP?',
+      question: '¿Cómo puede mi empresa establecer un convenio con la FUNDACIÓN ULEP?',
       answer:
         'En la sección Empresa puedes conocer los beneficios institucionales, revisar proyectos vigentes y enviar una solicitud formal de convenio marco o capacitación corporativa.'
     }
@@ -404,18 +404,18 @@ export default function HomePage() {
                     type="button"
                     onClick={prevSlide}
                     aria-label="Anterior"
-                    className="absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 z-20 w-8 h-8 sm:w-11 sm:h-11 rounded-full bg-blue-950/65 hover:bg-blue-950/90 text-white hover:text-sky-200 flex items-center justify-center transition-all duration-200 opacity-80 group-hover:opacity-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300"
+                    className="absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 z-20 p-2 text-white hover:text-sky-200 transition-all duration-200 opacity-85 hover:opacity-100 hover:scale-110 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 rounded"
                   >
-                    <ChevronLeft className="w-4 h-4 sm:w-5 sm:h-5" />
+                    <ChevronLeft className="w-6 h-6 sm:w-8 sm:h-8 drop-shadow-[0_2px_6px_rgba(0,0,0,0.65)]" />
                   </button>
 
                   <button
                     type="button"
                     onClick={nextSlide}
                     aria-label="Siguiente"
-                    className="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 z-20 w-8 h-8 sm:w-11 sm:h-11 rounded-full bg-blue-950/65 hover:bg-blue-950/90 text-white hover:text-sky-200 flex items-center justify-center transition-all duration-200 opacity-80 group-hover:opacity-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300"
+                    className="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 z-20 p-2 text-white hover:text-sky-200 transition-all duration-200 opacity-85 hover:opacity-100 hover:scale-110 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 rounded"
                   >
-                    <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5" />
+                    <ChevronRight className="w-6 h-6 sm:w-8 sm:h-8 drop-shadow-[0_2px_6px_rgba(0,0,0,0.65)]" />
                   </button>
                 </>
               )}
@@ -450,7 +450,7 @@ export default function HomePage() {
                 <span aria-hidden="true" className="inline-block w-3.5 sm:w-4 h-0.5 bg-sky-400 align-middle ml-1.5 sm:ml-2" />
               </p>
               <h2 className="text-[1.375rem] leading-[1.22] sm:text-3xl lg:text-[2.125rem] font-extrabold text-blue-950 tracking-tight text-balance">
-                La Fundación ULEP en cifras
+                Fundación ULEP en cifras
               </h2>
               <div
                 aria-hidden="true"
@@ -468,7 +468,7 @@ export default function HomePage() {
                 return (
                   <div
                     key={stat.label}
-                    className="text-center rounded-xl sm:rounded-none bg-white sm:bg-transparent border border-slate-200/80 sm:border-0 px-3.5 py-4 sm:px-6 sm:py-3"
+                    className="text-center px-2 py-3 sm:px-6 sm:py-3"
                   >
                     <div
                       className="cifra-float"
@@ -631,7 +631,7 @@ export default function HomePage() {
               />
             </div>
 
-            <div className="max-w-md sm:max-w-4xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-8">
+            <div className="max-w-md sm:max-w-4xl mx-auto grid grid-cols-2 gap-3 sm:gap-8">
               {eventsData.map((event, idx) => (
                 <article
                   key={event.title}
@@ -644,9 +644,9 @@ export default function HomePage() {
                     className="group relative w-full aspect-[4/5] sm:aspect-[3/4] overflow-hidden bg-blue-950 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300"
                   >
                     {failedEventImages[idx] ? (
-                      <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center text-blue-100">
-                        <ImageIcon className="w-8 h-8 mb-2 text-sky-300 opacity-90" />
-                        <span className="text-sm font-semibold">{event.title}</span>
+                      <div className="w-full h-full flex flex-col items-center justify-center p-4 sm:p-6 text-center text-blue-100">
+                        <ImageIcon className="w-6 h-6 sm:w-8 sm:h-8 mb-2 text-sky-300 opacity-90" />
+                        <span className="text-xs sm:text-sm font-semibold">{event.title}</span>
                       </div>
                     ) : (
                       <img
@@ -661,16 +661,16 @@ export default function HomePage() {
                     )}
                   </button>
 
-                  <div className="p-4 sm:p-6 flex flex-col flex-1 justify-between gap-3 sm:gap-4">
+                  <div className="p-3 sm:p-6 flex flex-col flex-1 justify-between gap-2 sm:gap-4">
                     <div>
-                      <p className="text-[12px] sm:text-[13px] font-medium text-slate-500 tabular-nums">
+                      <p className="text-[11px] sm:text-[13px] font-medium text-slate-500 tabular-nums">
                         <span className="text-sky-600 font-semibold">{event.date}</span>{' '}
                         <span aria-hidden="true" className="text-sky-400 font-bold">
                           ·
                         </span>{' '}
-                        La Fundación ULEP
+                        Fundación ULEP
                       </p>
-                      <h3 className="text-[16px] sm:text-lg font-bold text-blue-950 mt-1 sm:mt-1.5 leading-snug">
+                      <h3 className="text-[13.5px] sm:text-lg font-bold text-blue-950 mt-1 sm:mt-1.5 leading-snug">
                         {event.title}
                       </h3>
                     </div>
@@ -679,10 +679,10 @@ export default function HomePage() {
                       <button
                         type="button"
                         onClick={() => setSelectedEvent(event)}
-                        className="inline-flex items-center gap-1.5 min-h-[40px] text-[14px] font-semibold text-blue-700 hover:text-sky-600 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 rounded"
+                        className="inline-flex items-center gap-1 sm:gap-1.5 min-h-[36px] sm:min-h-[40px] text-[12.5px] sm:text-[14px] font-semibold text-blue-700 hover:text-sky-600 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 rounded"
                       >
                         <span>Ver publicación</span>
-                        <ArrowRight className="w-4 h-4 text-sky-500" />
+                        <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-sky-500" />
                       </button>
                     </div>
                   </div>
@@ -720,28 +720,28 @@ export default function HomePage() {
                 </span>
               </h2>
               <p className="text-[14.5px] sm:text-base lg:text-[1.0625rem] text-slate-600 mt-3.5 sm:mt-5 leading-relaxed max-w-2xl mx-auto lg:mx-0">
-                En La Fundación ULEP creemos que el talento está presente en todo el territorio y
+                En la FUNDACIÓN ULEP creemos que el talento está presente en todo el territorio y
                 que las oportunidades deben llegar hasta donde están las personas. A través de
                 nuestros programas virtuales, formación para el trabajo y proyectos sociales,
                 acercamos conocimiento, acompañamiento y futuro a cada municipio del país.
               </p>
 
-              <div className="mt-6 sm:mt-8 pt-5 sm:pt-6 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-6 text-left">
-                <div className="rounded-xl sm:rounded-none bg-slate-50 sm:bg-transparent border border-slate-200/70 sm:border-0 p-4 sm:p-0">
+              <div className="mt-6 sm:mt-8 pt-5 sm:pt-6 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-5 sm:gap-6 text-left">
+                <div>
                   <div aria-hidden="true" className="w-8 sm:w-9 h-1 rounded-full bg-sky-300 mb-2" />
                   <p className="font-display text-[15px] font-bold text-blue-950">Modalidad virtual</p>
                   <p className="text-[13.5px] sm:text-[14px] text-slate-600 mt-1 leading-relaxed">
                     Aulas digitales accesibles desde cualquier municipio.
                   </p>
                 </div>
-                <div className="rounded-xl sm:rounded-none bg-slate-50 sm:bg-transparent border border-slate-200/70 sm:border-0 p-4 sm:p-0">
+                <div>
                   <div aria-hidden="true" className="w-8 sm:w-9 h-1 rounded-full bg-sky-400 mb-2" />
                   <p className="font-display text-[15px] font-bold text-blue-950">Origen regional</p>
                   <p className="text-[13.5px] sm:text-[14px] text-slate-600 mt-1 leading-relaxed">
                     Impulsando el desarrollo desde Popayán, Cauca.
                   </p>
                 </div>
-                <div className="rounded-xl sm:rounded-none bg-slate-50 sm:bg-transparent border border-slate-200/70 sm:border-0 p-4 sm:p-0">
+                <div>
                   <div aria-hidden="true" className="w-8 sm:w-9 h-1 rounded-full bg-blue-400 mb-2" />
                   <p className="font-display text-[15px] font-bold text-blue-950">Sin barreras</p>
                   <p className="text-[13.5px] sm:text-[14px] text-slate-600 mt-1 leading-relaxed">
@@ -773,32 +773,32 @@ export default function HomePage() {
               </p>
             </div>
 
-            <div className="flex overflow-x-auto snap-x snap-mandatory gap-3.5 -mx-5 px-5 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:mx-0 sm:px-0 sm:pb-0 sm:overflow-visible sm:grid sm:grid-cols-2 lg:grid-cols-5 sm:gap-5">
+            <div className="flex overflow-x-auto snap-x snap-mandatory gap-3 -mx-5 px-5 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:mx-0 sm:px-0 sm:pb-0 sm:overflow-visible sm:grid sm:grid-cols-2 lg:grid-cols-5 sm:gap-5">
               {featuredCourses.map((course) => (
                 <article
                   key={course.title}
-                  className="w-[235px] shrink-0 snap-start sm:w-auto bg-white rounded-xl border border-slate-200 overflow-hidden flex flex-col justify-between transition-all duration-200 hover:border-sky-300 hover:-translate-y-0.5"
+                  className="w-[158px] shrink-0 snap-start sm:w-auto bg-white rounded-xl border border-slate-200 overflow-hidden flex flex-col justify-between transition-all duration-200 hover:border-sky-300 hover:-translate-y-0.5"
                 >
-                  <div className="w-full aspect-[4/5] sm:aspect-[3/4] bg-slate-100 overflow-hidden">
+                  <div className="w-full aspect-square sm:aspect-[3/4] bg-slate-100 overflow-hidden">
                     <img
                       src={course.image}
-                      alt={`Curso ${course.title} - La Fundación ULEP`}
+                      alt={`Curso ${course.title} - Fundación ULEP`}
                       loading="lazy"
                       className="w-full h-full object-cover transition-transform duration-300 hover:scale-[1.03]"
                     />
                   </div>
-                  <div className="p-3.5 sm:p-4 flex flex-col flex-1 justify-between gap-3">
+                  <div className="p-3 sm:p-4 flex flex-col flex-1 justify-between gap-2 sm:gap-3">
                     <div>
-                      <h3 className="text-[14.5px] sm:text-[15px] font-bold text-blue-950 leading-snug">
+                      <h3 className="text-[13px] sm:text-[15px] font-bold text-blue-950 leading-snug">
                         {course.title}
                       </h3>
-                      <p className="text-[13px] text-slate-600 mt-1.5 leading-relaxed line-clamp-3">
+                      <p className="text-[12px] sm:text-[13px] text-slate-600 mt-1 sm:mt-1.5 leading-relaxed line-clamp-2 sm:line-clamp-3">
                         {course.summary}
                       </p>
                     </div>
                     <a
                       href={withBase('/estudiantes.html#cursos')}
-                      className="inline-flex items-center gap-1 min-h-[36px] text-[13px] font-bold text-blue-700 hover:text-sky-600 transition-colors pt-0.5"
+                      className="inline-flex items-center gap-1 min-h-[32px] sm:min-h-[36px] text-[12px] sm:text-[13px] font-bold text-blue-700 hover:text-sky-600 transition-colors pt-0.5"
                     >
                       <span>Inscribirme</span>
                       <ArrowRight className="w-3.5 h-3.5 text-sky-500" />
@@ -811,19 +811,19 @@ export default function HomePage() {
             <div className="mt-7 sm:mt-10 flex flex-col sm:flex-row items-center justify-center gap-3">
               <a
                 href={withBase('/estudiantes.html')}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-[46px] px-6 py-2.5 rounded-lg bg-blue-700 hover:bg-blue-600 text-white text-[14px] font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+                className="btn-primary w-full sm:w-auto min-h-[48px] px-7 py-2.5 text-[14px]"
               >
                 <span>Explorar todos los cursos</span>
-                <ArrowRight className="w-4 h-4" />
+                <ArrowRight className="w-4 h-4 text-accent" />
               </a>
               <a
                 href="https://campus.fundacionulep.fun/"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-[46px] px-6 py-2.5 rounded-lg bg-white hover:bg-sky-50 text-blue-950 border border-slate-200 hover:border-sky-300 text-[14px] font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2"
+                className="btn-secondary w-full sm:w-auto min-h-[48px] px-7 py-2.5 text-[14px]"
               >
                 <span>Ingresar al Campus Virtual</span>
-                <ExternalLink className="w-4 h-4 text-sky-500" />
+                <ExternalLink className="w-4 h-4 text-brand" />
               </a>
             </div>
           </div>
@@ -850,15 +850,13 @@ export default function HomePage() {
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 sm:gap-8">
               {institutionalPillars.map(({ icon: Icon, title, description }) => (
                 <article
                   key={title}
-                  className="rounded-xl bg-slate-50 border border-slate-200 p-4 sm:p-6 flex flex-col gap-2.5 sm:gap-3 transition-colors duration-200 hover:border-sky-300 hover:bg-white"
+                  className="pt-5 border-t border-slate-200 flex flex-col gap-2.5"
                 >
-                  <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-lg bg-blue-700/10 text-blue-700 flex items-center justify-center">
-                    <Icon className="w-5 h-5" />
-                  </div>
+                  <Icon className="w-6 h-6 text-blue-700 shrink-0" />
                   <h3 className="text-[15.5px] sm:text-base font-bold text-blue-950 leading-snug">{title}</h3>
                   <p className="text-[14px] text-slate-600 leading-relaxed">{description}</p>
                 </article>
@@ -897,9 +895,7 @@ export default function HomePage() {
                   className="group bg-white rounded-xl border border-slate-200 p-4 sm:p-6 flex flex-col justify-between gap-3.5 sm:gap-4 transition-all duration-200 hover:border-blue-500 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                 >
                   <div>
-                    <div className="w-10 h-10 rounded-lg bg-sky-50 border border-sky-200/70 text-blue-700 flex items-center justify-center mb-3.5 group-hover:bg-blue-700 group-hover:text-white transition-colors">
-                      <Icon className="w-5 h-5" />
-                    </div>
+                    <Icon className="w-6 h-6 text-blue-700 group-hover:text-sky-600 transition-colors mb-3" />
                     <h3 className="text-[15.5px] sm:text-base font-bold text-blue-950 group-hover:text-blue-700 transition-colors">
                       {title}
                     </h3>
@@ -1011,7 +1007,7 @@ export default function HomePage() {
                   <span aria-hidden="true" className="text-sky-500 font-bold">
                     ·
                   </span>{' '}
-                  La Fundación ULEP
+                  Fundación ULEP
                 </p>
                 <h3 className="text-sm sm:text-base font-bold text-blue-950 truncate">
                   {selectedEvent.title}
@@ -1031,7 +1027,7 @@ export default function HomePage() {
                 src={selectedEvent.image}
                 alt={selectedEvent.title}
                 referrerPolicy="no-referrer"
-                className="max-h-[72vh] sm:max-h-[75vh] w-auto rounded-xl object-contain"
+                className="max-h-[58vh] sm:max-h-[75vh] w-auto rounded-xl object-contain"
               />
             </div>
           </div>

@@ -73,7 +73,7 @@ export function saveStoredVisitorSession(session: StoredVisitorSession | null): 
 export function buildWhatsappRedirectUrl(phone: string, message: string): string {
   const digits = phone.replace(/\D+/g, '') || '573169008561';
   const encoded = encodeURIComponent(
-    message.trim() || 'Hola La Fundación ULEP, me gustaría recibir información.'
+    message.trim() || 'Hola Fundación ULEP, me gustaría recibir información.'
   );
   return `https://wa.me/${digits}?text=${encoded}`;
 }

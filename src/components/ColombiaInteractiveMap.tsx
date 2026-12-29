@@ -60,7 +60,7 @@ export default function ColombiaInteractiveMap({ mapSrc }: ColombiaInteractiveMa
 
   if (imageError) {
     return (
-      <div className="w-full max-w-sm aspect-[3/4] rounded-2xl bg-surface-secondary border border-border-subtle flex flex-col items-center justify-center p-8 text-center">
+      <div className="w-full max-w-[190px] sm:max-w-sm aspect-[3/4] rounded-2xl bg-surface-secondary border border-border-subtle flex flex-col items-center justify-center p-6 sm:p-8 text-center">
         <MapPin className="w-10 h-10 text-brand mb-3" />
         <p className="text-base font-bold text-ink">Presencia en toda Colombia</p>
         <p className="text-xs text-ink-muted mt-1">
@@ -94,7 +94,7 @@ export default function ColombiaInteractiveMap({ mapSrc }: ColombiaInteractiveMa
   };
 
   return (
-    <div className="w-full max-w-[270px] sm:max-w-sm mx-auto">
+    <div className="w-full max-w-[190px] sm:max-w-sm mx-auto">
       <div
         className="relative w-full select-none touch-manipulation"
         onMouseLeave={() => {
@@ -105,7 +105,7 @@ export default function ColombiaInteractiveMap({ mapSrc }: ColombiaInteractiveMa
       >
         <img
           src={mapSrc}
-          alt="Mapa de Colombia representando el alcance educativo nacional de La Fundación ULEP"
+          alt="Mapa de Colombia representando el alcance educativo nacional de la FUNDACIÓN ULEP"
           referrerPolicy="no-referrer"
           onError={() => setImageError(true)}
           className="w-full h-auto block object-contain mix-blend-multiply"

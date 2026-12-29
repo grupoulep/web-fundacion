@@ -148,9 +148,9 @@ export default function EmpresaChatPortalModal({
   const [lineConfig, setLineConfig] = useState<PublicChatConfig>({
     isChatOnline: true,
     whatsappPhone: '573169008561',
-    whatsappMessage: 'Hola La Fundación ULEP, me gustaría recibir información.',
+    whatsappMessage: 'Hola Fundación ULEP, me gustaría recibir información.',
     welcomeTitle: 'Chat en línea',
-    welcomeSubtitle: 'La Fundación ULEP',
+    welcomeSubtitle: 'Fundación ULEP',
     flowEnabled: true,
     flow: DEFAULT_CHAT_FLOW,
     updatedAt: '',
@@ -911,7 +911,7 @@ export default function EmpresaChatPortalModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Modo Empresa — La Fundación ULEP"
+      aria-label="Modo Empresa — Fundación ULEP"
       className="fixed inset-0 z-[110] w-screen h-screen bg-slate-50 flex flex-col overflow-hidden"
     >
       {authChecking ? (
@@ -930,7 +930,7 @@ export default function EmpresaChatPortalModal({
                   <Building2 className="w-5 h-5 text-accent" />
                 </span>
                 <div>
-                  <p className="text-[12px] text-white/70">La Fundación ULEP</p>
+                  <p className="text-[12px] text-white/70">Fundación ULEP</p>
                 </div>
               </div>
 
@@ -951,7 +951,7 @@ export default function EmpresaChatPortalModal({
             </div>
 
             <p className="text-[12px] text-white/55 hidden lg:block">
-              Acceso protegido con usuario y contraseña · La Fundación ULEP
+              Acceso protegido con usuario y contraseña · Fundación ULEP
             </p>
           </div>
 
@@ -1147,7 +1147,7 @@ export default function EmpresaChatPortalModal({
                     <p className="font-display text-[15px] font-bold text-white leading-tight truncate">
                       Modo Empresa
                     </p>
-                    <p className="text-[11.5px] text-white/65 truncate">La Fundación ULEP</p>
+                    <p className="text-[11.5px] text-white/65 truncate">Fundación ULEP</p>
                   </div>
                 </div>
               )}

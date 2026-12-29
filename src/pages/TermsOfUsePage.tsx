@@ -13,7 +13,7 @@ export default function TermsOfUsePage() {
           {/* Document Header */}
           <header className="pb-6 sm:pb-8 border-b border-border-subtle mb-7 sm:mb-10">
             <p className="text-[12px] sm:text-sm font-semibold text-brand tracking-wide mb-2 sm:mb-3">
-              LA FUNDACIÓN ULEP
+              FUNDACIÓN ULEP
             </p>
             <h1 className="text-[1.45rem] leading-[1.2] sm:text-4xl font-extrabold text-brand-dark tracking-tight text-balance">
               TÉRMINOS Y CONDICIONES DE USO DEL SITIO WEB
@@ -39,7 +39,7 @@ export default function TermsOfUsePage() {
                 >
                   {org.websiteUrl}
                 </a>
-                , propiedad de LA FUNDACIÓN ULEP, Entidad Sin Ánimo de Lucro identificada con NIT{' '}
+                , propiedad de la FUNDACIÓN ULEP, Entidad Sin Ánimo de Lucro identificada con NIT{' '}
                 <span className="tabular-nums">{org.nit}</span> y domiciliada en{' '}
                 {org.addressFull}, implican la aceptación plena y sin reservas de los presentes Términos y Condiciones. Si el usuario no está de acuerdo con ellos, deberá abstenerse de utilizar este portal.
               </p>
@@ -51,7 +51,7 @@ export default function TermsOfUsePage() {
                 2. NATURALEZA Y FINALIDAD DEL SITIO WEB
               </h2>
               <p>
-                Este sitio web tiene carácter informativo, educativo e institucional. A través de él se divulgan los programas de formación para el trabajo, cursos, proyectos académicos, laborales, empresariales y sociales desarrollados por LA FUNDACIÓN ULEP, así como los canales oficiales de contacto, inscripción, vinculación de voluntarios y recaudo de donaciones.
+                Este sitio web tiene carácter informativo, educativo e institucional. A través de él se divulgan los programas de formación para el trabajo, cursos, proyectos académicos, laborales, empresariales y sociales desarrollados por la FUNDACIÓN ULEP, así como los canales oficiales de contacto, inscripción, vinculación de voluntarios y recaudo de donaciones.
               </p>
             </section>
 
@@ -61,7 +61,7 @@ export default function TermsOfUsePage() {
                 3. PROPIEDAD INTELECTUAL
               </h2>
               <p>
-                Todos los contenidos publicados en este portal —incluyendo textos, logotipos, marcas, diseños gráficos, fotografías, material didáctico, documentos descargables y código fuente— son propiedad de LA FUNDACIÓN ULEP o cuentan con autorización de uso de sus respectivos titulares, y se encuentran protegidos por las normas colombianas e internacionales de derechos de autor y propiedad industrial. Queda prohibida su reproducción, distribución, modificación o uso comercial sin autorización previa y por escrito.
+                Todos los contenidos publicados en este portal —incluyendo textos, logotipos, marcas, diseños gráficos, fotografías, material didáctico, documentos descargables y código fuente— son propiedad de la FUNDACIÓN ULEP o cuentan con autorización de uso de sus respectivos titulares, y se encuentran protegidos por las normas colombianas e internacionales de derechos de autor y propiedad industrial. Queda prohibida su reproducción, distribución, modificación o uso comercial sin autorización previa y por escrito.
               </p>
             </section>
 
@@ -81,7 +81,7 @@ export default function TermsOfUsePage() {
                   Intentar vulnerar la seguridad del sitio, introducir virus o software malicioso, alterar su funcionamiento o extraer bases de datos de manera automatizada (scraping).
                 </li>
                 <li>
-                  Utilizar el nombre, logotipos, siglas o imagen institucional de LA FUNDACIÓN ULEP con fines fraudulentos o sin autorización expresa.
+                  Utilizar el nombre, logotipos, siglas o imagen institucional de la FUNDACIÓN ULEP con fines fraudulentos o sin autorización expresa.
                 </li>
               </ul>
             </section>
@@ -92,7 +92,7 @@ export default function TermsOfUsePage() {
                 5. ENLACES A TERCEROS
               </h2>
               <p>
-                Este portal puede contener enlaces a plataformas externas (como aulas virtuales, redes sociales, entidades aliadas o pasarelas de pago). LA FUNDACIÓN ULEP no controla ni asume responsabilidad por el contenido, disponibilidad, seguridad o políticas de privacidad de dichos sitios de terceros.
+                Este portal puede contener enlaces a plataformas externas (como aulas virtuales, redes sociales, entidades aliadas o pasarelas de pago). FUNDACIÓN ULEP no controla ni asume responsabilidad por el contenido, disponibilidad, seguridad o políticas de privacidad de dichos sitios de terceros.
               </p>
             </section>
 
@@ -119,7 +119,7 @@ export default function TermsOfUsePage() {
                 7. LIMITACIÓN DE RESPONSABILIDAD
               </h2>
               <p>
-                LA FUNDACIÓN ULEP realiza esfuerzos razonables para mantener la información actualizada y el portal operativo; sin embargo, no garantiza la ausencia total de interrupciones técnicas, fallas de conexión, mantenimiento programado o errores tipográficos involuntarios.
+                FUNDACIÓN ULEP realiza esfuerzos razonables para mantener la información actualizada y el portal operativo; sin embargo, no garantiza la ausencia total de interrupciones técnicas, fallas de conexión, mantenimiento programado o errores tipográficos involuntarios.
               </p>
             </section>
 
@@ -129,7 +129,7 @@ export default function TermsOfUsePage() {
                 8. MODIFICACIONES
               </h2>
               <p>
-                LA FUNDACIÓN ULEP podrá actualizar o modificar estos Términos y Condiciones en cualquier momento sin previo aviso. Los cambios entrarán en vigor desde su publicación en esta misma página, por lo que se recomienda revisarlos periódicamente.
+                FUNDACIÓN ULEP podrá actualizar o modificar estos Términos y Condiciones en cualquier momento sin previo aviso. Los cambios entrarán en vigor desde su publicación en esta misma página, por lo que se recomienda revisarlos periódicamente.
               </p>
             </section>
 
