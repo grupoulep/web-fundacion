@@ -930,9 +930,6 @@ export default function EmpresaChatPortalModal({
                   <Building2 className="w-5 h-5 text-accent" />
                 </span>
                 <div>
-                  <p className="font-display text-[17px] font-bold tracking-tight text-white">
-                    Modo Empresa
-                  </p>
                   <p className="text-[12px] text-white/70">La Fundación ULEP</p>
                 </div>
               </div>
@@ -951,9 +948,6 @@ export default function EmpresaChatPortalModal({
               <h1 className="font-display text-[26px] sm:text-[32px] font-extrabold leading-tight tracking-tight text-white">
                 Centro de atención, flujos y control en línea
               </h1>
-              <p className="text-[14.5px] text-white/80 leading-relaxed">
-                Administra la disponibilidad del chat público, el redireccionamiento automático a WhatsApp, las conversaciones en vivo, los flujos interactivos y los permisos de tu equipo.
-              </p>
             </div>
 
             <p className="text-[12px] text-white/55 hidden lg:block">

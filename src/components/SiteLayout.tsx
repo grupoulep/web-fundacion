@@ -36,7 +36,6 @@ interface SubItem {
   highlights: SectionHighlight[];
   showRedirects?: boolean;
   targetId?: string;
-  action?: 'modo-empresa';
 }
 
 interface NavGroup {
@@ -128,14 +127,6 @@ const navGroups: NavGroup[] = [
           'Consulta nuestra información institucional abierta, incluyendo identidad jurídica, principios de gestión, documentos públicos, política de protección de datos y canales de control.',
         href: '/transparencia.html',
         highlights: []
-      },
-      {
-        label: 'Modo Empresa',
-        title: 'Modo Empresa',
-        description: '',
-        href: '#modo-empresa',
-        highlights: [],
-        action: 'modo-empresa'
       }
     ]
   }
@@ -198,14 +189,6 @@ export default function SiteLayout({ children, subHeader }: SiteLayoutProps) {
 
   const handleSubitemClick = (e: React.MouseEvent<HTMLAnchorElement>, sub: SubItem) => {
     clearCloseTimeout();
-    if (sub.action === 'modo-empresa') {
-      e.preventDefault();
-      setMobileMenuOpen(false);
-      setActiveDesktopGroup(null);
-      setHoveredSubLabel(null);
-      setEmpresaChatOpen(true);
-      return;
-    }
     if (sub.targetId) {
       const targetEl = document.getElementById(sub.targetId);
       if (targetEl) {
@@ -629,6 +612,14 @@ export default function SiteLayout({ children, subHeader }: SiteLayoutProps) {
               >
                 Términos de Uso
               </a>
+              <span aria-hidden="true" className="text-accent font-bold">·</span>
+              <button
+                type="button"
+                onClick={() => setEmpresaChatOpen(true)}
+                className="inline-flex items-center px-3 py-1 rounded-lg bg-on-brand/10 hover:bg-accent text-on-brand hover:text-ink font-semibold transition-colors duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                Modo Empresa
+              </button>
             </div>
           </div>
         </div>
