@@ -60,7 +60,9 @@ import {
   createPaymentInFirestore,
   createPazYSalvoInFirestore,
   deletePaymentInFirestore,
+  deletePaymentsBatchInFirestore,
   deletePazYSalvoInFirestore,
+  sanitizeDocumentType,
   saveBillingSettingsInFirestore,
   subscribeAdminPayments,
   subscribeAdminPazYSalvos,
@@ -69,14 +71,23 @@ import {
   updatePaymentInFirestore,
   updatePazYSalvoInFirestore,
   type BillingSettings,
+  type BillingSettingsInput,
   type PaymentRecord,
   type PazYSalvoRecord,
 } from '../security/firestoreTramites';
 import {
   calculateInvoiceBreakdown,
+  clampCopAmount,
   DEFAULT_BILLING_SETTINGS,
   formatCopAmount,
 } from '../utils/billingCalc';
+import {
+  isHtmlResponseBytes,
+  normalizeSpreadsheetDate,
+  parseExternalDriveUrl,
+  parseSpreadsheetBuffer,
+  parseSpreadsheetFile,
+} from '../utils/spreadsheetParser';
 import {
   deleteEmpresaSubmissionInFirestore,
   deletePqrsSubmissionInFirestore,
@@ -1302,7 +1313,17 @@ export default function AdminPortalOverlay({
       return { ok: false, message: msg };
     }
 
+    const cleanDocumentType = sanitizeDocumentType(input.documentType);
     const cleanCedula = input.cedula.replace(/\D/g, '');
+    const cleanHolderName = (input.holderName ?? '').trim().slice(0, 140);
+    const cleanHolderEmail = (input.holderEmail ?? '').trim().slice(0, 160);
+    const cleanHolderPhone = (input.holderPhone ?? '').trim().slice(0, 40);
+    const cleanCity = (input.city ?? '').trim().slice(0, 80);
+    const cleanCategory = (input.category ?? '').trim().slice(0, 80);
+    const cleanBillingPeriod = (input.billingPeriod ?? '').trim().slice(0, 60);
+    const cleanDiscountCop = clampCopAmount(input.discountCop ?? 0);
+    const cleanPaymentMethodManual = (input.paymentMethodManual ?? '').trim().slice(0, 60);
+    const cleanInternalNotes = (input.internalNotes ?? '').trim().slice(0, 400);
     const cleanRef = input.reference.trim().slice(0, 60);
     const cleanAmount = input.amount.trim().slice(0, 40);
     const cleanConcept = input.concept.trim().slice(0, 160);
@@ -1329,7 +1350,17 @@ export default function AdminPortalOverlay({
 
     try {
       const payload = {
+        documentType: cleanDocumentType,
         cedula: cleanCedula,
+        holderName: cleanHolderName,
+        holderEmail: cleanHolderEmail,
+        holderPhone: cleanHolderPhone,
+        city: cleanCity,
+        category: cleanCategory,
+        billingPeriod: cleanBillingPeriod,
+        discountCop: cleanDiscountCop,
+        paymentMethodManual: cleanPaymentMethodManual,
+        internalNotes: cleanInternalNotes,
         reference: cleanRef,
         amount: cleanAmount,
         concept: cleanConcept,
@@ -1343,8 +1374,8 @@ export default function AdminPortalOverlay({
         : await createPaymentInFirestore(payload);
 
       const okMsg = isEdit
-        ? `Factura ${saved.reference} actualizada en ${dbName} para la cédula ${cleanCedula}.`
-        : `Factura ${saved.reference} registrada en ${dbName} para la cédula ${cleanCedula}.`;
+        ? `Factura ${saved.reference} actualizada en ${dbName} para ${cleanDocumentType} ${cleanCedula}.`
+        : `Factura ${saved.reference} registrada en ${dbName} para ${cleanDocumentType} ${cleanCedula}.`;
       setPaymentNotice({ type: 'ok', text: okMsg });
       onDataChanged?.();
       void recordFirestoreAuditEvent(authToken, {
@@ -1352,11 +1383,13 @@ export default function AdminPortalOverlay({
         module: 'PAGOS',
         targetKey: cleanCedula,
         summary: isEdit
-          ? `Editó la factura ${saved.reference} de la cédula ${cleanCedula}`
-          : `Registró la factura ${saved.reference} para la cédula ${cleanCedula}`,
+          ? `Editó la factura ${saved.reference} de ${cleanHolderName || cleanCedula}`
+          : `Registró la factura ${saved.reference} para ${cleanHolderName || cleanCedula}`,
         details: `Ref: ${saved.reference} · Estado: ${
           saved.isPaid ? 'Pagado' : 'Pendiente por pagar'
-        }${saved.amount ? ` · Valor: ${saved.amount}` : ''}`,
+        }${saved.amount ? ` · Valor: ${saved.amount}` : ''}${
+          cleanCategory ? ` · Cat: ${cleanCategory}` : ''
+        }${cleanDiscountCop > 0 ? ` · Desc: ${formatCopAmount(cleanDiscountCop)}` : ''}`,
         requestMethod: 'FIRESTORE payments',
       });
       return { ok: true, message: okMsg };
@@ -1368,6 +1401,195 @@ export default function AdminPortalOverlay({
       setPaymentNotice({ type: 'err', text: errMsg });
       return { ok: false, message: errMsg };
     }
+  };
+
+  const importParsedPaymentRows = async (
+    parsed: Record<string, string>[],
+    sourceLabel: string
+  ): Promise<boolean> => {
+    const dbName = 'Firestore';
+    if (parsed.length === 0) {
+      setPaymentNotice({
+        type: 'err',
+        text: 'El archivo está vacío o no tiene el formato esperado de la plantilla de Pagos.',
+      });
+      return false;
+    }
+
+    if (parsed.length > 500) {
+      setPaymentNotice({
+        type: 'err',
+        text: 'Solo se permiten hasta 500 registros por carga.',
+      });
+      return false;
+    }
+
+    let createdCount = 0;
+    let updatedCount = 0;
+    const errors: string[] = [];
+    const existingByKey = new Map<string, PaymentRecord>();
+    for (const existingItem of payments) {
+      const key = `${existingItem.cedula}::${existingItem.reference.trim().toLowerCase()}`;
+      existingByKey.set(key, existingItem);
+    }
+
+    for (let i = 0; i < parsed.length; i += 1) {
+      const row = parsed[i];
+      const rowNum = i + 2;
+      const cleanDocumentType = sanitizeDocumentType(
+        row.tipo_documento || row.tipo_doc || row.document_type || 'CC'
+      );
+      const cleanCedula = (row.cedula || row.documento || row.numero_cedula || '').replace(
+        /\D/g,
+        ''
+      );
+      const cleanHolderName = (
+        row.nombre_titular ||
+        row.titular ||
+        row.nombre ||
+        row.holder_name ||
+        ''
+      )
+        .trim()
+        .slice(0, 140);
+      const cleanHolderEmail = (row.correo || row.email || row.holder_email || '')
+        .trim()
+        .slice(0, 160);
+      const cleanHolderPhone = (
+        row.telefono ||
+        row.celular ||
+        row.whatsapp ||
+        row.phone ||
+        row.holder_phone ||
+        ''
+      )
+        .trim()
+        .slice(0, 40);
+      const cleanCity = (row.ciudad || row.municipio || row.city || '').trim().slice(0, 80);
+      const cleanCategory = (row.categoria || row.programa || row.category || '')
+        .trim()
+        .slice(0, 80);
+      const cleanBillingPeriod = (row.periodo || row.cuota || row.billing_period || '')
+        .trim()
+        .slice(0, 60);
+      const cleanDiscountCop = clampCopAmount(
+        row.descuento_cop || row.descuento || row.discount_cop || 0
+      );
+      const cleanPaymentMethodManual = (
+        row.medio_pago ||
+        row.canal_pago ||
+        row.payment_method ||
+        ''
+      )
+        .trim()
+        .slice(0, 60);
+      const cleanInternalNotes = (
+        row.notas_internas ||
+        row.observaciones ||
+        row.notas ||
+        row.internal_notes ||
+        ''
+      )
+        .trim()
+        .slice(0, 400);
+      const cleanRef = (row.referencia || row.reference || row.ref || '').trim().slice(0, 60);
+      const cleanAmount = (row.valor || row.monto || row.amount || '').trim().slice(0, 40);
+      const cleanConcept = (row.concepto || row.concept || row.descripcion || '')
+        .trim()
+        .slice(0, 160);
+      const paidRaw = (row.pagado || row.estado || row.is_paid || 'NO')
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      const isPaid =
+        paidRaw === 'si' ||
+        paidRaw === 'pagado' ||
+        paidRaw === 'true' ||
+        paidRaw === '1' ||
+        paidRaw === 'yes';
+
+      const rawDue = normalizeSpreadsheetDate(row.fecha_limite || row.fecha || row.due_date || '');
+      const normalizedDue = rawDue.toLowerCase();
+      const noDate =
+        !rawDue ||
+        normalizedDue === 'sin fecha' ||
+        normalizedDue === 'sin fecha limite' ||
+        normalizedDue === 'sin fecha límite' ||
+        normalizedDue === 'sin caducidad' ||
+        normalizedDue === 'n/a' ||
+        normalizedDue === '-';
+
+      if (!CEDULA_REGEX.test(cleanCedula)) {
+        errors.push(`Fila ${rowNum}: cédula inválida.`);
+        continue;
+      }
+      if (!cleanRef) {
+        errors.push(`Fila ${rowNum} (C.C. ${cleanCedula}): falta la referencia.`);
+        continue;
+      }
+      if (!noDate && !DATE_REGEX.test(rawDue)) {
+        errors.push(`Fila ${rowNum} (C.C. ${cleanCedula}): fecha límite debe ser AAAA-MM-DD.`);
+        continue;
+      }
+
+      const rowPayload = {
+        documentType: cleanDocumentType,
+        cedula: cleanCedula,
+        holderName: cleanHolderName,
+        holderEmail: cleanHolderEmail,
+        holderPhone: cleanHolderPhone,
+        city: cleanCity,
+        category: cleanCategory,
+        billingPeriod: cleanBillingPeriod,
+        discountCop: cleanDiscountCop,
+        paymentMethodManual: cleanPaymentMethodManual,
+        internalNotes: cleanInternalNotes,
+        reference: cleanRef,
+        amount: cleanAmount,
+        concept: cleanConcept,
+        isPaid,
+        hasDueDate: !noDate,
+        dueDate: noDate ? '' : rawDue,
+      };
+      const lookupKey = `${cleanCedula}::${cleanRef.toLowerCase()}`;
+      const matchedExisting = existingByKey.get(lookupKey);
+
+      if (matchedExisting) {
+        const updated = await updatePaymentInFirestore(matchedExisting, rowPayload);
+        existingByKey.set(lookupKey, updated);
+        updatedCount += 1;
+      } else {
+        const created = await createPaymentInFirestore(rowPayload);
+        existingByKey.set(lookupKey, created);
+        createdCount += 1;
+      }
+    }
+
+    const totalOk = createdCount + updatedCount;
+    const skipped = errors.length;
+    const errSnippet = errors.length > 0 ? ` (${errors[0]})` : '';
+    setPaymentNotice({
+      type: totalOk > 0 ? 'ok' : 'err',
+      text:
+        totalOk > 0
+          ? `Carga desde ${sourceLabel} en ${dbName} completada: ${createdCount} nuevo(s), ${updatedCount} actualizado(s)${
+              skipped > 0 ? `, ${skipped} omitido(s)${errSnippet}` : ''
+            }.`
+          : `No se cargó ningún registro. ${skipped} fila(s) omitida(s)${errSnippet}.`,
+    });
+    onDataChanged?.();
+    if (totalOk > 0 && authToken) {
+      void recordFirestoreAuditEvent(authToken, {
+        action: 'CARGA_MASIVA',
+        module: 'PAGOS',
+        targetKey: `${totalOk} usuario(s)`,
+        summary: `Cargó masivamente ${totalOk} registro(s) en Pagos (${sourceLabel})`,
+        details: `Nuevos: ${createdCount} · Actualizados: ${updatedCount} · Omitidos: ${skipped}`,
+        requestMethod: 'FIRESTORE payment_queries/bulk',
+      });
+    }
+    return totalOk > 0;
   };
 
   const handleBulkPaymentsFile = async (file: File) => {
@@ -1384,132 +1606,113 @@ export default function AdminPortalOverlay({
     setPaymentNotice(null);
     setPaymentImporting(true);
     try {
-      const content = await file.text();
-      const parsed = parseCsvRows(content);
-      if (parsed.length === 0) {
-        setPaymentNotice({
-          type: 'err',
-          text: 'El archivo CSV está vacío o no tiene el formato de la plantilla de Pagos.',
-        });
-        return;
-      }
-
-      if (parsed.length > 500) {
-        setPaymentNotice({
-          type: 'err',
-          text: 'Solo se permiten hasta 500 registros por archivo.',
-        });
-        return;
-      }
-
-      let createdCount = 0;
-      let updatedCount = 0;
-      const errors: string[] = [];
-      const existingByKey = new Map<string, PaymentRecord>();
-      for (const existingItem of payments) {
-        const key = `${existingItem.cedula}::${existingItem.reference.trim().toLowerCase()}`;
-        existingByKey.set(key, existingItem);
-      }
-
-      for (let i = 0; i < parsed.length; i += 1) {
-        const row = parsed[i];
-        const rowNum = i + 2;
-        const cleanCedula = (row.cedula || row.documento || row.numero_cedula || '').replace(
-          /\D/g,
-          ''
-        );
-        const cleanRef = (row.referencia || row.reference || row.ref || '').trim().slice(0, 60);
-        const cleanAmount = (row.valor || row.monto || row.amount || '').trim().slice(0, 40);
-        const cleanConcept = (row.concepto || row.concept || row.descripcion || '')
-          .trim()
-          .slice(0, 160);
-        const paidRaw = (row.pagado || row.estado || row.is_paid || 'NO')
-          .trim()
-          .toLowerCase()
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, '');
-        const isPaid =
-          paidRaw === 'si' ||
-          paidRaw === 'pagado' ||
-          paidRaw === 'true' ||
-          paidRaw === '1' ||
-          paidRaw === 'yes';
-
-        const rawDue = (row.fecha_limite || row.fecha || row.due_date || '').trim();
-        const normalizedDue = rawDue.toLowerCase();
-        const noDate =
-          !rawDue ||
-          normalizedDue === 'sin fecha' ||
-          normalizedDue === 'sin fecha limite' ||
-          normalizedDue === 'sin fecha límite' ||
-          normalizedDue === 'sin caducidad' ||
-          normalizedDue === 'n/a' ||
-          normalizedDue === '-';
-
-        if (!CEDULA_REGEX.test(cleanCedula)) {
-          errors.push(`Fila ${rowNum}: cédula inválida.`);
-          continue;
-        }
-        if (!cleanRef) {
-          errors.push(`Fila ${rowNum} (C.C. ${cleanCedula}): falta la referencia.`);
-          continue;
-        }
-        if (!noDate && !DATE_REGEX.test(rawDue)) {
-          errors.push(`Fila ${rowNum} (C.C. ${cleanCedula}): fecha límite debe ser AAAA-MM-DD.`);
-          continue;
-        }
-
-        const rowPayload = {
-          cedula: cleanCedula,
-          reference: cleanRef,
-          amount: cleanAmount,
-          concept: cleanConcept,
-          isPaid,
-          hasDueDate: !noDate,
-          dueDate: noDate ? '' : rawDue,
-        };
-        const lookupKey = `${cleanCedula}::${cleanRef.toLowerCase()}`;
-        const matchedExisting = existingByKey.get(lookupKey);
-
-        if (matchedExisting) {
-          const updated = await updatePaymentInFirestore(matchedExisting, rowPayload);
-          existingByKey.set(lookupKey, updated);
-          updatedCount += 1;
-        } else {
-          const created = await createPaymentInFirestore(rowPayload);
-          existingByKey.set(lookupKey, created);
-          createdCount += 1;
-        }
-      }
-
-      const totalOk = createdCount + updatedCount;
-      const skipped = errors.length;
-      const errSnippet = errors.length > 0 ? ` (${errors[0]})` : '';
-      setPaymentNotice({
-        type: totalOk > 0 ? 'ok' : 'err',
-        text:
-          totalOk > 0
-            ? `Carga en ${dbName} completada: ${createdCount} nuevo(s), ${updatedCount} actualizado(s)${
-                skipped > 0 ? `, ${skipped} omitido(s)${errSnippet}` : ''
-              }.`
-            : `No se cargó ningún registro. ${skipped} fila(s) omitida(s)${errSnippet}.`,
-      });
-      onDataChanged?.();
-      if (totalOk > 0) {
-        void recordFirestoreAuditEvent(authToken, {
-          action: 'CARGA_MASIVA',
-          module: 'PAGOS',
-          targetKey: `${totalOk} usuario(s)`,
-          summary: `Cargó masivamente ${totalOk} registro(s) en Pagos`,
-          details: `Nuevos: ${createdCount} · Actualizados: ${updatedCount} · Omitidos: ${skipped}`,
-          requestMethod: 'FIRESTORE payment_queries/bulk',
-        });
-      }
-    } catch {
+      const { rows } = await parseSpreadsheetFile(file);
+      await importParsedPaymentRows(rows, file.name || 'archivo Excel');
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : `Error al leer o subir el libro Excel/CSV a ${dbName}.`;
       setPaymentNotice({
         type: 'err',
-        text: `Error al leer o subir el archivo CSV a ${dbName}.`,
+        text: message,
       });
+    } finally {
+      setPaymentImporting(false);
+    }
+  };
+
+  const handleBulkPaymentsDriveUrl = async (rawUrl: string): Promise<boolean> => {
+    if (!authToken) return false;
+    const dbName = 'Firestore';
+    if (!isFirebaseAdmin) {
+      setPaymentNotice({
+        type: 'err',
+        text: `Conecta primero tu cuenta Google autorizada para cargar usuarios en ${dbName}.`,
+      });
+      return false;
+    }
+
+    const parsedDrive = parseExternalDriveUrl(rawUrl);
+    if (!parsedDrive) {
+      setPaymentNotice({
+        type: 'err',
+        text: 'Ingresa un enlace válido de Google Drive o Google Sheets (https://drive.google.com/... o https://docs.google.com/spreadsheets/...).',
+      });
+      return false;
+    }
+
+    setPaymentNotice(null);
+    setPaymentImporting(true);
+    try {
+      let buffer: ArrayBuffer | null = null;
+      let resolvedName = 'archivo_google_drive.xlsx';
+
+      if (hasBackendServerApi) {
+        const res = await fetch(resolveApiUrl('/api/admin/fetch-drive-file'), {
+          method: 'POST',
+          headers: buildAuditHeaders(authToken, true),
+          body: JSON.stringify({ url: rawUrl.trim() }),
+        });
+
+        if (!res.ok) {
+          let errText =
+            'No se pudo descargar el archivo desde Google Drive. Verifica que esté compartido como "Cualquier persona con el enlace".';
+          try {
+            const payload = (await res.json()) as { error?: string };
+            if (payload?.error) errText = payload.error;
+          } catch {
+            // Keep default message
+          }
+          setPaymentNotice({ type: 'err', text: errText });
+          return false;
+        }
+
+        const headerName = res.headers.get('X-Drive-Filename');
+        if (headerName) {
+          try {
+            resolvedName = decodeURIComponent(headerName);
+          } catch {
+            resolvedName = headerName;
+          }
+        }
+        buffer = await res.arrayBuffer();
+      } else if (parsedDrive.directCsvFallbackUrl) {
+        const directRes = await fetch(parsedDrive.directCsvFallbackUrl);
+        if (!directRes.ok) {
+          setPaymentNotice({
+            type: 'err',
+            text: 'No se pudo leer el enlace de Google Sheets. Compártelo como "Cualquier persona con el enlace" (Lector).',
+          });
+          return false;
+        }
+        buffer = await directRes.arrayBuffer();
+        resolvedName = 'hoja_google_sheets.csv';
+      } else {
+        setPaymentNotice({
+          type: 'err',
+          text: 'Para enlaces directos de archivos en Drive se requiere el servidor activo. También puedes compartirlo como Google Sheets público o subir el archivo Excel desde tu equipo.',
+        });
+        return false;
+      }
+
+      if (!buffer || buffer.byteLength === 0 || isHtmlResponseBytes(buffer)) {
+        setPaymentNotice({
+          type: 'err',
+          text: 'El enlace de Google Drive devolvió una página de acceso restringido. Compártelo como "Cualquier persona con el enlace" (Lector) e intenta de nuevo.',
+        });
+        return false;
+      }
+
+      const { rows } = parseSpreadsheetBuffer(buffer, resolvedName);
+      return await importParsedPaymentRows(rows, 'Google Drive');
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : 'No se pudo importar el libro desde Google Drive. Verifica que el enlace sea público e intenta nuevamente.';
+      setPaymentNotice({ type: 'err', text: message });
+      return false;
     } finally {
       setPaymentImporting(false);
     }
@@ -1521,10 +1724,27 @@ export default function AdminPortalOverlay({
     const nextIsPaid = !item.isPaid;
     try {
       if (nextIsPaid) {
-        const breakdown = calculateInvoiceBreakdown(item.amount, false, billingSettings);
+        const overdue = isPaymentOverdue(item, getTodayDateStamp());
+        const breakdown = calculateInvoiceBreakdown(
+          item.amount,
+          false,
+          billingSettings,
+          undefined,
+          { discountCop: item.discountCop, isOverdue: overdue }
+        );
         if (breakdown.hasChargesApplied && breakdown.totalDisplay) {
           await updatePaymentInFirestore(item, {
+            documentType: item.documentType,
             cedula: item.cedula,
+            holderName: item.holderName,
+            holderEmail: item.holderEmail,
+            holderPhone: item.holderPhone,
+            city: item.city,
+            category: item.category,
+            billingPeriod: item.billingPeriod,
+            discountCop: item.discountCop,
+            paymentMethodManual: item.paymentMethodManual,
+            internalNotes: item.internalNotes,
             reference: item.reference,
             amount: breakdown.totalDisplay,
             concept: item.concept,
@@ -1557,14 +1777,9 @@ export default function AdminPortalOverlay({
     }
   };
 
-  const handleSaveBillingSettings = async (input: {
-    taxLabel: string;
-    taxPercent: number;
-    taxFixedCop: number;
-    boldPercent: number;
-    boldFixedCop: number;
-    boldPublicApiKey?: string;
-  }): Promise<{ ok: boolean; message: string }> => {
+  const handleSaveBillingSettings = async (
+    input: BillingSettingsInput
+  ): Promise<{ ok: boolean; message: string }> => {
     const dbName = 'Firestore';
     if (!authToken || !isFirebaseAdmin) {
       return {
@@ -1585,10 +1800,12 @@ export default function AdminPortalOverlay({
         action: 'EDITAR',
         module: 'PAGOS',
         targetKey: 'billing_settings/global',
-        summary: 'Actualizó impuestos y cobros de Bold para facturas pendientes',
+        summary: 'Actualizó impuestos, mora, Bold y opciones de impresión para facturas pendientes',
         details: `${saved.taxLabel}: ${saved.taxPercent}% + ${formatCopAmount(
           saved.taxFixedCop
-        )} · Bold: ${saved.boldPercent}% + ${formatCopAmount(saved.boldFixedCop)} (solo no pagas)`,
+        )} · Bold: ${saved.boldPercent}% + ${formatCopAmount(saved.boldFixedCop)} (${
+          saved.boldPassFeeToPayer !== false ? 'al pagador' : 'asumido ULEP'
+        }) · Mora: ${saved.lateFeePercent ?? 0}% + ${formatCopAmount(saved.lateFeeFixedCop ?? 0)}`,
         requestMethod: 'FIRESTORE billing_settings/global',
       });
       return { ok: true, message: msg };
@@ -1625,6 +1842,202 @@ export default function AdminPortalOverlay({
         type: 'err',
         text: `No se pudo eliminar el registro de pago en ${dbName}.`,
       });
+    }
+  };
+
+  const handleDeletePaymentsBulk = async (
+    items: PaymentRecord[]
+  ): Promise<{ ok: boolean; deletedCount: number }> => {
+    if (!authToken || !isFirebaseAdmin || items.length === 0) {
+      return { ok: false, deletedCount: 0 };
+    }
+    const dbName = 'Firestore';
+    try {
+      const deletedCount = await deletePaymentsBatchInFirestore(items);
+      const uniqueCedulas = new Set(items.map((item) => item.cedula)).size;
+      setPaymentNotice({
+        type: 'ok',
+        text: `Se eliminaron ${deletedCount} registro(s) (${uniqueCedulas} usuario(s)) correctamente.`,
+      });
+      onDataChanged?.();
+      void recordFirestoreAuditEvent(authToken, {
+        action: 'ELIMINAR',
+        module: 'PAGOS',
+        targetKey: `${deletedCount} registro(s)`,
+        summary: `Eliminó masivamente ${deletedCount} registro(s) (${uniqueCedulas} usuario(s)) en Pagos`,
+        details: `Cédulas afectadas: ${Array.from(new Set(items.map((i) => i.cedula)))
+          .slice(0, 12)
+          .join(', ')}${uniqueCedulas > 12 ? ` (+${uniqueCedulas - 12} más)` : ''}`,
+        requestMethod: 'FIRESTORE payments/bulk-delete',
+      });
+      return { ok: true, deletedCount };
+    } catch {
+      setPaymentNotice({
+        type: 'err',
+        text: `No se pudieron eliminar los registros seleccionados en ${dbName}.`,
+      });
+      return { ok: false, deletedCount: 0 };
+    }
+  };
+
+  const buildBoldReportCsvFile = (rows: BoldPaymentItem[], filename: string) => {
+    const headers = [
+      'id',
+      'fecha_transaccion',
+      'cedula',
+      'referencia',
+      'concepto',
+      'valor_mostrado',
+      'valor_cop',
+      'moneda',
+      'estado_webhook',
+      'evento_webhook',
+      'id_pago_bold',
+      'id_enlace_bold',
+      'metodo_pago',
+      'franquicia',
+      'sincronizado_factura',
+      'creado',
+      'actualizado',
+    ];
+    const dataRows = rows.map((row) => [
+      String(row.id),
+      row.transactionDate || row.updatedAt || row.createdAt || '',
+      row.cedula || '',
+      row.reference || '',
+      row.concept || '',
+      row.amountDisplay || '',
+      row.amountCop > 0 ? String(row.amountCop) : '',
+      row.currency || 'COP',
+      row.status || '',
+      row.eventType || '',
+      row.boldPaymentId || '',
+      row.paymentLinkId || '',
+      row.paymentMethod || '',
+      row.cardBrand || '',
+      row.firestoreSynced ? 'SI' : 'NO',
+      row.createdAt || '',
+      row.updatedAt || '',
+    ]);
+    downloadCsvTemplate(filename, headers, dataRows);
+  };
+
+  const handleDownloadBoldReport = (rows: BoldPaymentItem[], label?: string) => {
+    if (!rows || rows.length === 0) return;
+    const now = new Date();
+    const dateStamp = getTodayDateStamp();
+    const timeStamp = `${String(now.getHours()).padStart(2, '0')}${String(
+      now.getMinutes()
+    ).padStart(2, '0')}`;
+    const safeSlug = label
+      ? label
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/[^a-z0-9]+/g, '_')
+          .replace(/^_|_$/g, '')
+          .slice(0, 40)
+      : 'reporte_completo';
+    const filename = `pagos_bold_${safeSlug || 'reporte'}_${dateStamp}_${timeStamp}.csv`;
+    buildBoldReportCsvFile(rows, filename);
+
+    if (authToken) {
+      void recordFirestoreAuditEvent(authToken, {
+        action: 'EXPORTAR',
+        module: 'PAGOS',
+        targetKey: `${rows.length} bold`,
+        summary: `Descargó reporte de Pagos Bold (${rows.length} registro(s))`,
+        details: `Archivo: ${filename}`,
+        requestMethod: 'CSV EXPORT bold_payments',
+      });
+    }
+  };
+
+  const handleDeleteBoldPayments = async (
+    items: BoldPaymentItem[],
+    password: string
+  ): Promise<{ ok: boolean; message: string }> => {
+    if (!authToken) {
+      return { ok: false, message: 'Sesión administrativa no activa.' };
+    }
+    if (!items || items.length === 0) {
+      return { ok: false, message: 'Selecciona al menos un registro de Pagos Bold.' };
+    }
+    if (!password.trim()) {
+      return { ok: false, message: 'Ingresa la contraseña de confirmación.' };
+    }
+    if (!hasBackendServerApi) {
+      return {
+        ok: false,
+        message: 'La eliminación con contraseña requiere el servidor administrativo activo.',
+      };
+    }
+
+    // Capture full pre-deletion snapshot of ALL Bold transactions for automatic mandatory backup
+    const fullBackupSnapshot = [...boldPayments];
+
+    try {
+      const res = await fetch(resolveApiUrl('/api/admin/bold-payments/delete'), {
+        method: 'POST',
+        headers: buildAuditHeaders(authToken, true),
+        body: JSON.stringify({
+          ids: items.map((item) => item.id),
+          password,
+        }),
+      });
+
+      const payload = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        deletedIds?: number[];
+        error?: string;
+      };
+
+      if (!res.ok || !payload.ok) {
+        return {
+          ok: false,
+          message:
+            payload.error ||
+            'Contraseña incorrecta o error al eliminar el registro de Pagos Bold.',
+        };
+      }
+
+      // Immediately download full pre-deletion Bold report as mandatory backup
+      const now = new Date();
+      const dateStamp = getTodayDateStamp();
+      const timeStamp = `${String(now.getHours()).padStart(2, '0')}${String(
+        now.getMinutes()
+      ).padStart(2, '0')}`;
+      const backupFilename = `respaldo_completo_pagos_bold_${dateStamp}_${timeStamp}.csv`;
+      if (fullBackupSnapshot.length > 0) {
+        buildBoldReportCsvFile(fullBackupSnapshot, backupFilename);
+      }
+
+      const deletedSet = new Set(payload.deletedIds ?? items.map((i) => i.id));
+      setBoldPayments((prev) => prev.filter((row) => !deletedSet.has(row.id)));
+
+      const deletedCount = deletedSet.size;
+      const msg = `Se descargó el respaldo completo (${fullBackupSnapshot.length} registro(s)) en "${backupFilename}" y se eliminó ${deletedCount} registro(s) de Pagos Bold.`;
+      setPaymentNotice({ type: 'ok', text: msg });
+      onDataChanged?.();
+
+      void recordFirestoreAuditEvent(authToken, {
+        action: 'ELIMINAR',
+        module: 'PAGOS',
+        targetKey: `${deletedCount} bold`,
+        summary: `Eliminó ${deletedCount} registro(s) de Pagos Bold (con respaldo completo descargado)`,
+        details: `Respaldo: ${backupFilename} (${fullBackupSnapshot.length} registros) · Eliminados: ${items
+          .slice(0, 6)
+          .map((i) => `${i.reference || i.boldPaymentId || `#${i.id}`}`)
+          .join(', ')}`,
+        requestMethod: 'POST /api/admin/bold-payments/delete',
+      });
+
+      return { ok: true, message: msg };
+    } catch {
+      return {
+        ok: false,
+        message: 'No se pudo conectar con el servidor para validar la contraseña y eliminar el registro.',
+      };
     }
   };
 
@@ -1726,12 +2139,11 @@ export default function AdminPortalOverlay({
     setPazNotice(null);
     setPazImporting(true);
     try {
-      const content = await file.text();
-      const parsed = parseCsvRows(content);
+      const { rows: parsed } = await parseSpreadsheetFile(file);
       if (parsed.length === 0) {
         setPazNotice({
           type: 'err',
-          text: 'El archivo CSV está vacío o no tiene el formato de la plantilla de Paz y Salvo.',
+          text: 'El archivo está vacío o no tiene el formato de la plantilla de Paz y Salvo.',
         });
         return;
       }
@@ -1860,10 +2272,61 @@ export default function AdminPortalOverlay({
   const handleDownloadPaymentsTemplate = () => {
     downloadCsvTemplate(
       'plantilla_pagos_ulep.csv',
-      ['cedula', 'referencia', 'valor', 'concepto', 'pagado', 'fecha_limite'],
       [
-        ['1061700001', 'REF-2026-001', '$150.000', 'Cuota de formación', 'NO', '2026-12-15'],
-        ['1061700002', 'REF-2026-002', '$200.000', 'Matrícula diplomado', 'SI', ''],
+        'tipo_documento',
+        'cedula',
+        'nombre_titular',
+        'referencia',
+        'categoria',
+        'periodo',
+        'valor',
+        'descuento_cop',
+        'concepto',
+        'pagado',
+        'medio_pago',
+        'fecha_limite',
+        'correo',
+        'telefono',
+        'ciudad',
+        'notas_internas',
+      ],
+      [
+        [
+          'CC',
+          '1061700001',
+          'María Camila Gómez',
+          'ULEP-2026-001',
+          'Mensualidad',
+          'Abril 2026',
+          '$150.000',
+          '0',
+          'Cuota de formación',
+          'NO',
+          'Pasarela Bold',
+          '2026-12-15',
+          'maria.gomez@correo.com',
+          '3105550101',
+          'Popayán',
+          'Beca parcial en revisión',
+        ],
+        [
+          'CC',
+          '1061700002',
+          'Carlos Andrés Rojas',
+          'ULEP-2026-002',
+          'Matrícula',
+          '2026-1',
+          '$200.000',
+          '20000',
+          'Matrícula diplomado',
+          'SI',
+          'Transferencia bancaria',
+          '',
+          'carlos.rojas@correo.com',
+          '3125550202',
+          'Cali',
+          'Comprobante validado por tesorería',
+        ],
       ]
     );
   };
@@ -1926,26 +2389,46 @@ export default function AdminPortalOverlay({
     downloadCsvTemplate(
       `reporte_pagos_ulep${suffix}_${todayStamp}.csv`,
       [
+        'tipo_documento',
         'cedula',
+        'nombre_titular',
         'referencia',
+        'categoria',
+        'periodo',
         'valor',
+        'descuento_cop',
         'concepto',
         'estado',
+        'medio_pago',
         'fecha_limite',
+        'correo',
+        'telefono',
+        'ciudad',
+        'notas_internas',
         'actualizado_por',
         'ultima_actualizacion',
       ],
       rowsToExport.map((item) => [
+        item.documentType || 'CC',
         item.cedula,
+        item.holderName || '',
         item.reference,
+        item.category || '',
+        item.billingPeriod || '',
         item.amount,
+        String(item.discountCop || 0),
         item.concept,
         item.isPaid
           ? 'Pagado'
           : isPaymentOverdue(item, todayStamp)
           ? 'En mora'
           : 'Falta por pagar',
+        item.paymentMethodManual || '',
         item.hasDueDate && item.dueDate ? item.dueDate : 'Sin fecha de caducidad',
+        item.holderEmail || '',
+        item.holderPhone || '',
+        item.city || '',
+        item.internalNotes || '',
         item.updatedBy,
         item.updatedAt ? formatDateTime(item.updatedAt) : '',
       ])
@@ -2517,12 +3000,16 @@ export default function AdminPortalOverlay({
             onClearNotice={() => setPaymentNotice(null)}
             onSavePayment={handleSavePaymentRecord}
             onUploadBulkFile={handleBulkPaymentsFile}
+            onImportDriveUrl={handleBulkPaymentsDriveUrl}
             onDownloadTemplate={handleDownloadPaymentsTemplate}
             onExportCsv={handleExportPaymentsCsv}
             onToggleStatus={handleTogglePaymentStatus}
             onDeletePayment={handleDeletePayment}
+            onDeletePaymentsBulk={handleDeletePaymentsBulk}
             onRefreshBoldPayments={() => void loadBoldPayments()}
             onSyncBoldPayment={handleSyncBoldPayment}
+            onDownloadBoldReport={handleDownloadBoldReport}
+            onDeleteBoldPayments={handleDeleteBoldPayments}
             onToggleBoldSandbox={handleToggleBoldSandbox}
             togglingBoldSandbox={togglingBoldSandbox}
             formatSpanishDate={formatSpanishDate}

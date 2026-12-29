@@ -11,6 +11,7 @@ import {
   Download,
   FileSpreadsheet,
   Link2,
+  Lock,
   Pencil,
   Percent,
   Plus,
@@ -24,14 +25,25 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import type { BillingSettings, PaymentRecord } from '../security/firestoreTramites';
+import {
+  formatDocumentTypeLabel,
+  VALID_DOCUMENT_TYPES,
+  type BillingSettings,
+  type BillingSettingsInput,
+  type DocumentType,
+  type PaymentRecord,
+  type RoundingStepCop,
+} from '../security/firestoreTramites';
 import {
   calculateInvoiceBreakdown,
   clampCopAmount,
   clampPercent,
   formatCopAmount,
   hasActiveBillingCharges,
+  sanitizeRoundingStep,
+  VALID_ROUNDING_STEPS,
 } from '../utils/billingCalc';
+import { EXCEL_FILE_ACCEPT } from '../utils/spreadsheetParser';
 
 export type PagosSubTab =
   | 'pagos'
@@ -42,6 +54,25 @@ type RegisterMode = 'individual' | 'lista';
 export type PaymentFilterKey = 'todos' | 'pagado' | 'pendiente' | 'mora' | 'sin-fecha';
 type PaymentSortKey = 'recientes' | 'fecha-asc' | 'fecha-desc' | 'cedula-asc';
 type BoldStatusFilterKey = 'todos' | 'APPROVED' | 'PENDING' | 'REJECTED';
+
+const PAYMENT_CATEGORY_PRESETS = [
+  'Matrícula',
+  'Mensualidad',
+  'Curso / Diplomado',
+  'Certificado / Constancia',
+  'Inscripción',
+  'Donación',
+  'Otro',
+] as const;
+
+const PAYMENT_METHOD_PRESETS = [
+  'Pasarela Bold',
+  'Transferencia bancaria',
+  'Nequi / Daviplata',
+  'Consignación',
+  'Efectivo',
+  'Otro',
+] as const;
 
 export interface BoldPaymentItem {
   id: number;
@@ -80,7 +111,17 @@ export interface BoldConfigStatus {
 }
 
 export interface SavePaymentInput {
+  documentType?: DocumentType;
   cedula: string;
+  holderName?: string;
+  holderEmail?: string;
+  holderPhone?: string;
+  city?: string;
+  category?: string;
+  billingPeriod?: string;
+  discountCop?: number;
+  paymentMethodManual?: string;
+  internalNotes?: string;
   reference: string;
   amount: string;
   concept: string;
@@ -100,26 +141,30 @@ interface AdminPagosSectionProps {
   loadingBoldPayments: boolean;
   syncingBoldId: number | null;
   billingSettings: BillingSettings;
-  onSaveBillingSettings: (input: {
-    taxLabel: string;
-    taxPercent: number;
-    taxFixedCop: number;
-    boldPercent: number;
-    boldFixedCop: number;
-    boldPublicApiKey?: string;
-  }) => Promise<{ ok: boolean; message: string }>;
+  onSaveBillingSettings: (
+    input: BillingSettingsInput
+  ) => Promise<{ ok: boolean; message: string }>;
   onClearNotice: () => void;
   onSavePayment: (
     input: SavePaymentInput,
     editingTarget?: PaymentRecord | null
   ) => Promise<{ ok: boolean; message: string }>;
   onUploadBulkFile: (file: File) => Promise<void>;
+  onImportDriveUrl?: (driveUrl: string) => Promise<boolean>;
   onDownloadTemplate: () => void;
   onExportCsv: (rows: PaymentRecord[], label?: string) => void;
   onToggleStatus: (item: PaymentRecord) => Promise<void>;
   onDeletePayment: (item: PaymentRecord) => Promise<void>;
+  onDeletePaymentsBulk?: (
+    items: PaymentRecord[]
+  ) => Promise<{ ok: boolean; deletedCount: number }>;
   onRefreshBoldPayments: () => void;
   onSyncBoldPayment: (item: BoldPaymentItem) => Promise<void>;
+  onDownloadBoldReport?: (rows: BoldPaymentItem[], label?: string) => void;
+  onDeleteBoldPayments?: (
+    items: BoldPaymentItem[],
+    password: string
+  ) => Promise<{ ok: boolean; message: string }>;
   onToggleBoldSandbox?: (enabled: boolean) => Promise<void>;
   togglingBoldSandbox?: boolean;
   formatSpanishDate: (dateStr: string) => string;
@@ -159,12 +204,16 @@ export default function AdminPagosSection({
   onClearNotice,
   onSavePayment,
   onUploadBulkFile,
+  onImportDriveUrl,
   onDownloadTemplate,
   onExportCsv,
   onToggleStatus,
   onDeletePayment,
+  onDeletePaymentsBulk,
   onRefreshBoldPayments,
   onSyncBoldPayment,
+  onDownloadBoldReport,
+  onDeleteBoldPayments,
   onToggleBoldSandbox,
   togglingBoldSandbox = false,
   formatSpanishDate,
@@ -182,14 +231,32 @@ export default function AdminPagosSection({
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [selectedPaymentIds, setSelectedPaymentIds] = useState<Set<string>>(() => new Set());
+  const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false);
+  const [bulkDeletingPayments, setBulkDeletingPayments] = useState(false);
 
   // Bold payments sub-tab state
   const [boldFilter, setBoldFilter] = useState<BoldStatusFilterKey>('todos');
   const [boldSearch, setBoldSearch] = useState('');
   const [copiedWebhookUrl, setCopiedWebhookUrl] = useState(false);
+  const [selectedBoldIds, setSelectedBoldIds] = useState<Set<number>>(() => new Set());
+  const [boldDeleteTargets, setBoldDeleteTargets] = useState<BoldPaymentItem[] | null>(null);
+  const [boldDeletePassword, setBoldDeletePassword] = useState('');
+  const [boldDeleteError, setBoldDeleteError] = useState('');
+  const [boldDeleting, setBoldDeleting] = useState(false);
 
   // Person-by-person registration form state
+  const [pDocumentType, setPDocumentType] = useState<DocumentType>('CC');
   const [pCedula, setPCedula] = useState('');
+  const [pHolderName, setPHolderName] = useState('');
+  const [pHolderEmail, setPHolderEmail] = useState('');
+  const [pHolderPhone, setPHolderPhone] = useState('');
+  const [pCity, setPCity] = useState('');
+  const [pCategory, setPCategory] = useState('');
+  const [pBillingPeriod, setPBillingPeriod] = useState('');
+  const [pDiscountCop, setPDiscountCop] = useState('0');
+  const [pPaymentMethodManual, setPPaymentMethodManual] = useState('Pasarela Bold');
+  const [pInternalNotes, setPInternalNotes] = useState('');
   const [pReference, setPReference] = useState('');
   const [pAmount, setPAmount] = useState('');
   const [pConcept, setPConcept] = useState('');
@@ -203,32 +270,93 @@ export default function AdminPagosSection({
   const [cfgTaxLabel, setCfgTaxLabel] = useState(billingSettings.taxLabel || 'Impuesto');
   const [cfgTaxPercent, setCfgTaxPercent] = useState(String(billingSettings.taxPercent || 0));
   const [cfgTaxFixed, setCfgTaxFixed] = useState(String(billingSettings.taxFixedCop || 0));
+  const [cfgSecTaxLabel, setCfgSecTaxLabel] = useState(billingSettings.secondaryTaxLabel || '');
+  const [cfgSecTaxPercent, setCfgSecTaxPercent] = useState(
+    String(billingSettings.secondaryTaxPercent || 0)
+  );
+  const [cfgSecTaxFixed, setCfgSecTaxFixed] = useState(
+    String(billingSettings.secondaryTaxFixedCop || 0)
+  );
+  const [cfgTaxRegime, setCfgTaxRegime] = useState(
+    billingSettings.taxRegime || 'Entidad Sin Ánimo de Lucro'
+  );
+  const [cfgLateFeePercent, setCfgLateFeePercent] = useState(
+    String(billingSettings.lateFeePercent || 0)
+  );
+  const [cfgLateFeeFixed, setCfgLateFeeFixed] = useState(
+    String(billingSettings.lateFeeFixedCop || 0)
+  );
+  const [cfgRoundingStep, setCfgRoundingStep] = useState<RoundingStepCop>(
+    sanitizeRoundingStep(billingSettings.roundingStepCop)
+  );
+  const [cfgBoldFeeLabel, setCfgBoldFeeLabel] = useState(
+    billingSettings.boldFeeLabel || 'Cobro pasarela Bold'
+  );
   const [cfgBoldPercent, setCfgBoldPercent] = useState(String(billingSettings.boldPercent || 0));
   const [cfgBoldFixed, setCfgBoldFixed] = useState(String(billingSettings.boldFixedCop || 0));
+  const [cfgBoldPassFeeToPayer, setCfgBoldPassFeeToPayer] = useState(
+    billingSettings.boldPassFeeToPayer !== false
+  );
+  const [cfgBoldMinAmount, setCfgBoldMinAmount] = useState(
+    String(billingSettings.boldMinAmountCop ?? 1000)
+  );
+  const [cfgBoldAllowedMethods, setCfgBoldAllowedMethods] = useState(
+    billingSettings.boldAllowedMethods || 'PSE, Tarjetas, Nequi, Botón Bancolombia'
+  );
+  const [cfgInvoicePrefix, setCfgInvoicePrefix] = useState(
+    billingSettings.invoicePrefix || 'ULEP-'
+  );
+  const [cfgInvoiceFooterNote, setCfgInvoiceFooterNote] = useState(
+    billingSettings.invoiceFooterNote || ''
+  );
+  const [cfgShowBreakdownOnPdf, setCfgShowBreakdownOnPdf] = useState(
+    billingSettings.showBreakdownOnPdf !== false
+  );
   const [cfgBoldPublicApiKey, setCfgBoldPublicApiKey] = useState(
     billingSettings.boldPublicApiKey || ''
   );
-  const [cfgSampleBase, setCfgSampleBase] = useState('100000');
+  const [cfgSampleBase, setCfgSampleBase] = useState('150000');
+  const [cfgSampleDiscount, setCfgSampleDiscount] = useState('0');
+  const [cfgSampleOverdue, setCfgSampleOverdue] = useState(false);
   const [savingBillingCfg, setSavingBillingCfg] = useState(false);
 
   React.useEffect(() => {
     setCfgTaxLabel(billingSettings.taxLabel || 'Impuesto');
     setCfgTaxPercent(String(billingSettings.taxPercent || 0));
     setCfgTaxFixed(String(billingSettings.taxFixedCop || 0));
+    setCfgSecTaxLabel(billingSettings.secondaryTaxLabel || '');
+    setCfgSecTaxPercent(String(billingSettings.secondaryTaxPercent || 0));
+    setCfgSecTaxFixed(String(billingSettings.secondaryTaxFixedCop || 0));
+    setCfgTaxRegime(billingSettings.taxRegime || 'Entidad Sin Ánimo de Lucro');
+    setCfgLateFeePercent(String(billingSettings.lateFeePercent || 0));
+    setCfgLateFeeFixed(String(billingSettings.lateFeeFixedCop || 0));
+    setCfgRoundingStep(sanitizeRoundingStep(billingSettings.roundingStepCop));
+    setCfgBoldFeeLabel(billingSettings.boldFeeLabel || 'Cobro pasarela Bold');
     setCfgBoldPercent(String(billingSettings.boldPercent || 0));
     setCfgBoldFixed(String(billingSettings.boldFixedCop || 0));
+    setCfgBoldPassFeeToPayer(billingSettings.boldPassFeeToPayer !== false);
+    setCfgBoldMinAmount(String(billingSettings.boldMinAmountCop ?? 1000));
+    setCfgBoldAllowedMethods(
+      billingSettings.boldAllowedMethods || 'PSE, Tarjetas, Nequi, Botón Bancolombia'
+    );
+    setCfgInvoicePrefix(billingSettings.invoicePrefix || 'ULEP-');
+    setCfgInvoiceFooterNote(billingSettings.invoiceFooterNote || '');
+    setCfgShowBreakdownOnPdf(billingSettings.showBreakdownOnPdf !== false);
     setCfgBoldPublicApiKey(billingSettings.boldPublicApiKey || '');
-  }, [
-    billingSettings.taxLabel,
-    billingSettings.taxPercent,
-    billingSettings.taxFixedCop,
-    billingSettings.boldPercent,
-    billingSettings.boldFixedCop,
-    billingSettings.boldPublicApiKey,
-  ]);
+  }, [billingSettings]);
 
   // Edit modal state (triggered from Pagos table)
   const [editingItem, setEditingItem] = useState<PaymentRecord | null>(null);
+  const [editDocumentType, setEditDocumentType] = useState<DocumentType>('CC');
+  const [editHolderName, setEditHolderName] = useState('');
+  const [editHolderEmail, setEditHolderEmail] = useState('');
+  const [editHolderPhone, setEditHolderPhone] = useState('');
+  const [editCity, setEditCity] = useState('');
+  const [editCategory, setEditCategory] = useState('');
+  const [editBillingPeriod, setEditBillingPeriod] = useState('');
+  const [editDiscountCop, setEditDiscountCop] = useState('0');
+  const [editPaymentMethodManual, setEditPaymentMethodManual] = useState('');
+  const [editInternalNotes, setEditInternalNotes] = useState('');
   const [editReference, setEditReference] = useState('');
   const [editAmount, setEditAmount] = useState('');
   const [editConcept, setEditConcept] = useState('');
@@ -240,6 +368,8 @@ export default function AdminPagosSection({
 
   // Bulk list tab state
   const [dragActive, setDragActive] = useState(false);
+  const [driveUrlInput, setDriveUrlInput] = useState('');
+  const [driveUrlError, setDriveUrlError] = useState('');
   const [exportFilter, setExportFilter] = useState<PaymentFilterKey>('todos');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -380,6 +510,14 @@ export default function AdminPagosSection({
       ? byStatus.filter(
           (item) =>
             item.cedula.toLowerCase().includes(q) ||
+            (item.holderName || '').toLowerCase().includes(q) ||
+            (item.holderEmail || '').toLowerCase().includes(q) ||
+            (item.holderPhone || '').toLowerCase().includes(q) ||
+            (item.city || '').toLowerCase().includes(q) ||
+            (item.category || '').toLowerCase().includes(q) ||
+            (item.billingPeriod || '').toLowerCase().includes(q) ||
+            (item.paymentMethodManual || '').toLowerCase().includes(q) ||
+            (item.internalNotes || '').toLowerCase().includes(q) ||
             item.reference.toLowerCase().includes(q) ||
             item.concept.toLowerCase().includes(q) ||
             item.amount.toLowerCase().includes(q)
@@ -434,8 +572,185 @@ export default function AdminPagosSection({
     });
   }, [boldPayments, boldFilter, boldSearch]);
 
+  // Keep selections synced whenever records change
+  React.useEffect(() => {
+    setSelectedPaymentIds((prev) => {
+      if (prev.size === 0) return prev;
+      const validIds = new Set(payments.map((p) => p.id));
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (validIds.has(id)) next.add(id);
+      }
+      return next.size === prev.size ? prev : next;
+    });
+  }, [payments]);
+
+  React.useEffect(() => {
+    setSelectedBoldIds((prev) => {
+      if (prev.size === 0) return prev;
+      const validIds = new Set(boldPayments.map((b) => b.id));
+      const next = new Set<number>();
+      for (const id of prev) {
+        if (validIds.has(id)) next.add(id);
+      }
+      return next.size === prev.size ? prev : next;
+    });
+  }, [boldPayments]);
+
+  const selectedPaymentItems = useMemo(
+    () => payments.filter((item) => selectedPaymentIds.has(item.id)),
+    [payments, selectedPaymentIds]
+  );
+
+  const selectedUniqueUsersCount = useMemo(
+    () => new Set(selectedPaymentItems.map((item) => item.cedula)).size,
+    [selectedPaymentItems]
+  );
+
+  const allFilteredPaymentsSelected =
+    filteredPayments.length > 0 &&
+    filteredPayments.every((item) => selectedPaymentIds.has(item.id));
+  const someFilteredPaymentsSelected =
+    filteredPayments.some((item) => selectedPaymentIds.has(item.id)) &&
+    !allFilteredPaymentsSelected;
+
+  const selectedBoldItems = useMemo(
+    () => boldPayments.filter((item) => selectedBoldIds.has(item.id)),
+    [boldPayments, selectedBoldIds]
+  );
+
+  const allFilteredBoldSelected =
+    filteredBoldPayments.length > 0 &&
+    filteredBoldPayments.every((item) => selectedBoldIds.has(item.id));
+  const someFilteredBoldSelected =
+    filteredBoldPayments.some((item) => selectedBoldIds.has(item.id)) && !allFilteredBoldSelected;
+
+  const toggleSelectPayment = (id: string) => {
+    setSelectedPaymentIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAllFilteredPayments = () => {
+    setSelectedPaymentIds((prev) => {
+      const next = new Set(prev);
+      if (allFilteredPaymentsSelected) {
+        for (const item of filteredPayments) next.delete(item.id);
+      } else {
+        for (const item of filteredPayments) next.add(item.id);
+      }
+      return next;
+    });
+  };
+
+  const selectEveryPayment = () => {
+    setSelectedPaymentIds(new Set(payments.map((item) => item.id)));
+  };
+
+  const handleConfirmBulkDeletePayments = async () => {
+    if (!onDeletePaymentsBulk || selectedPaymentItems.length === 0 || bulkDeletingPayments) return;
+    setBulkDeletingPayments(true);
+    try {
+      const res = await onDeletePaymentsBulk(selectedPaymentItems);
+      if (res.ok) {
+        setSelectedPaymentIds(new Set());
+        setBulkDeleteConfirmOpen(false);
+      }
+    } finally {
+      setBulkDeletingPayments(false);
+    }
+  };
+
+  const toggleSelectBold = (id: number) => {
+    setSelectedBoldIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAllFilteredBold = () => {
+    setSelectedBoldIds((prev) => {
+      const next = new Set(prev);
+      if (allFilteredBoldSelected) {
+        for (const row of filteredBoldPayments) next.delete(row.id);
+      } else {
+        for (const row of filteredBoldPayments) next.add(row.id);
+      }
+      return next;
+    });
+  };
+
+  const openBoldDeleteModal = (targets: BoldPaymentItem[]) => {
+    if (targets.length === 0) return;
+    setBoldDeleteTargets(targets);
+    setBoldDeletePassword('');
+    setBoldDeleteError('');
+  };
+
+  const closeBoldDeleteModal = () => {
+    if (boldDeleting) return;
+    setBoldDeleteTargets(null);
+    setBoldDeletePassword('');
+    setBoldDeleteError('');
+  };
+
+  const handleSubmitBoldDelete = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!onDeleteBoldPayments || !boldDeleteTargets || boldDeleteTargets.length === 0 || boldDeleting) {
+      return;
+    }
+    if (!boldDeletePassword.trim()) {
+      setBoldDeleteError('Ingresa la contraseña para confirmar y descargar el respaldo.');
+      return;
+    }
+    setBoldDeleting(true);
+    setBoldDeleteError('');
+    try {
+      const res = await onDeleteBoldPayments(boldDeleteTargets, boldDeletePassword);
+      if (res.ok) {
+        const deletedIds = new Set(boldDeleteTargets.map((t) => t.id));
+        setSelectedBoldIds((prev) => {
+          const next = new Set(prev);
+          for (const id of deletedIds) next.delete(id);
+          return next;
+        });
+        setBoldDeleteTargets(null);
+        setBoldDeletePassword('');
+        setBoldDeleteError('');
+      } else {
+        setBoldDeleteError(res.message);
+      }
+    } finally {
+      setBoldDeleting(false);
+    }
+  };
+
+  const generateSuggestedReference = () => {
+    const rawPrefix = (billingSettings.invoicePrefix || 'ULEP-').trim().toUpperCase();
+    const prefix = rawPrefix.endsWith('-') ? rawPrefix : `${rawPrefix}-`;
+    const now = new Date();
+    const ym = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const rand = String(Math.floor(1000 + Math.random() * 9000));
+    setPReference(`${prefix}${ym}-${rand}`.slice(0, 60));
+  };
+
   const resetCreateForm = () => {
+    setPDocumentType('CC');
     setPCedula('');
+    setPHolderName('');
+    setPHolderEmail('');
+    setPHolderPhone('');
+    setPCity('');
+    setPCategory('');
+    setPBillingPeriod('');
+    setPDiscountCop('0');
+    setPPaymentMethodManual('Pasarela Bold');
+    setPInternalNotes('');
     setPReference('');
     setPAmount('');
     setPConcept('');
@@ -465,7 +780,7 @@ export default function AdminPagosSection({
     const cleanDueDate = hasDueDate ? pDueDate.trim() : '';
 
     if (!CEDULA_REGEX.test(cleanCedula)) {
-      setFormLocalError('Ingresa un número de cédula válido (solo dígitos, entre 5 y 15 números).');
+      setFormLocalError('Ingresa un número de documento válido (solo dígitos, entre 5 y 15 números).');
       return;
     }
     if (!cleanRef) {
@@ -474,7 +789,7 @@ export default function AdminPagosSection({
     }
     if (hasDueDate && !DATE_REGEX.test(cleanDueDate)) {
       setFormLocalError(
-        'Selecciona una fecha límite válida o marca la opción "Sin fecha de caducidad".'
+        'Selecciona una fecha límite válida o marca la opción "Sin fecha límite".'
       );
       return;
     }
@@ -483,7 +798,17 @@ export default function AdminPagosSection({
     try {
       const res = await onSavePayment(
         {
+          documentType: pDocumentType,
           cedula: cleanCedula,
+          holderName: pHolderName.trim().slice(0, 140),
+          holderEmail: pHolderEmail.trim().slice(0, 160),
+          holderPhone: pHolderPhone.trim().slice(0, 40),
+          city: pCity.trim().slice(0, 80),
+          category: pCategory.trim().slice(0, 80),
+          billingPeriod: pBillingPeriod.trim().slice(0, 60),
+          discountCop: clampCopAmount(pDiscountCop),
+          paymentMethodManual: pPaymentMethodManual.trim().slice(0, 60),
+          internalNotes: pInternalNotes.trim().slice(0, 400),
           reference: cleanRef,
           amount: cleanAmount,
           concept: cleanConcept,
@@ -505,6 +830,16 @@ export default function AdminPagosSection({
 
   const openEditModal = (item: PaymentRecord) => {
     setEditingItem(item);
+    setEditDocumentType(item.documentType || 'CC');
+    setEditHolderName(item.holderName || '');
+    setEditHolderEmail(item.holderEmail || '');
+    setEditHolderPhone(item.holderPhone || '');
+    setEditCity(item.city || '');
+    setEditCategory(item.category || '');
+    setEditBillingPeriod(item.billingPeriod || '');
+    setEditDiscountCop(String(item.discountCop || 0));
+    setEditPaymentMethodManual(item.paymentMethodManual || '');
+    setEditInternalNotes(item.internalNotes || '');
     setEditReference(item.reference);
     setEditAmount(item.amount);
     setEditConcept(item.concept);
@@ -546,7 +881,17 @@ export default function AdminPagosSection({
     try {
       const res = await onSavePayment(
         {
+          documentType: editDocumentType,
           cedula: editingItem.cedula,
+          holderName: editHolderName.trim().slice(0, 140),
+          holderEmail: editHolderEmail.trim().slice(0, 160),
+          holderPhone: editHolderPhone.trim().slice(0, 40),
+          city: editCity.trim().slice(0, 80),
+          category: editCategory.trim().slice(0, 80),
+          billingPeriod: editBillingPeriod.trim().slice(0, 60),
+          discountCop: clampCopAmount(editDiscountCop),
+          paymentMethodManual: editPaymentMethodManual.trim().slice(0, 60),
+          internalNotes: editInternalNotes.trim().slice(0, 400),
           reference: cleanRef,
           amount: cleanAmount,
           concept: cleanConcept,
@@ -600,6 +945,21 @@ export default function AdminPagosSection({
     const file = e.dataTransfer.files?.[0];
     if (file) {
       void onUploadBulkFile(file);
+    }
+  };
+
+  const handleDriveUrlSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!onImportDriveUrl || importing) return;
+    const cleaned = driveUrlInput.trim();
+    if (!cleaned) {
+      setDriveUrlError('Pega primero el enlace compartido de Google Drive o Google Sheets.');
+      return;
+    }
+    setDriveUrlError('');
+    const ok = await onImportDriveUrl(cleaned);
+    if (ok) {
+      setDriveUrlInput('');
     }
   };
 
@@ -771,7 +1131,7 @@ export default function AdminPagosSection({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar por cédula, referencia, concepto o valor..."
+                placeholder="Buscar por cédula, nombre, referencia, categoría, correo..."
                 className="w-full pl-9 pr-3 py-2.5 rounded-lg bg-surface-secondary border border-border-subtle text-xs sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15"
               />
             </div>
@@ -818,6 +1178,48 @@ export default function AdminPagosSection({
             </div>
           </div>
 
+          {/* Bulk Selection Bar (appears when 1 or more payments are selected) */}
+          {onDeletePaymentsBulk && selectedPaymentItems.length > 0 && (
+            <div className="rounded-xl border border-brand/25 bg-brand/5 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
+                <span className="font-bold text-brand-dark tabular-nums">
+                  {selectedPaymentItems.length} registro(s) seleccionado(s)
+                </span>
+                <span className="text-ink-muted tabular-nums">
+                  · {selectedUniqueUsersCount} usuario(s)
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedPaymentItems.length < payments.length && (
+                  <button
+                    type="button"
+                    onClick={selectEveryPayment}
+                    className="px-3 py-1.5 rounded-lg border border-border-subtle bg-surface hover:bg-surface-secondary text-xs font-semibold text-brand transition-colors cursor-pointer"
+                  >
+                    Seleccionar todos ({payments.length})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSelectedPaymentIds(new Set())}
+                  className="px-3 py-1.5 rounded-lg border border-border-subtle bg-surface hover:bg-surface-secondary text-xs font-semibold text-ink-muted hover:text-ink transition-colors cursor-pointer"
+                >
+                  Limpiar selección
+                </button>
+                <button
+                  type="button"
+                  disabled={!isFirebaseAdmin || bulkDeletingPayments}
+                  onClick={() => setBulkDeleteConfirmOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Eliminar seleccionados ({selectedPaymentItems.length})</span>
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Payments Data Table */}
           {loading ? (
             <div className="rounded-xl border border-border-subtle bg-surface-secondary py-12 px-4 text-center text-sm text-ink-muted">
@@ -832,19 +1234,33 @@ export default function AdminPagosSection({
               </p>
               <p className="text-xs text-ink-muted">
                 {payments.length === 0
-                  ? 'Usa "Registrar personas" para agregar registros de forma individual o mediante lista CSV.'
+                  ? 'Usa "Registrar personas" para agregar registros de forma individual o mediante archivo Excel/CSV.'
                   : 'Prueba cambiando el estado o limpiando la búsqueda.'}
               </p>
             </div>
           ) : (
             <div className="rounded-xl border border-border-subtle bg-surface overflow-hidden">
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse min-w-[780px]">
+                <table className="w-full text-left border-collapse min-w-[900px]">
                   <thead>
                     <tr className="bg-surface-secondary border-b border-border-subtle text-[11px] font-bold uppercase tracking-wider text-ink-muted">
-                      <th className="py-3 px-4">Cédula</th>
+                      {onDeletePaymentsBulk && (
+                        <th className="py-3 pl-4 pr-2 w-10">
+                          <input
+                            type="checkbox"
+                            aria-label="Seleccionar todos los registros visibles"
+                            checked={allFilteredPaymentsSelected}
+                            ref={(el) => {
+                              if (el) el.indeterminate = someFilteredPaymentsSelected;
+                            }}
+                            onChange={toggleSelectAllFilteredPayments}
+                            className="w-4 h-4 rounded border-border-subtle text-brand focus:ring-brand cursor-pointer"
+                          />
+                        </th>
+                      )}
+                      <th className="py-3 px-4">Titular y documento</th>
                       <th className="py-3 px-4">Referencia</th>
-                      <th className="py-3 px-4">Concepto</th>
+                      <th className="py-3 px-4">Concepto y detalle</th>
                       <th className="py-3 px-4">Valor</th>
                       <th className="py-3 px-4">Fecha límite</th>
                       <th className="py-3 px-4">Estado</th>
@@ -860,24 +1276,72 @@ export default function AdminPagosSection({
                       const noDate = hasNoExpirationDate(item);
                       const isDeletingConfirm = confirmDeleteId === item.id;
                       const isBusy = togglingId === item.id || deletingId === item.id;
+                      const isRowSelected = selectedPaymentIds.has(item.id);
 
                       return (
                         <tr
                           key={item.id}
-                          className="hover:bg-surface-secondary/60 transition-colors"
+                          className={`transition-colors ${
+                            isRowSelected
+                              ? 'bg-brand/5 hover:bg-brand/10'
+                              : 'hover:bg-surface-secondary/60'
+                          }`}
                         >
-                          <td className="py-3.5 px-4 font-bold text-brand-dark tabular-nums whitespace-nowrap">
-                            {item.cedula}
+                          {onDeletePaymentsBulk && (
+                            <td className="py-3.5 pl-4 pr-2 w-10 align-middle">
+                              <input
+                                type="checkbox"
+                                aria-label={`Seleccionar factura ${item.reference} de ${item.cedula}`}
+                                checked={isRowSelected}
+                                onChange={() => toggleSelectPayment(item.id)}
+                                className="w-4 h-4 rounded border-border-subtle text-brand focus:ring-brand cursor-pointer"
+                              />
+                            </td>
+                          )}
+                          <td className="py-3.5 px-4 max-w-[230px]">
+                            <p className="font-bold text-brand-dark tabular-nums whitespace-nowrap">
+                              {formatDocumentTypeLabel(item.documentType)} {item.cedula}
+                            </p>
+                            {item.holderName && (
+                              <p className="text-xs font-semibold text-ink truncate">
+                                {item.holderName}
+                              </p>
+                            )}
+                            {(item.holderPhone || item.holderEmail || item.city) && (
+                              <p className="text-[11px] text-ink-muted truncate">
+                                {[item.holderPhone, item.holderEmail, item.city]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </p>
+                            )}
                           </td>
 
-                          <td className="py-3.5 px-4 font-semibold text-ink tabular-nums whitespace-nowrap">
-                            {item.reference}
+                          <td className="py-3.5 px-4 whitespace-nowrap">
+                            <p className="font-semibold text-ink tabular-nums">{item.reference}</p>
+                            {item.paymentMethodManual && (
+                              <p className="text-[11px] text-ink-muted">
+                                {item.paymentMethodManual}
+                              </p>
+                            )}
                           </td>
 
-                          <td className="py-3.5 px-4 text-ink-muted max-w-[220px]">
-                            <span className="line-clamp-2">
+                          <td className="py-3.5 px-4 text-ink-muted max-w-[240px]">
+                            <p className="text-ink font-medium line-clamp-2">
                               {item.concept || '—'}
-                            </span>
+                            </p>
+                            {(item.category || item.billingPeriod) && (
+                              <p className="text-[11px] text-brand font-semibold truncate mt-0.5">
+                                {[item.category, item.billingPeriod].filter(Boolean).join(' · ')}
+                              </p>
+                            )}
+                            {item.internalNotes && (
+                              <p
+                                title={item.internalNotes}
+                                className="text-[11px] text-amber-800 bg-amber-50/80 border border-amber-200/70 rounded px-1.5 py-0.5 mt-1 truncate"
+                              >
+                                Nota: {item.internalNotes}
+                              </p>
+                            )}
                           </td>
 
                           <td className="py-3.5 px-4 tabular-nums whitespace-nowrap">
@@ -885,7 +1349,9 @@ export default function AdminPagosSection({
                               const bd = calculateInvoiceBreakdown(
                                 item.amount,
                                 effectivePaid,
-                                billingSettings
+                                billingSettings,
+                                undefined,
+                                { discountCop: item.discountCop, isOverdue: overdue }
                               );
                               if (!effectivePaid && bd.hasChargesApplied) {
                                 return (
@@ -893,14 +1359,22 @@ export default function AdminPagosSection({
                                     <p className="font-bold text-brand">{bd.totalDisplay}</p>
                                     <p className="text-[11px] font-medium text-ink-muted">
                                       Base {bd.baseDisplay}
+                                      {bd.discountCop > 0 ? ` · Desc -${bd.discountDisplay}` : ''}
                                     </p>
                                   </div>
                                 );
                               }
                               return (
-                                <span className="font-bold text-brand">
-                                  {item.amount || '—'}
-                                </span>
+                                <div className="space-y-0.5">
+                                  <span className="font-bold text-brand">
+                                    {item.amount || '—'}
+                                  </span>
+                                  {item.discountCop && item.discountCop > 0 ? (
+                                    <p className="text-[11px] font-medium text-emerald-700">
+                                      Desc. {formatCopAmount(item.discountCop)}
+                                    </p>
+                                  ) : null}
+                                </div>
                               );
                             })()}
                           </td>
@@ -1313,8 +1787,8 @@ export default function AdminPagosSection({
               })}
             </div>
 
-            <div className="flex items-center gap-2 w-full sm:w-auto">
-              <div className="relative flex-1 sm:w-72">
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              <div className="relative flex-1 sm:w-64">
                 <Search className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
@@ -1324,6 +1798,22 @@ export default function AdminPagosSection({
                   className="w-full pl-9 pr-3 py-2 rounded-lg bg-surface-secondary border border-border-subtle text-xs sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15"
                 />
               </div>
+              {onDownloadBoldReport && (
+                <button
+                  type="button"
+                  disabled={filteredBoldPayments.length === 0}
+                  onClick={() =>
+                    onDownloadBoldReport(
+                      filteredBoldPayments,
+                      boldFilter === 'todos' ? 'reporte_completo' : boldFilter.toLowerCase()
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-border-subtle bg-surface hover:bg-surface-secondary disabled:opacity-50 text-xs font-semibold text-brand-dark transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-4 h-4 text-brand shrink-0" />
+                  <span>Descargar reporte</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onRefreshBoldPayments}
@@ -1338,6 +1828,44 @@ export default function AdminPagosSection({
               </button>
             </div>
           </div>
+
+          {/* Bold Bulk Selection Bar */}
+          {selectedBoldItems.length > 0 && (
+            <div className="rounded-xl border border-brand/25 bg-brand/5 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-xs sm:text-sm font-bold text-brand-dark tabular-nums">
+                {selectedBoldItems.length} registro(s) Bold seleccionado(s)
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {onDownloadBoldReport && (
+                  <button
+                    type="button"
+                    onClick={() => onDownloadBoldReport(selectedBoldItems, 'seleccionados')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border-subtle bg-surface hover:bg-surface-secondary text-xs font-semibold text-brand-dark transition-colors cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-brand shrink-0" />
+                    <span>Descargar seleccionados</span>
+                  </button>
+                )}
+                {onDeleteBoldPayments && (
+                  <button
+                    type="button"
+                    onClick={() => openBoldDeleteModal(selectedBoldItems)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>Eliminar seleccionados ({selectedBoldItems.length})</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSelectedBoldIds(new Set())}
+                  className="px-3 py-1.5 rounded-lg border border-border-subtle bg-surface hover:bg-surface-secondary text-xs font-semibold text-ink-muted hover:text-ink transition-colors cursor-pointer"
+                >
+                  Limpiar
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Bold Transactions Table */}
           {loadingBoldPayments && boldPayments.length === 0 ? (
@@ -1359,16 +1887,30 @@ export default function AdminPagosSection({
           ) : (
             <div className="rounded-xl border border-border-subtle bg-surface overflow-hidden">
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse min-w-[820px]">
+                <table className="w-full text-left border-collapse min-w-[900px]">
                   <thead>
                     <tr className="bg-surface-secondary border-b border-border-subtle text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+                      {(onDownloadBoldReport || onDeleteBoldPayments) && (
+                        <th className="py-3 pl-4 pr-2 w-10">
+                          <input
+                            type="checkbox"
+                            aria-label="Seleccionar todos los registros Bold visibles"
+                            checked={allFilteredBoldSelected}
+                            ref={(el) => {
+                              if (el) el.indeterminate = someFilteredBoldSelected;
+                            }}
+                            onChange={toggleSelectAllFilteredBold}
+                            className="w-4 h-4 rounded border-border-subtle text-brand focus:ring-brand cursor-pointer"
+                          />
+                        </th>
+                      )}
                       <th className="py-3 px-4">Fecha</th>
                       <th className="py-3 px-4">Cédula</th>
                       <th className="py-3 px-4">Factura / Concepto</th>
                       <th className="py-3 px-4">ID Bold / Método</th>
                       <th className="py-3 px-4">Valor</th>
                       <th className="py-3 px-4">Estado Webhook</th>
-                      <th className="py-3 px-4 text-right">Factura</th>
+                      <th className="py-3 px-4 text-right">Acciones</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border-subtle text-xs sm:text-sm">
@@ -1376,6 +1918,7 @@ export default function AdminPagosSection({
                       const isApproved = row.status === 'APPROVED';
                       const isRejected = row.status === 'REJECTED' || row.status === 'VOIDED';
                       const isSyncing = syncingBoldId === row.id;
+                      const isRowSelected = selectedBoldIds.has(row.id);
                       const formattedValue =
                         row.amountDisplay ||
                         (row.amountCop > 0
@@ -1385,8 +1928,23 @@ export default function AdminPagosSection({
                       return (
                         <tr
                           key={row.id}
-                          className="hover:bg-surface-secondary/60 transition-colors"
+                          className={`transition-colors ${
+                            isRowSelected
+                              ? 'bg-brand/5 hover:bg-brand/10'
+                              : 'hover:bg-surface-secondary/60'
+                          }`}
                         >
+                          {(onDownloadBoldReport || onDeleteBoldPayments) && (
+                            <td className="py-3.5 pl-4 pr-2 w-10 align-middle">
+                              <input
+                                type="checkbox"
+                                aria-label={`Seleccionar pago Bold ${row.reference || row.id}`}
+                                checked={isRowSelected}
+                                onChange={() => toggleSelectBold(row.id)}
+                                className="w-4 h-4 rounded border-border-subtle text-brand focus:ring-brand cursor-pointer"
+                              />
+                            </td>
+                          )}
                           <td className="py-3.5 px-4 text-xs text-ink-muted whitespace-nowrap tabular-nums">
                             {formatDateTime(row.transactionDate || row.updatedAt || row.createdAt)}
                           </td>
@@ -1442,25 +2000,51 @@ export default function AdminPagosSection({
                           </td>
 
                           <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                            {isApproved ? (
-                              row.firestoreSynced ? (
-                                <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
-                                  <CheckCircle2 className="w-3.5 h-3.5" />
-                                  <span>Sincronizada</span>
-                                </span>
-                              ) : (
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {isApproved &&
+                                (row.firestoreSynced ? (
+                                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 mr-1">
+                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                    <span>Sincronizada</span>
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={isSyncing || !isFirebaseAdmin}
+                                    onClick={() => void onSyncBoldPayment(row)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer"
+                                  >
+                                    {isSyncing ? 'Aplicando...' : 'Marcar pagada'}
+                                  </button>
+                                ))}
+                              {onDownloadBoldReport && (
                                 <button
                                   type="button"
-                                  disabled={isSyncing || !isFirebaseAdmin}
-                                  onClick={() => void onSyncBoldPayment(row)}
-                                  className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer"
+                                  onClick={() =>
+                                    onDownloadBoldReport(
+                                      [row],
+                                      `registro_${row.reference || row.id}`
+                                    )
+                                  }
+                                  aria-label={`Descargar registro Bold ${row.reference || row.id}`}
+                                  title="Descargar registro"
+                                  className="p-1.5 rounded-lg border border-border-subtle bg-surface hover:bg-surface-secondary text-brand transition-colors cursor-pointer"
                                 >
-                                  {isSyncing ? 'Aplicando...' : 'Marcar factura pagada'}
+                                  <Download className="w-4 h-4" />
                                 </button>
-                              )
-                            ) : (
-                              <span className="text-xs text-ink-muted">—</span>
-                            )}
+                              )}
+                              {onDeleteBoldPayments && (
+                                <button
+                                  type="button"
+                                  onClick={() => openBoldDeleteModal([row])}
+                                  aria-label={`Eliminar registro Bold ${row.reference || row.id}`}
+                                  title="Eliminar registro (requiere contraseña y descarga respaldo)"
+                                  className="p-1.5 rounded-lg border border-border-subtle bg-surface hover:bg-red-50 text-red-600 transition-colors cursor-pointer"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -1540,7 +2124,7 @@ export default function AdminPagosSection({
           {registerMode === 'individual' ? (
         <form
           onSubmit={handleCreateSubmit}
-          className="max-w-3xl mx-auto space-y-5"
+          className="max-w-4xl mx-auto space-y-5"
           noValidate
         >
           {formLocalError && (
@@ -1553,22 +2137,46 @@ export default function AdminPagosSection({
             </div>
           )}
 
-          {/* Section 1: Titular y referencia */}
+          {/* Section 1: Titular y datos de contacto */}
           <section className="rounded-2xl border border-border-subtle bg-surface p-5 sm:p-6 space-y-4">
-            <div className="flex items-center gap-2.5 pb-3 border-b border-border-subtle">
-              <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-brand/10 text-brand text-xs font-extrabold tabular-nums">
-                1
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-border-subtle">
+              <div className="flex items-center gap-2.5">
+                <span className="text-xs font-extrabold text-brand tabular-nums">01</span>
+                <h4 className="text-sm font-bold text-brand-dark">Titular y datos de contacto</h4>
+              </div>
+              <span className="text-[11px] text-ink-muted">
+                Solo documento y nombre se imprimen en la factura PDF
               </span>
-              <h4 className="text-sm font-bold text-brand-dark">Titular y referencia</h4>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
+              <div className="sm:col-span-3">
+                <label
+                  htmlFor="pago-doc-type"
+                  className="block text-xs font-semibold text-ink mb-1.5"
+                >
+                  Tipo de doc. *
+                </label>
+                <select
+                  id="pago-doc-type"
+                  value={pDocumentType}
+                  onChange={(e) => setPDocumentType(e.target.value as DocumentType)}
+                  className="w-full px-3 py-2.5 rounded-lg bg-surface-secondary/60 border border-border-subtle text-sm font-medium text-ink focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15"
+                >
+                  {VALID_DOCUMENT_TYPES.map((dt) => (
+                    <option key={dt} value={dt}>
+                      {formatDocumentTypeLabel(dt)} ({dt})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="sm:col-span-4">
                 <label
                   htmlFor="pago-cedula"
                   className="block text-xs font-semibold text-ink mb-1.5"
                 >
-                  Número de cédula *
+                  Número de documento *
                 </label>
                 <input
                   id="pago-cedula"
@@ -1581,42 +2189,201 @@ export default function AdminPagosSection({
                 />
               </div>
 
-              <div>
+              <div className="sm:col-span-5">
                 <label
-                  htmlFor="pago-referencia"
+                  htmlFor="pago-holder-name"
                   className="block text-xs font-semibold text-ink mb-1.5"
                 >
-                  Referencia de pago *
+                  Nombre completo / Razón social{' '}
+                  <span className="font-normal text-ink-muted">(PDF)</span>
                 </label>
                 <input
-                  id="pago-referencia"
+                  id="pago-holder-name"
                   type="text"
-                  maxLength={60}
-                  value={pReference}
-                  onChange={(e) => setPReference(e.target.value)}
-                  placeholder="Ej. REF-2026-001"
+                  maxLength={140}
+                  value={pHolderName}
+                  onChange={(e) => setPHolderName(e.target.value)}
+                  placeholder="Ej. María Camila Gómez"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-surface-secondary/60 border border-border-subtle text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
+              <div>
+                <label
+                  htmlFor="pago-holder-email"
+                  className="block text-xs font-semibold text-ink mb-1.5"
+                >
+                  Correo electrónico{' '}
+                  <span className="font-normal text-ink-muted">(solo admin)</span>
+                </label>
+                <input
+                  id="pago-holder-email"
+                  type="email"
+                  maxLength={160}
+                  value={pHolderEmail}
+                  onChange={(e) => setPHolderEmail(e.target.value)}
+                  placeholder="correo@ejemplo.com"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-surface-secondary/60 border border-border-subtle text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="pago-holder-phone"
+                  className="block text-xs font-semibold text-ink mb-1.5"
+                >
+                  Teléfono / WhatsApp{' '}
+                  <span className="font-normal text-ink-muted">(solo admin)</span>
+                </label>
+                <input
+                  id="pago-holder-phone"
+                  type="tel"
+                  maxLength={40}
+                  value={pHolderPhone}
+                  onChange={(e) => setPHolderPhone(e.target.value)}
+                  placeholder="Ej. 310 555 0101"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-surface-secondary/60 border border-border-subtle text-sm text-ink placeholder:text-ink-muted tabular-nums focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="pago-city"
+                  className="block text-xs font-semibold text-ink mb-1.5"
+                >
+                  Ciudad / Municipio{' '}
+                  <span className="font-normal text-ink-muted">(solo admin)</span>
+                </label>
+                <input
+                  id="pago-city"
+                  type="text"
+                  maxLength={80}
+                  value={pCity}
+                  onChange={(e) => setPCity(e.target.value)}
+                  placeholder="Ej. Popayán"
                   className="w-full px-3.5 py-2.5 rounded-lg bg-surface-secondary/60 border border-border-subtle text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15"
                 />
               </div>
             </div>
           </section>
 
-          {/* Section 2: Valor y concepto */}
+          {/* Section 2: Referencia, categoría y concepto */}
           <section className="rounded-2xl border border-border-subtle bg-surface p-5 sm:p-6 space-y-4">
-            <div className="flex items-center gap-2.5 pb-3 border-b border-border-subtle">
-              <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-brand/10 text-brand text-xs font-extrabold tabular-nums">
-                2
-              </span>
-              <h4 className="text-sm font-bold text-brand-dark">Valor y concepto</h4>
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-border-subtle">
+              <div className="flex items-center gap-2.5">
+                <span className="text-xs font-extrabold text-brand tabular-nums">02</span>
+                <h4 className="text-sm font-bold text-brand-dark">
+                  Referencia, categoría y concepto
+                </h4>
+              </div>
+              <span className="text-[11px] text-ink-muted">Visible en factura impresa</span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label htmlFor="pago-referencia" className="text-xs font-semibold text-ink">
+                    Referencia de pago *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={generateSuggestedReference}
+                    className="text-[11px] font-bold text-brand hover:underline cursor-pointer"
+                  >
+                    Autogenerar
+                  </button>
+                </div>
+                <input
+                  id="pago-referencia"
+                  type="text"
+                  maxLength={60}
+                  value={pReference}
+                  onChange={(e) => setPReference(e.target.value)}
+                  placeholder={`Ej. ${billingSettings.invoicePrefix || 'ULEP-'}2026-001`}
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-surface-secondary/60 border border-border-subtle text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="pago-categoria"
+                  className="block text-xs font-semibold text-ink mb-1.5"
+                >
+                  Categoría / Programa
+                </label>
+                <input
+                  id="pago-categoria"
+                  type="text"
+                  list="pago-category-presets"
+                  maxLength={80}
+                  value={pCategory}
+                  onChange={(e) => setPCategory(e.target.value)}
+                  placeholder="Ej. Matrícula, Mensualidad..."
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-surface-secondary/60 border border-border-subtle text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15"
+                />
+                <datalist id="pago-category-presets">
+                  {PAYMENT_CATEGORY_PRESETS.map((preset) => (
+                    <option key={preset} value={preset} />
+                  ))}
+                </datalist>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="pago-periodo"
+                  className="block text-xs font-semibold text-ink mb-1.5"
+                >
+                  Período / Cuota
+                </label>
+                <input
+                  id="pago-periodo"
+                  type="text"
+                  maxLength={60}
+                  value={pBillingPeriod}
+                  onChange={(e) => setPBillingPeriod(e.target.value)}
+                  placeholder="Ej. Abril 2026 / Cuota 2 de 6"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-surface-secondary/60 border border-border-subtle text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="pago-concepto"
+                className="block text-xs font-semibold text-ink mb-1.5"
+              >
+                Concepto de la factura
+              </label>
+              <input
+                id="pago-concepto"
+                type="text"
+                maxLength={160}
+                value={pConcept}
+                onChange={(e) => setPConcept(e.target.value)}
+                placeholder="Ej. Cuota de formación / Matrícula diplomado"
+                className="w-full px-3.5 py-2.5 rounded-lg bg-surface-secondary/60 border border-border-subtle text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15"
+              />
+            </div>
+          </section>
+
+          {/* Section 3: Valores, descuento, medio de pago y estado */}
+          <section className="rounded-2xl border border-border-subtle bg-surface p-5 sm:p-6 space-y-4">
+            <div className="flex items-center gap-2.5 pb-3 border-b border-border-subtle">
+              <span className="text-xs font-extrabold text-brand tabular-nums">03</span>
+              <h4 className="text-sm font-bold text-brand-dark">
+                Valores, descuento y vencimiento
+              </h4>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label
                   htmlFor="pago-valor"
                   className="block text-xs font-semibold text-ink mb-1.5"
                 >
-                  Valor base
+                  Valor base (COP)
                 </label>
                 <input
                   id="pago-valor"
@@ -1631,48 +2398,47 @@ export default function AdminPagosSection({
 
               <div>
                 <label
-                  htmlFor="pago-concepto"
+                  htmlFor="pago-descuento"
                   className="block text-xs font-semibold text-ink mb-1.5"
                 >
-                  Concepto
+                  Descuento / Beca (COP)
                 </label>
                 <input
-                  id="pago-concepto"
-                  type="text"
-                  maxLength={160}
-                  value={pConcept}
-                  onChange={(e) => setPConcept(e.target.value)}
-                  placeholder="Ej. Cuota de formación / Matrícula"
-                  className="w-full px-3.5 py-2.5 rounded-lg bg-surface-secondary/60 border border-border-subtle text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15"
+                  id="pago-descuento"
+                  type="number"
+                  min={0}
+                  max={100000000}
+                  step="1000"
+                  value={pDiscountCop}
+                  onChange={(e) => setPDiscountCop(e.target.value)}
+                  placeholder="0"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-surface-secondary/60 border border-border-subtle text-sm text-ink tabular-nums focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15"
                 />
               </div>
-            </div>
 
-            {!pIsPaid &&
-              hasActiveBillingCharges(billingSettings) &&
-              (() => {
-                const preview = calculateInvoiceBreakdown(pAmount, false, billingSettings);
-                if (!preview.hasChargesApplied) return null;
-                return (
-                  <div className="rounded-xl bg-surface-secondary/70 border border-border-subtle px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="text-ink-muted">
-                      Total con cargos activos ({billingSettings.taxLabel} + Bold):
-                    </span>
-                    <span className="font-extrabold text-brand tabular-nums">
-                      {preview.totalDisplay}
-                    </span>
-                  </div>
-                );
-              })()}
-          </section>
-
-          {/* Section 3: Estado y vencimiento */}
-          <section className="rounded-2xl border border-border-subtle bg-surface p-5 sm:p-6 space-y-4">
-            <div className="flex items-center gap-2.5 pb-3 border-b border-border-subtle">
-              <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-brand/10 text-brand text-xs font-extrabold tabular-nums">
-                3
-              </span>
-              <h4 className="text-sm font-bold text-brand-dark">Estado y vencimiento</h4>
+              <div>
+                <label
+                  htmlFor="pago-medio"
+                  className="block text-xs font-semibold text-ink mb-1.5"
+                >
+                  Medio / Canal de pago
+                </label>
+                <input
+                  id="pago-medio"
+                  type="text"
+                  list="pago-method-presets"
+                  maxLength={60}
+                  value={pPaymentMethodManual}
+                  onChange={(e) => setPPaymentMethodManual(e.target.value)}
+                  placeholder="Ej. Pasarela Bold"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-surface-secondary/60 border border-border-subtle text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15"
+                />
+                <datalist id="pago-method-presets">
+                  {PAYMENT_METHOD_PRESETS.map((method) => (
+                    <option key={method} value={method} />
+                  ))}
+                </datalist>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1734,6 +2500,62 @@ export default function AdminPagosSection({
                 />
               </div>
             </div>
+
+            {!pIsPaid &&
+              (() => {
+                const preview = calculateInvoiceBreakdown(
+                  pAmount,
+                  false,
+                  billingSettings,
+                  undefined,
+                  { discountCop: clampCopAmount(pDiscountCop) }
+                );
+                if (!preview.hasChargesApplied || preview.baseCop <= 0) return null;
+                return (
+                  <div className="rounded-xl bg-surface-secondary/70 border border-border-subtle px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="text-ink-muted">
+                      Vista previa en factura (Base {preview.baseDisplay}
+                      {preview.discountCop > 0 ? ` − Desc ${preview.discountDisplay}` : ''}
+                      {preview.taxCop > 0 ? ` + ${billingSettings.taxLabel} ${preview.taxDisplay}` : ''}
+                      {preview.secondaryTaxCop > 0
+                        ? ` + ${billingSettings.secondaryTaxLabel || 'Cargo'} ${preview.secondaryTaxDisplay}`
+                        : ''}
+                      {preview.boldFeeChargedToPayerCop > 0
+                        ? ` + Bold ${preview.boldFeeChargedToPayerDisplay}`
+                        : ''}
+                      ):
+                    </span>
+                    <span className="font-extrabold text-brand tabular-nums">
+                      Total {preview.totalDisplay}
+                    </span>
+                  </div>
+                );
+              })()}
+          </section>
+
+          {/* Section 4: Observaciones internas (Admin only) */}
+          <section className="rounded-2xl border border-border-subtle bg-surface p-5 sm:p-6 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-border-subtle">
+              <div className="flex items-center gap-2.5">
+                <span className="text-xs font-extrabold text-brand tabular-nums">04</span>
+                <h4 className="text-sm font-bold text-brand-dark">
+                  Observaciones internas
+                </h4>
+              </div>
+              <span className="text-[11px] font-semibold text-amber-800">
+                Exclusivo del panel admin · Nunca se imprime en la factura
+              </span>
+            </div>
+
+            <textarea
+              id="pago-notas-internas"
+              rows={2}
+              maxLength={400}
+              value={pInternalNotes}
+              onChange={(e) => setPInternalNotes(e.target.value)}
+              placeholder="Ej. Acuerdo de pago, número de comprobante bancario, seguimiento telefónico..."
+              className="w-full px-3.5 py-2.5 rounded-lg bg-surface-secondary/60 border border-border-subtle text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15 resize-y"
+            />
           </section>
 
           {/* Actions Bar */}
@@ -1762,9 +2584,7 @@ export default function AdminPagosSection({
           <div className="rounded-2xl border border-border-subtle bg-surface-secondary p-5 sm:p-6 flex flex-col justify-between gap-5">
             <div className="space-y-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-lg bg-brand/10 text-brand flex items-center justify-center shrink-0">
-                  <FileSpreadsheet className="w-5 h-5" />
-                </div>
+                <FileSpreadsheet className="w-5 h-5 text-brand shrink-0" />
                 <div>
                   <h4 className="text-base font-bold text-brand-dark">1. Descargar plantilla</h4>
                   <p className="text-xs text-ink-muted">plantilla_pagos_ulep.csv</p>
@@ -1773,27 +2593,32 @@ export default function AdminPagosSection({
 
               <p className="text-xs text-ink-muted leading-relaxed">
                 Usa esta plantilla oficial para llenar múltiples registros desde Excel o Google
-                Sheets antes de subirlos.
+                Sheets antes de subirlos. También acepta archivos anteriores de 6 columnas.
               </p>
 
               <div className="rounded-xl bg-surface border border-border-subtle p-3.5 text-xs space-y-1.5 text-ink-muted">
-                <p className="font-semibold text-brand-dark">Columnas del archivo:</p>
+                <p className="font-semibold text-brand-dark">Columnas principales:</p>
                 <p>
-                  <strong className="text-ink">cedula</strong>: solo dígitos (5 a 15 números)
+                  <strong className="text-ink">cedula</strong> y{' '}
+                  <strong className="text-ink">referencia</strong>: obligatorias
                 </p>
                 <p>
-                  <strong className="text-ink">referencia</strong>: código de referencia
+                  <strong className="text-ink">tipo_documento</strong>,{' '}
+                  <strong className="text-ink">nombre_titular</strong>,{' '}
+                  <strong className="text-ink">categoria</strong>,{' '}
+                  <strong className="text-ink">periodo</strong>,{' '}
+                  <strong className="text-ink">descuento_cop</strong> y{' '}
+                  <strong className="text-ink">medio_pago</strong>: opcionales (impresos si aplican)
                 </p>
                 <p>
-                  <strong className="text-ink">valor</strong> y{' '}
-                  <strong className="text-ink">concepto</strong>: opcionales
+                  <strong className="text-ink">correo</strong>,{' '}
+                  <strong className="text-ink">telefono</strong>,{' '}
+                  <strong className="text-ink">ciudad</strong> y{' '}
+                  <strong className="text-ink">notas_internas</strong>: solo panel admin
                 </p>
                 <p>
-                  <strong className="text-ink">pagado</strong>: <code>SI</code> o <code>NO</code>
-                </p>
-                <p>
-                  <strong className="text-ink">fecha_limite</strong>: <code>AAAA-MM-DD</code> o
-                  vacío para sin caducidad
+                  <strong className="text-ink">pagado</strong>: <code>SI</code> o <code>NO</code> ·{' '}
+                  <strong className="text-ink">fecha_limite</strong>: <code>AAAA-MM-DD</code>
                 </p>
               </div>
             </div>
@@ -1808,28 +2633,28 @@ export default function AdminPagosSection({
             </button>
           </div>
 
-          {/* Card 2: Upload Bulk CSV List */}
+          {/* Card 2: Upload Any Excel Workbook, CSV, or External Google Drive Link */}
           <div className="rounded-2xl border border-border-subtle bg-surface-secondary p-5 sm:p-6 flex flex-col justify-between gap-5">
             <div className="space-y-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-lg bg-brand/10 text-brand flex items-center justify-center shrink-0">
-                  <Upload className="w-5 h-5" />
-                </div>
+                <Upload className="w-5 h-5 text-brand shrink-0" />
                 <div>
-                  <h4 className="text-base font-bold text-brand-dark">2. Subir lista CSV</h4>
-                  <p className="text-xs text-ink-muted">Hasta 500 registros por carga</p>
+                  <h4 className="text-base font-bold text-brand-dark">
+                    2. Subir libro Excel o Drive
+                  </h4>
+                  <p className="text-xs text-ink-muted">Hasta 500 registros · máx. 10 MB</p>
                 </div>
               </div>
 
               <p className="text-xs text-ink-muted leading-relaxed">
-                Carga el archivo CSV diligenciado para crear nuevas facturas o actualizar las que
-                coincidan en cédula y referencia en Firestore.
+                Carga cualquier formato de libro de Excel o CSV desde tu equipo, o importa
+                directamente desde un enlace externo de Google Drive o Google Sheets.
               </p>
 
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".csv,text/csv"
+                accept={EXCEL_FILE_ACCEPT}
                 onChange={handleFileInputChange}
                 className="hidden"
               />
@@ -1850,42 +2675,87 @@ export default function AdminPagosSection({
                     fileInputRef.current?.click();
                   }
                 }}
-                className={`rounded-xl border-2 border-dashed p-6 text-center transition-colors cursor-pointer ${
+                className={`rounded-xl border-2 border-dashed p-5 text-center transition-colors cursor-pointer ${
                   dragActive
                     ? 'border-brand bg-brand/5'
                     : 'border-border-subtle bg-surface hover:border-brand/60'
                 }`}
               >
-                <Upload className="w-6 h-6 text-brand mx-auto mb-2" />
+                <FileSpreadsheet className="w-6 h-6 text-brand mx-auto mb-2" />
                 <p className="text-xs font-bold text-ink">
                   {importing
-                    ? 'Subiendo registros a Firestore...'
-                    : 'Arrastra tu archivo CSV aquí o haz clic'}
+                    ? 'Procesando y subiendo registros...'
+                    : 'Arrastra cualquier libro Excel o CSV aquí'}
                 </p>
                 <p className="text-[11px] text-ink-muted mt-1">
-                  Compatible con comas (,) y punto y coma (;)
+                  Compatible con .xlsx, .xls, .xlsm, .xlsb, .ods, .csv y .tsv
                 </p>
               </div>
+
+              <button
+                type="button"
+                disabled={importing}
+                onClick={() => fileInputRef.current?.click()}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-brand hover:bg-brand-hover disabled:opacity-60 text-on-brand text-sm font-semibold transition-colors cursor-pointer"
+              >
+                <Upload className="w-4 h-4" />
+                <span>{importing ? 'Subiendo registros...' : 'Seleccionar libro Excel / CSV'}</span>
+              </button>
             </div>
 
-            <button
-              type="button"
-              disabled={importing}
-              onClick={() => fileInputRef.current?.click()}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-brand hover:bg-brand-hover disabled:opacity-60 text-on-brand text-sm font-semibold transition-colors cursor-pointer"
-            >
-              <Upload className="w-4 h-4" />
-              <span>{importing ? 'Subiendo registros...' : 'Seleccionar archivo CSV'}</span>
-            </button>
+            {onImportDriveUrl && (
+              <form
+                onSubmit={handleDriveUrlSubmit}
+                className="pt-4 border-t border-border-subtle space-y-2.5"
+                noValidate
+              >
+                <label
+                  htmlFor="bulk-drive-url-input"
+                  className="flex items-center gap-1.5 text-xs font-bold text-brand-dark"
+                >
+                  <Link2 className="w-4 h-4 text-brand shrink-0" />
+                  <span>O importar desde enlace externo de Google Drive</span>
+                </label>
+                <input
+                  id="bulk-drive-url-input"
+                  type="url"
+                  inputMode="url"
+                  autoComplete="off"
+                  value={driveUrlInput}
+                  onChange={(e) => {
+                    setDriveUrlInput(e.target.value);
+                    if (driveUrlError) setDriveUrlError('');
+                  }}
+                  disabled={importing}
+                  placeholder="https://drive.google.com/file/d/... o Google Sheets"
+                  className="w-full px-3 py-2 rounded-lg bg-surface border border-border-subtle text-xs text-ink placeholder:text-ink-muted/70 focus:outline-none focus:border-brand"
+                />
+                {driveUrlError && (
+                  <p role="alert" className="text-[11px] font-medium text-red-700">
+                    {driveUrlError}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  disabled={importing || !driveUrlInput.trim()}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg border border-brand/30 bg-surface hover:bg-brand/5 disabled:opacity-50 text-brand-dark text-xs font-bold transition-colors cursor-pointer"
+                >
+                  <Link2 className="w-3.5 h-3.5 text-brand shrink-0" />
+                  <span>{importing ? 'Importando desde Drive...' : 'Cargar desde Google Drive'}</span>
+                </button>
+                <p className="text-[11px] text-ink-muted leading-snug">
+                  Comparte el libro en Drive como <strong>Cualquier persona con el enlace</strong>{' '}
+                  (Lector).
+                </p>
+              </form>
+            )}
           </div>
 
           {/* Card 3: Export Payments CSV */}
           <div className="rounded-2xl border border-border-subtle bg-surface-secondary p-5 sm:p-6 flex flex-col justify-between gap-5">
             <div className="space-y-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-lg bg-brand/10 text-brand flex items-center justify-center shrink-0">
-                  <Download className="w-5 h-5" />
-                </div>
+                <Download className="w-5 h-5 text-brand shrink-0" />
                 <div>
                   <h4 className="text-base font-bold text-brand-dark">3. Exportar registros</h4>
                   <p className="text-xs text-ink-muted tabular-nums">
@@ -1895,8 +2765,8 @@ export default function AdminPagosSection({
               </div>
 
               <p className="text-xs text-ink-muted leading-relaxed">
-                Descarga un reporte CSV con todos los pagos registrados o filtra únicamente el grupo
-                que necesitas revisar.
+                Descarga un reporte CSV completo con titulares, contacto, categorías, descuentos y
+                notas internas del grupo que elijas.
               </p>
 
               <div className="space-y-2">
@@ -1949,8 +2819,22 @@ export default function AdminPagosSection({
                 taxLabel: cfgTaxLabel.trim() || 'Impuesto',
                 taxPercent: clampPercent(cfgTaxPercent),
                 taxFixedCop: clampCopAmount(cfgTaxFixed),
+                secondaryTaxLabel: cfgSecTaxLabel.trim().slice(0, 40),
+                secondaryTaxPercent: clampPercent(cfgSecTaxPercent),
+                secondaryTaxFixedCop: clampCopAmount(cfgSecTaxFixed),
+                taxRegime: cfgTaxRegime.trim().slice(0, 120) || 'Entidad Sin Ánimo de Lucro',
+                lateFeePercent: clampPercent(cfgLateFeePercent),
+                lateFeeFixedCop: clampCopAmount(cfgLateFeeFixed),
+                roundingStepCop: sanitizeRoundingStep(cfgRoundingStep),
+                boldFeeLabel: cfgBoldFeeLabel.trim().slice(0, 50) || 'Cobro pasarela Bold',
                 boldPercent: clampPercent(cfgBoldPercent),
                 boldFixedCop: clampCopAmount(cfgBoldFixed),
+                boldPassFeeToPayer: cfgBoldPassFeeToPayer,
+                boldMinAmountCop: clampCopAmount(cfgBoldMinAmount),
+                boldAllowedMethods: cfgBoldAllowedMethods.trim().slice(0, 140),
+                invoicePrefix: cfgInvoicePrefix.trim().slice(0, 20),
+                invoiceFooterNote: cfgInvoiceFooterNote.trim().slice(0, 240),
+                showBreakdownOnPdf: cfgShowBreakdownOnPdf,
                 boldPublicApiKey: cfgBoldPublicApiKey.trim(),
               });
             } finally {
@@ -1960,17 +2844,17 @@ export default function AdminPagosSection({
           className="max-w-4xl mx-auto space-y-5"
           noValidate
         >
-          {/* Section 1: Impuestos al pago */}
+          {/* Section 1: Impuesto principal y régimen tributario */}
           <section className="rounded-2xl border border-border-subtle bg-surface p-5 sm:p-6 space-y-4">
             <div className="flex items-center justify-between gap-3 pb-3 border-b border-border-subtle">
               <div className="flex items-center gap-2.5">
-                <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-brand/10 text-brand text-xs font-extrabold tabular-nums">
-                  1
-                </span>
+                <span className="text-xs font-extrabold text-brand tabular-nums">01</span>
                 <div>
-                  <h4 className="text-sm font-bold text-brand-dark">Impuestos al pago</h4>
+                  <h4 className="text-sm font-bold text-brand-dark">
+                    Impuesto principal y régimen fiscal
+                  </h4>
                   <p className="text-xs text-ink-muted">
-                    Se suma automáticamente sobre el valor base de cada factura pendiente.
+                    Se calcula automáticamente sobre el valor neto de cada factura pendiente.
                   </p>
                 </div>
               </div>
@@ -2035,25 +2919,199 @@ export default function AdminPagosSection({
                 />
               </div>
             </div>
+
+            <div>
+              <label
+                htmlFor="cfg-tax-regime"
+                className="block text-xs font-semibold text-ink mb-1.5"
+              >
+                Leyenda de régimen tributario{' '}
+                <span className="font-normal text-ink-muted">(impresa junto al NIT en PDF)</span>
+              </label>
+              <input
+                id="cfg-tax-regime"
+                type="text"
+                maxLength={120}
+                value={cfgTaxRegime}
+                onChange={(e) => setCfgTaxRegime(e.target.value)}
+                placeholder="Ej. Entidad Sin Ánimo de Lucro · No responsable de IVA"
+                className="w-full px-3.5 py-2.5 rounded-lg bg-surface-secondary/60 border border-border-subtle text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15"
+              />
+            </div>
           </section>
 
-          {/* Section 2: Cobros de Bold por registro */}
+          {/* Section 2: Segundo impuesto / cargo, mora y redondeo */}
           <section className="rounded-2xl border border-border-subtle bg-surface p-5 sm:p-6 space-y-4">
             <div className="flex items-center gap-2.5 pb-3 border-b border-border-subtle">
-              <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-brand/10 text-brand text-xs font-extrabold tabular-nums">
-                2
-              </span>
+              <span className="text-xs font-extrabold text-brand tabular-nums">02</span>
               <div>
                 <h4 className="text-sm font-bold text-brand-dark">
-                  Cobros de Bold por registro
+                  Segundo cargo, recargo por mora y redondeo
                 </h4>
                 <p className="text-xs text-ink-muted">
-                  Comisión porcentual y/o tarifa fija de pasarela aplicada por cada factura.
+                  Opcional: agrega estampilla/seguro adicional, interés por mora para vencidas y
+                  redondeo automático.
                 </p>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label
+                  htmlFor="cfg-sec-tax-label"
+                  className="block text-xs font-semibold text-ink mb-1.5"
+                >
+                  Segundo impuesto / cargo
+                </label>
+                <input
+                  id="cfg-sec-tax-label"
+                  type="text"
+                  maxLength={40}
+                  value={cfgSecTaxLabel}
+                  onChange={(e) => setCfgSecTaxLabel(e.target.value)}
+                  placeholder="Ej. Estampilla / Seguro"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-surface-secondary/60 border border-border-subtle text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="cfg-sec-tax-percent"
+                  className="block text-xs font-semibold text-ink mb-1.5"
+                >
+                  Porcentaje 2.º cargo (%)
+                </label>
+                <input
+                  id="cfg-sec-tax-percent"
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.01"
+                  value={cfgSecTaxPercent}
+                  onChange={(e) => setCfgSecTaxPercent(e.target.value)}
+                  placeholder="0"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-surface-secondary/60 border border-border-subtle text-sm text-ink tabular-nums focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="cfg-sec-tax-fixed"
+                  className="block text-xs font-semibold text-ink mb-1.5"
+                >
+                  Fijo 2.º cargo (COP)
+                </label>
+                <input
+                  id="cfg-sec-tax-fixed"
+                  type="number"
+                  min={0}
+                  max={100000000}
+                  step="100"
+                  value={cfgSecTaxFixed}
+                  onChange={(e) => setCfgSecTaxFixed(e.target.value)}
+                  placeholder="0"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-surface-secondary/60 border border-border-subtle text-sm text-ink tabular-nums focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-border-subtle/70">
+              <div>
+                <label
+                  htmlFor="cfg-late-percent"
+                  className="block text-xs font-semibold text-ink mb-1.5"
+                >
+                  Recargo por mora (%)
+                </label>
+                <input
+                  id="cfg-late-percent"
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.01"
+                  value={cfgLateFeePercent}
+                  onChange={(e) => setCfgLateFeePercent(e.target.value)}
+                  placeholder="0"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-surface-secondary/60 border border-border-subtle text-sm text-ink tabular-nums focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="cfg-late-fixed"
+                  className="block text-xs font-semibold text-ink mb-1.5"
+                >
+                  Recargo fijo por mora (COP)
+                </label>
+                <input
+                  id="cfg-late-fixed"
+                  type="number"
+                  min={0}
+                  max={100000000}
+                  step="100"
+                  value={cfgLateFeeFixed}
+                  onChange={(e) => setCfgLateFeeFixed(e.target.value)}
+                  placeholder="0"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-surface-secondary/60 border border-border-subtle text-sm text-ink tabular-nums focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="cfg-rounding-step"
+                  className="block text-xs font-semibold text-ink mb-1.5"
+                >
+                  Redondeo del total (COP)
+                </label>
+                <select
+                  id="cfg-rounding-step"
+                  value={cfgRoundingStep}
+                  onChange={(e) => setCfgRoundingStep(sanitizeRoundingStep(e.target.value))}
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-surface-secondary/60 border border-border-subtle text-sm text-ink focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15"
+                >
+                  {VALID_ROUNDING_STEPS.map((step) => (
+                    <option key={step} value={step}>
+                      {step === 0 ? 'Sin redondeo' : `Redondear a ${formatCopAmount(step)}`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </section>
+
+          {/* Section 3: Pasarela Bold y medios de pago */}
+          <section className="rounded-2xl border border-border-subtle bg-surface p-5 sm:p-6 space-y-4">
+            <div className="flex items-center gap-2.5 pb-3 border-b border-border-subtle">
+              <span className="text-xs font-extrabold text-brand tabular-nums">03</span>
+              <div>
+                <h4 className="text-sm font-bold text-brand-dark">
+                  Pasarela Bold, comisiones y medios
+                </h4>
+                <p className="text-xs text-ink-muted">
+                  Define la comisión Bold, quién la asume, montos mínimos y llave pública.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label
+                  htmlFor="cfg-bold-label"
+                  className="block text-xs font-semibold text-ink mb-1.5"
+                >
+                  Etiqueta en factura
+                </label>
+                <input
+                  id="cfg-bold-label"
+                  type="text"
+                  maxLength={50}
+                  value={cfgBoldFeeLabel}
+                  onChange={(e) => setCfgBoldFeeLabel(e.target.value)}
+                  placeholder="Cobro pasarela Bold"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-surface-secondary/60 border border-border-subtle text-sm text-ink focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15"
+                />
+              </div>
+
               <div>
                 <label
                   htmlFor="cfg-bold-percent"
@@ -2079,7 +3137,7 @@ export default function AdminPagosSection({
                   htmlFor="cfg-bold-fixed"
                   className="block text-xs font-semibold text-ink mb-1.5"
                 >
-                  Tarifa fija Bold por registro (COP)
+                  Tarifa fija Bold (COP)
                 </label>
                 <input
                   id="cfg-bold-fixed"
@@ -2095,12 +3153,83 @@ export default function AdminPagosSection({
               </div>
             </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-end">
+              <div className="sm:col-span-5">
+                <span className="block text-xs font-semibold text-ink mb-1.5">
+                  ¿Quién asume la comisión Bold?
+                </span>
+                <div className="flex items-center gap-1 p-1 bg-surface-secondary/60 border border-border-subtle rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => setCfgBoldPassFeeToPayer(true)}
+                    className={`flex-1 py-2 px-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                      cfgBoldPassFeeToPayer
+                        ? 'bg-brand text-on-brand'
+                        : 'text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    Sumar al usuario
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCfgBoldPassFeeToPayer(false)}
+                    className={`flex-1 py-2 px-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                      !cfgBoldPassFeeToPayer
+                        ? 'bg-brand text-on-brand'
+                        : 'text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    Asume Fundación
+                  </button>
+                </div>
+              </div>
+
+              <div className="sm:col-span-3">
+                <label
+                  htmlFor="cfg-bold-min"
+                  className="block text-xs font-semibold text-ink mb-1.5"
+                >
+                  Mínimo Bold (COP)
+                </label>
+                <input
+                  id="cfg-bold-min"
+                  type="number"
+                  min={0}
+                  max={100000000}
+                  step="500"
+                  value={cfgBoldMinAmount}
+                  onChange={(e) => setCfgBoldMinAmount(e.target.value)}
+                  placeholder="1000"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-surface-secondary/60 border border-border-subtle text-sm text-ink tabular-nums focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15"
+                />
+              </div>
+
+              <div className="sm:col-span-4">
+                <label
+                  htmlFor="cfg-bold-methods"
+                  className="block text-xs font-semibold text-ink mb-1.5"
+                >
+                  Medios habilitados{' '}
+                  <span className="font-normal text-ink-muted">(solo admin)</span>
+                </label>
+                <input
+                  id="cfg-bold-methods"
+                  type="text"
+                  maxLength={140}
+                  value={cfgBoldAllowedMethods}
+                  onChange={(e) => setCfgBoldAllowedMethods(e.target.value)}
+                  placeholder="PSE, Tarjetas, Nequi..."
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-surface-secondary/60 border border-border-subtle text-sm text-ink focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15"
+                />
+              </div>
+            </div>
+
             <div className="pt-4 border-t border-border-subtle space-y-1.5">
               <label
                 htmlFor="cfg-bold-public-key"
                 className="block text-xs font-semibold text-ink"
               >
-                Llave de identidad pública de Bold (para pagos y donaciones en GitHub Pages sin servidor)
+                Llave de identidad pública de Bold (para pagos y donaciones sin servidor externo)
               </label>
               <input
                 id="cfg-bold-public-key"
@@ -2114,50 +3243,170 @@ export default function AdminPagosSection({
                 className="w-full px-3.5 py-2.5 rounded-lg bg-surface-secondary/60 border border-border-subtle text-xs sm:text-sm font-mono text-ink focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15"
               />
               <p className="text-[11px] text-ink-muted leading-relaxed">
-                Solo pega la <strong>Llave de identidad</strong> pública (~43 caracteres de Panel Bold → Integraciones). Nunca pegues tu Llave secreta (22 caracteres) aquí. Permite abrir el Botón de Pagos Bold directamente en <code>fundacionulep.fun</code> sin servidor externo.
+                Solo pega la <strong>Llave de identidad</strong> pública (~43 caracteres de Panel
+                Bold → Integraciones). Nunca pegues tu Llave secreta (22 caracteres) aquí.
               </p>
             </div>
           </section>
 
-          {/* Section 3: Simulación en tiempo real y alcance */}
+          {/* Section 4: Formato de impresión PDF y prefijo */}
+          <section className="rounded-2xl border border-border-subtle bg-surface p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-border-subtle">
+              <div className="flex items-center gap-2.5">
+                <span className="text-xs font-extrabold text-brand tabular-nums">04</span>
+                <div>
+                  <h4 className="text-sm font-bold text-brand-dark">
+                    Opciones de factura impresa (PDF) y referencias
+                  </h4>
+                  <p className="text-xs text-ink-muted">
+                    Controla qué información esencial aparece en el comprobante PDF descargable.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-end">
+              <div className="sm:col-span-4">
+                <label
+                  htmlFor="cfg-invoice-prefix"
+                  className="block text-xs font-semibold text-ink mb-1.5"
+                >
+                  Prefijo sugerido de referencia
+                </label>
+                <input
+                  id="cfg-invoice-prefix"
+                  type="text"
+                  maxLength={20}
+                  value={cfgInvoicePrefix}
+                  onChange={(e) => setCfgInvoicePrefix(e.target.value)}
+                  placeholder="Ej. ULEP-"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-surface-secondary/60 border border-border-subtle text-sm font-mono text-ink focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15"
+                />
+              </div>
+
+              <div className="sm:col-span-8">
+                <span className="block text-xs font-semibold text-ink mb-1.5">
+                  Detalle de liquidación en PDF impreso
+                </span>
+                <div className="flex items-center gap-1 p-1 bg-surface-secondary/60 border border-border-subtle rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => setCfgShowBreakdownOnPdf(true)}
+                    className={`flex-1 py-2 px-3 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                      cfgShowBreakdownOnPdf
+                        ? 'bg-brand text-on-brand'
+                        : 'text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    Mostrar desglose (impuestos / descuento / Bold)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCfgShowBreakdownOnPdf(false)}
+                    className={`flex-1 py-2 px-3 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                      !cfgShowBreakdownOnPdf
+                        ? 'bg-brand text-on-brand'
+                        : 'text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    Solo concepto y total final
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="cfg-footer-note"
+                className="block text-xs font-semibold text-ink mb-1.5"
+              >
+                Nota adicional en constancia de la factura PDF{' '}
+                <span className="font-normal text-ink-muted">(opcional, máx. 240 caracteres)</span>
+              </label>
+              <textarea
+                id="cfg-footer-note"
+                rows={2}
+                maxLength={240}
+                value={cfgInvoiceFooterNote}
+                onChange={(e) => setCfgInvoiceFooterNote(e.target.value)}
+                placeholder="Ej. Conserva este comprobante para trámites académicos y de paz y salvo."
+                className="w-full px-3.5 py-2.5 rounded-lg bg-surface-secondary/60 border border-border-subtle text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:bg-surface focus:border-brand focus:ring-2 focus:ring-brand/15 resize-y"
+              />
+            </div>
+          </section>
+
+          {/* Section 5: Simulación en tiempo real y alcance */}
           {(() => {
             const draftSettings: BillingSettings = {
               taxLabel: cfgTaxLabel.trim() || 'Impuesto',
               taxPercent: clampPercent(cfgTaxPercent),
               taxFixedCop: clampCopAmount(cfgTaxFixed),
+              secondaryTaxLabel: cfgSecTaxLabel.trim(),
+              secondaryTaxPercent: clampPercent(cfgSecTaxPercent),
+              secondaryTaxFixedCop: clampCopAmount(cfgSecTaxFixed),
+              taxRegime: cfgTaxRegime.trim() || 'Entidad Sin Ánimo de Lucro',
+              lateFeePercent: clampPercent(cfgLateFeePercent),
+              lateFeeFixedCop: clampCopAmount(cfgLateFeeFixed),
+              roundingStepCop: sanitizeRoundingStep(cfgRoundingStep),
+              boldFeeLabel: cfgBoldFeeLabel.trim() || 'Cobro pasarela Bold',
               boldPercent: clampPercent(cfgBoldPercent),
               boldFixedCop: clampCopAmount(cfgBoldFixed),
+              boldPassFeeToPayer: cfgBoldPassFeeToPayer,
+              boldMinAmountCop: clampCopAmount(cfgBoldMinAmount),
               applyToUnpaidOnly: true,
             };
-            const sim = calculateInvoiceBreakdown(cfgSampleBase, false, draftSettings);
+            const sim = calculateInvoiceBreakdown(cfgSampleBase, false, draftSettings, undefined, {
+              discountCop: clampCopAmount(cfgSampleDiscount),
+              isOverdue: cfgSampleOverdue,
+            });
             return (
               <section className="rounded-2xl border border-border-subtle bg-surface-secondary/60 p-5 sm:p-6 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border-subtle">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-border-subtle">
                   <div className="flex items-center gap-2.5">
-                    <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-brand/10 text-brand text-xs font-extrabold tabular-nums">
-                      3
-                    </span>
+                    <span className="text-xs font-extrabold text-brand tabular-nums">05</span>
                     <h4 className="text-sm font-bold text-brand-dark">
-                      Simulación y alcance del cambio
+                      Simulador en vivo y alcance
                     </h4>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <label
-                      htmlFor="cfg-sample-base"
-                      className="text-xs font-medium text-ink-muted whitespace-nowrap"
-                    >
-                      Probar con valor base:
+                  <div className="flex flex-wrap items-center gap-3 text-xs">
+                    <div className="flex items-center gap-1.5">
+                      <label htmlFor="cfg-sample-base" className="font-medium text-ink-muted">
+                        Base:
+                      </label>
+                      <input
+                        id="cfg-sample-base"
+                        type="number"
+                        min={0}
+                        step="1000"
+                        value={cfgSampleBase}
+                        onChange={(e) => setCfgSampleBase(e.target.value)}
+                        className="w-28 px-2.5 py-1.5 rounded-lg bg-surface border border-border-subtle text-xs font-semibold text-ink tabular-nums focus:outline-none focus:border-brand"
+                      />
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <label htmlFor="cfg-sample-discount" className="font-medium text-ink-muted">
+                        Desc.:
+                      </label>
+                      <input
+                        id="cfg-sample-discount"
+                        type="number"
+                        min={0}
+                        step="1000"
+                        value={cfgSampleDiscount}
+                        onChange={(e) => setCfgSampleDiscount(e.target.value)}
+                        className="w-24 px-2.5 py-1.5 rounded-lg bg-surface border border-border-subtle text-xs font-semibold text-ink tabular-nums focus:outline-none focus:border-brand"
+                      />
+                    </div>
+                    <label className="inline-flex items-center gap-1.5 font-medium text-ink-muted cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={cfgSampleOverdue}
+                        onChange={(e) => setCfgSampleOverdue(e.target.checked)}
+                        className="w-3.5 h-3.5 rounded border-border-subtle accent-brand"
+                      />
+                      <span>Simular mora</span>
                     </label>
-                    <input
-                      id="cfg-sample-base"
-                      type="number"
-                      min={0}
-                      step="1000"
-                      value={cfgSampleBase}
-                      onChange={(e) => setCfgSampleBase(e.target.value)}
-                      className="w-32 px-3 py-1.5 rounded-lg bg-surface border border-border-subtle text-xs font-semibold text-ink tabular-nums focus:outline-none focus:border-brand"
-                    />
                   </div>
                 </div>
 
@@ -2167,6 +3416,12 @@ export default function AdminPagosSection({
                       <span>Valor base</span>
                       <span className="font-semibold text-ink tabular-nums">{sim.baseDisplay}</span>
                     </div>
+                    {sim.discountCop > 0 && (
+                      <div className="flex items-center justify-between text-emerald-700">
+                        <span>Descuento / Beca</span>
+                        <span className="font-semibold tabular-nums">-{sim.discountDisplay}</span>
+                      </div>
+                    )}
                     <div className="flex items-center justify-between text-ink-muted">
                       <span>
                         {draftSettings.taxLabel}
@@ -2174,20 +3429,54 @@ export default function AdminPagosSection({
                       </span>
                       <span className="font-semibold text-ink tabular-nums">{sim.taxDisplay}</span>
                     </div>
+                    {(sim.secondaryTaxCop > 0 || draftSettings.secondaryTaxLabel) && (
+                      <div className="flex items-center justify-between text-ink-muted">
+                        <span>
+                          {draftSettings.secondaryTaxLabel || 'Segundo cargo'}
+                          {(draftSettings.secondaryTaxPercent ?? 0) > 0
+                            ? ` (${draftSettings.secondaryTaxPercent}%)`
+                            : ''}
+                        </span>
+                        <span className="font-semibold text-ink tabular-nums">
+                          {sim.secondaryTaxDisplay}
+                        </span>
+                      </div>
+                    )}
+                    {sim.lateFeeCop > 0 && (
+                      <div className="flex items-center justify-between text-red-700">
+                        <span>Recargo por mora</span>
+                        <span className="font-semibold tabular-nums">{sim.lateFeeDisplay}</span>
+                      </div>
+                    )}
                     <div className="flex items-center justify-between text-ink-muted">
                       <span>
-                        Cobro Bold
+                        {draftSettings.boldFeeLabel}
                         {draftSettings.boldPercent > 0 ? ` (${draftSettings.boldPercent}%)` : ''}
+                        {!cfgBoldPassFeeToPayer ? ' (asumido)' : ''}
                       </span>
                       <span className="font-semibold text-ink tabular-nums">
-                        {sim.boldFeeDisplay}
+                        {cfgBoldPassFeeToPayer
+                          ? sim.boldFeeChargedToPayerDisplay
+                          : `$0 (${sim.boldFeeDisplay})`}
                       </span>
                     </div>
+                    {sim.roundingDeltaCop > 0 && (
+                      <div className="flex items-center justify-between text-ink-muted">
+                        <span>Ajuste por redondeo</span>
+                        <span className="font-semibold text-ink tabular-nums">
+                          +{formatCopAmount(sim.roundingDeltaCop)}
+                        </span>
+                      </div>
+                    )}
                     <div className="pt-2 border-t border-dashed border-border-subtle flex items-center justify-between text-sm">
                       <span className="font-bold text-brand-dark">Total en factura</span>
                       <span className="font-extrabold text-brand tabular-nums">
                         {sim.totalDisplay}
                       </span>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-emerald-800 pt-1">
+                      <span className="font-semibold">Neto estimado Fundación ULEP</span>
+                      <span className="font-bold tabular-nums">{sim.netReceivedDisplay}</span>
                     </div>
                   </div>
 
@@ -2196,7 +3485,7 @@ export default function AdminPagosSection({
                       <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                       <p className="text-ink">
                         <strong className="font-bold tabular-nums">{counts.pendiente}</strong>{' '}
-                        factura(s) pendiente(s) se actualizarán automáticamente con estos cargos.
+                        factura(s) pendiente(s) se actualizarán automáticamente con estas reglas.
                       </p>
                     </div>
                     <div className="flex items-start gap-2">
@@ -2205,9 +3494,20 @@ export default function AdminPagosSection({
                         <strong className="font-bold text-ink tabular-nums">
                           {counts.pagado}
                         </strong>{' '}
-                        factura(s) ya pagada(s) no sufrirán ningún cambio.
+                        factura(s) ya pagada(s) permanecen congeladas sin cambios.
                       </p>
                     </div>
+                    {counts.mora > 0 && (
+                      <div className="flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                        <p className="text-ink-muted">
+                          <strong className="font-bold text-red-700 tabular-nums">
+                            {counts.mora}
+                          </strong>{' '}
+                          factura(s) en mora recibirán el recargo por mora si está activo.
+                        </p>
+                      </div>
+                    )}
                     {billingSettings.updatedAt && (
                       <p className="text-[11px] text-ink-muted pt-1 border-t border-border-subtle">
                         Último ajuste: {formatDateTime(billingSettings.updatedAt)} ·{' '}
@@ -2232,13 +3532,19 @@ export default function AdminPagosSection({
                 setCfgTaxLabel('Impuesto');
                 setCfgTaxPercent('0');
                 setCfgTaxFixed('0');
+                setCfgSecTaxLabel('');
+                setCfgSecTaxPercent('0');
+                setCfgSecTaxFixed('0');
+                setCfgLateFeePercent('0');
+                setCfgLateFeeFixed('0');
+                setCfgRoundingStep(0);
                 setCfgBoldPercent('0');
                 setCfgBoldFixed('0');
               }}
               className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg border border-border-subtle bg-surface hover:bg-surface-secondary text-ink text-sm font-semibold transition-colors cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" />
-              <span>Dejar en $0</span>
+              <span>Dejar cargos en $0</span>
             </button>
 
             <button
@@ -2264,16 +3570,16 @@ export default function AdminPagosSection({
           role="dialog"
           aria-modal="true"
           aria-label={`Editar pago cédula ${editingItem.cedula}`}
-          className="fixed inset-0 z-[60] bg-brand-dark/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+          className="fixed inset-0 z-[60] bg-brand-dark/50 backdrop-blur-[1px] flex items-center justify-center p-4 overflow-y-auto"
         >
-          <div className="w-full max-w-lg rounded-2xl border border-border-subtle bg-surface shadow-xl overflow-hidden">
-            <div className="px-5 py-4 bg-surface-secondary border-b border-border-subtle flex items-center justify-between gap-3">
+          <div className="w-full max-w-2xl rounded-2xl border border-border-subtle bg-surface shadow-xl overflow-hidden my-auto max-h-[90vh] flex flex-col">
+            <div className="px-5 py-4 bg-surface-secondary border-b border-border-subtle flex items-center justify-between gap-3 shrink-0">
               <div>
                 <p className="text-xs font-semibold text-brand tabular-nums">
-                  Cédula {editingItem.cedula}
+                  {formatDocumentTypeLabel(editDocumentType)} {editingItem.cedula}
                 </p>
                 <h4 className="text-base font-extrabold text-brand-dark">
-                  Editar datos de pago
+                  Editar registro de pago
                 </h4>
               </div>
               <button
@@ -2286,7 +3592,11 @@ export default function AdminPagosSection({
               </button>
             </div>
 
-            <form onSubmit={handleEditSubmit} className="p-5 space-y-4" noValidate>
+            <form
+              onSubmit={handleEditSubmit}
+              className="p-5 space-y-4 overflow-y-auto"
+              noValidate
+            >
               {editError && (
                 <div
                   role="alert"
@@ -2297,13 +3607,106 @@ export default function AdminPagosSection({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {/* Titular y contacto */}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
+                <div className="sm:col-span-3">
+                  <label
+                    htmlFor="edit-pago-doc-type"
+                    className="block text-xs font-semibold text-ink mb-1"
+                  >
+                    Tipo doc.
+                  </label>
+                  <select
+                    id="edit-pago-doc-type"
+                    value={editDocumentType}
+                    onChange={(e) => setEditDocumentType(e.target.value as DocumentType)}
+                    className="w-full px-3 py-2 rounded-lg bg-surface border border-border-subtle text-sm text-ink focus:outline-none focus:border-brand"
+                  >
+                    {VALID_DOCUMENT_TYPES.map((dt) => (
+                      <option key={dt} value={dt}>
+                        {formatDocumentTypeLabel(dt)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="sm:col-span-9">
+                  <label
+                    htmlFor="edit-pago-holder-name"
+                    className="block text-xs font-semibold text-ink mb-1"
+                  >
+                    Nombre del titular <span className="font-normal text-ink-muted">(PDF)</span>
+                  </label>
+                  <input
+                    id="edit-pago-holder-name"
+                    type="text"
+                    maxLength={140}
+                    value={editHolderName}
+                    onChange={(e) => setEditHolderName(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-lg bg-surface border border-border-subtle text-sm text-ink focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                <div>
+                  <label
+                    htmlFor="edit-pago-email"
+                    className="block text-xs font-semibold text-ink mb-1"
+                  >
+                    Correo <span className="font-normal text-ink-muted">(admin)</span>
+                  </label>
+                  <input
+                    id="edit-pago-email"
+                    type="email"
+                    maxLength={160}
+                    value={editHolderEmail}
+                    onChange={(e) => setEditHolderEmail(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-lg bg-surface border border-border-subtle text-sm text-ink focus:outline-none focus:border-brand"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="edit-pago-phone"
+                    className="block text-xs font-semibold text-ink mb-1"
+                  >
+                    Teléfono <span className="font-normal text-ink-muted">(admin)</span>
+                  </label>
+                  <input
+                    id="edit-pago-phone"
+                    type="tel"
+                    maxLength={40}
+                    value={editHolderPhone}
+                    onChange={(e) => setEditHolderPhone(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-lg bg-surface border border-border-subtle text-sm text-ink tabular-nums focus:outline-none focus:border-brand"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="edit-pago-city"
+                    className="block text-xs font-semibold text-ink mb-1"
+                  >
+                    Ciudad <span className="font-normal text-ink-muted">(admin)</span>
+                  </label>
+                  <input
+                    id="edit-pago-city"
+                    type="text"
+                    maxLength={80}
+                    value={editCity}
+                    onChange={(e) => setEditCity(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-lg bg-surface border border-border-subtle text-sm text-ink focus:outline-none focus:border-brand"
+                  />
+                </div>
+              </div>
+
+              {/* Factura y valores */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 pt-2 border-t border-border-subtle/70">
                 <div>
                   <label
                     htmlFor="edit-pago-referencia"
                     className="block text-xs font-semibold text-ink mb-1"
                   >
-                    Referencia de pago *
+                    Referencia *
                   </label>
                   <input
                     id="edit-pago-referencia"
@@ -2311,7 +3714,7 @@ export default function AdminPagosSection({
                     maxLength={60}
                     value={editReference}
                     onChange={(e) => setEditReference(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-lg bg-surface border border-border-subtle text-sm text-ink focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
+                    className="w-full px-3.5 py-2 rounded-lg bg-surface border border-border-subtle text-sm text-ink focus:outline-none focus:border-brand"
                   />
                 </div>
 
@@ -2320,7 +3723,7 @@ export default function AdminPagosSection({
                     htmlFor="edit-pago-valor"
                     className="block text-xs font-semibold text-ink mb-1"
                   >
-                    Valor a pagar
+                    Valor base
                   </label>
                   <input
                     id="edit-pago-valor"
@@ -2328,7 +3731,81 @@ export default function AdminPagosSection({
                     maxLength={40}
                     value={editAmount}
                     onChange={(e) => setEditAmount(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-lg bg-surface border border-border-subtle text-sm text-ink tabular-nums focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
+                    className="w-full px-3.5 py-2 rounded-lg bg-surface border border-border-subtle text-sm text-ink tabular-nums focus:outline-none focus:border-brand"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="edit-pago-descuento"
+                    className="block text-xs font-semibold text-ink mb-1"
+                  >
+                    Descuento (COP)
+                  </label>
+                  <input
+                    id="edit-pago-descuento"
+                    type="number"
+                    min={0}
+                    max={100000000}
+                    step="1000"
+                    value={editDiscountCop}
+                    onChange={(e) => setEditDiscountCop(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-lg bg-surface border border-border-subtle text-sm text-ink tabular-nums focus:outline-none focus:border-brand"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                <div>
+                  <label
+                    htmlFor="edit-pago-category"
+                    className="block text-xs font-semibold text-ink mb-1"
+                  >
+                    Categoría / Programa
+                  </label>
+                  <input
+                    id="edit-pago-category"
+                    type="text"
+                    list="pago-category-presets"
+                    maxLength={80}
+                    value={editCategory}
+                    onChange={(e) => setEditCategory(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-lg bg-surface border border-border-subtle text-sm text-ink focus:outline-none focus:border-brand"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="edit-pago-period"
+                    className="block text-xs font-semibold text-ink mb-1"
+                  >
+                    Período / Cuota
+                  </label>
+                  <input
+                    id="edit-pago-period"
+                    type="text"
+                    maxLength={60}
+                    value={editBillingPeriod}
+                    onChange={(e) => setEditBillingPeriod(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-lg bg-surface border border-border-subtle text-sm text-ink focus:outline-none focus:border-brand"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="edit-pago-method"
+                    className="block text-xs font-semibold text-ink mb-1"
+                  >
+                    Medio de pago
+                  </label>
+                  <input
+                    id="edit-pago-method"
+                    type="text"
+                    list="pago-method-presets"
+                    maxLength={60}
+                    value={editPaymentMethodManual}
+                    onChange={(e) => setEditPaymentMethodManual(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-lg bg-surface border border-border-subtle text-sm text-ink focus:outline-none focus:border-brand"
                   />
                 </div>
               </div>
@@ -2346,65 +3823,85 @@ export default function AdminPagosSection({
                   maxLength={160}
                   value={editConcept}
                   onChange={(e) => setEditConcept(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-lg bg-surface border border-border-subtle text-sm text-ink focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
+                  className="w-full px-3.5 py-2 rounded-lg bg-surface border border-border-subtle text-sm text-ink focus:outline-none focus:border-brand"
                 />
               </div>
 
-              <div>
-                <span className="block text-xs font-semibold text-ink mb-1.5">
-                  Estado del pago *
-                </span>
-                <div className="flex items-center gap-1 p-1 bg-surface-secondary border border-border-subtle rounded-lg">
-                  <button
-                    type="button"
-                    onClick={() => setEditIsPaid(false)}
-                    className={`flex-1 py-2 px-3 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                      !editIsPaid
-                        ? 'bg-amber-600 text-on-brand'
-                        : 'text-ink-muted hover:text-ink'
-                    }`}
-                  >
-                    Falta por pagar
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEditIsPaid(true)}
-                    className={`flex-1 py-2 px-3 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                      editIsPaid
-                        ? 'bg-emerald-700 text-on-brand'
-                        : 'text-ink-muted hover:text-ink'
-                    }`}
-                  >
-                    Pagado
-                  </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <span className="block text-xs font-semibold text-ink mb-1.5">
+                    Estado del pago *
+                  </span>
+                  <div className="flex items-center gap-1 p-1 bg-surface-secondary border border-border-subtle rounded-lg">
+                    <button
+                      type="button"
+                      onClick={() => setEditIsPaid(false)}
+                      className={`flex-1 py-2 px-3 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                        !editIsPaid
+                          ? 'bg-amber-600 text-on-brand'
+                          : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      Falta por pagar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditIsPaid(true)}
+                      className={`flex-1 py-2 px-3 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                        editIsPaid
+                          ? 'bg-emerald-700 text-on-brand'
+                          : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      Pagado
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label htmlFor="edit-pago-fecha" className="text-xs font-semibold text-ink">
+                      Fecha límite
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 text-xs text-ink-muted cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={editNoDueDate}
+                        onChange={(e) => {
+                          setEditNoDueDate(e.target.checked);
+                          if (e.target.checked) setEditDueDate('');
+                        }}
+                        className="w-3.5 h-3.5 rounded border-border-subtle accent-brand"
+                      />
+                      <span>Sin caducidad</span>
+                    </label>
+                  </div>
+                  <input
+                    id="edit-pago-fecha"
+                    type="date"
+                    disabled={editNoDueDate}
+                    value={editDueDate}
+                    onChange={(e) => setEditDueDate(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-lg bg-surface border border-border-subtle text-sm text-ink disabled:bg-surface-secondary disabled:text-ink-muted focus:outline-none focus:border-brand"
+                  />
                 </div>
               </div>
 
               <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label htmlFor="edit-pago-fecha" className="text-xs font-semibold text-ink">
-                    Fecha límite de pago
-                  </label>
-                  <label className="inline-flex items-center gap-1.5 text-xs text-ink-muted cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={editNoDueDate}
-                      onChange={(e) => {
-                        setEditNoDueDate(e.target.checked);
-                        if (e.target.checked) setEditDueDate('');
-                      }}
-                      className="w-3.5 h-3.5 rounded border-border-subtle accent-brand"
-                    />
-                    <span>Sin fecha de caducidad</span>
-                  </label>
-                </div>
-                <input
-                  id="edit-pago-fecha"
-                  type="date"
-                  disabled={editNoDueDate}
-                  value={editDueDate}
-                  onChange={(e) => setEditDueDate(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-lg bg-surface border border-border-subtle text-sm text-ink disabled:bg-surface-secondary disabled:text-ink-muted focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
+                <label
+                  htmlFor="edit-pago-notes"
+                  className="block text-xs font-semibold text-ink mb-1"
+                >
+                  Observaciones internas{' '}
+                  <span className="font-normal text-amber-800">(solo admin · no se imprime)</span>
+                </label>
+                <textarea
+                  id="edit-pago-notes"
+                  rows={2}
+                  maxLength={400}
+                  value={editInternalNotes}
+                  onChange={(e) => setEditInternalNotes(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-lg bg-surface border border-border-subtle text-sm text-ink focus:outline-none focus:border-brand resize-y"
                 />
               </div>
 
@@ -2423,6 +3920,217 @@ export default function AdminPagosSection({
                   className="px-5 py-2 rounded-lg bg-brand hover:bg-brand-hover disabled:opacity-50 text-on-brand text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
                 >
                   {editSaving ? 'Guardando...' : 'Guardar cambios'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* BULK DELETE PAYMENTS CONFIRMATION MODAL                             */}
+      {/* =================================================================== */}
+      {bulkDeleteConfirmOpen && selectedPaymentItems.length > 0 && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="bulk-delete-payments-title"
+          onClick={() => !bulkDeletingPayments && setBulkDeleteConfirmOpen(false)}
+          className="fixed inset-0 z-[10000] bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-border-subtle bg-surface shadow-2xl overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-border-subtle flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Trash2 className="w-5 h-5 text-red-600 shrink-0" />
+                <h3
+                  id="bulk-delete-payments-title"
+                  className="text-base font-extrabold text-brand-dark"
+                >
+                  Eliminar registros masivamente
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={bulkDeletingPayments}
+                onClick={() => setBulkDeleteConfirmOpen(false)}
+                aria-label="Cerrar ventana"
+                className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-surface-secondary cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <p className="text-xs sm:text-sm text-ink leading-relaxed">
+                Estás a punto de eliminar permanentemente{' '}
+                <strong className="text-red-700">{selectedPaymentItems.length} registro(s)</strong>{' '}
+                correspondientes a{' '}
+                <strong className="text-brand-dark">{selectedUniqueUsersCount} usuario(s)</strong>.
+                Esta acción no se puede deshacer.
+              </p>
+
+              <div className="rounded-xl border border-border-subtle bg-surface-secondary p-3 space-y-1.5 max-h-40 overflow-y-auto text-xs">
+                {selectedPaymentItems.slice(0, 6).map((item) => (
+                  <p key={item.id} className="text-ink truncate tabular-nums">
+                    <strong>
+                      {formatDocumentTypeLabel(item.documentType)} {item.cedula}
+                    </strong>
+                    {item.holderName ? ` · ${item.holderName}` : ''} · Ref. {item.reference}
+                  </p>
+                ))}
+                {selectedPaymentItems.length > 6 && (
+                  <p className="text-ink-muted font-semibold pt-0.5">
+                    + {selectedPaymentItems.length - 6} registro(s) adicional(es)
+                  </p>
+                )}
+              </div>
+
+              <div className="pt-2 border-t border-border-subtle flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  disabled={bulkDeletingPayments}
+                  onClick={() => setBulkDeleteConfirmOpen(false)}
+                  className="px-4 py-2 rounded-lg border border-border-subtle bg-surface hover:bg-surface-secondary text-ink text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkDeletingPayments}
+                  onClick={() => void handleConfirmBulkDeletePayments()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4 shrink-0" />
+                  <span>
+                    {bulkDeletingPayments
+                      ? 'Eliminando...'
+                      : `Sí, eliminar (${selectedPaymentItems.length})`}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* PASSWORD-PROTECTED BOLD DELETE MODAL (+ MANDATORY FULL BACKUP)      */}
+      {/* =================================================================== */}
+      {boldDeleteTargets && boldDeleteTargets.length > 0 && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="bold-delete-modal-title"
+          onClick={closeBoldDeleteModal}
+          className="fixed inset-0 z-[10000] bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-border-subtle bg-surface shadow-2xl overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-border-subtle flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Lock className="w-5 h-5 text-red-600 shrink-0" />
+                <h3
+                  id="bold-delete-modal-title"
+                  className="text-base font-extrabold text-brand-dark"
+                >
+                  Eliminar registro(s) de Pagos Bold
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={boldDeleting}
+                onClick={closeBoldDeleteModal}
+                aria-label="Cerrar ventana"
+                className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-surface-secondary cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitBoldDelete} className="p-5 space-y-4" noValidate>
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 leading-relaxed space-y-1">
+                <p className="font-bold flex items-center gap-1.5">
+                  <Download className="w-4 h-4 text-amber-700 shrink-0" />
+                  <span>Respaldo automático obligatorio</span>
+                </p>
+                <p className="text-amber-900">
+                  Al validar la contraseña, se descargará automáticamente un archivo con{' '}
+                  <strong>todo el reporte completo de Pagos Bold ({boldPayments.length} registro(s))</strong>{' '}
+                  y luego se eliminará(n) {boldDeleteTargets.length} registro(s).
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-border-subtle bg-surface-secondary p-3 space-y-1 max-h-32 overflow-y-auto text-xs">
+                {boldDeleteTargets.slice(0, 5).map((row) => (
+                  <p key={row.id} className="text-ink truncate tabular-nums">
+                    <strong>Ref. {row.reference || `#${row.id}`}</strong>
+                    {row.cedula ? ` · C.C. ${row.cedula}` : ''}
+                    {row.amountDisplay ? ` · ${row.amountDisplay}` : ''}
+                  </p>
+                ))}
+                {boldDeleteTargets.length > 5 && (
+                  <p className="text-ink-muted font-semibold">
+                    + {boldDeleteTargets.length - 5} registro(s) adicional(es)
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="bold-delete-password-input"
+                  className="block text-xs font-semibold text-ink mb-1"
+                >
+                  Contraseña de confirmación *
+                </label>
+                <input
+                  id="bold-delete-password-input"
+                  type="password"
+                  autoComplete="current-password"
+                  autoFocus
+                  disabled={boldDeleting}
+                  value={boldDeletePassword}
+                  onChange={(e) => {
+                    setBoldDeletePassword(e.target.value);
+                    if (boldDeleteError) setBoldDeleteError('');
+                  }}
+                  placeholder="Ingresa la contraseña para confirmar"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-surface border border-border-subtle text-sm text-ink focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
+                />
+              </div>
+
+              {boldDeleteError && (
+                <p
+                  role="alert"
+                  className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-red-800 flex items-center gap-2"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{boldDeleteError}</span>
+                </p>
+              )}
+
+              <div className="pt-2 border-t border-border-subtle flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  disabled={boldDeleting}
+                  onClick={closeBoldDeleteModal}
+                  className="px-4 py-2 rounded-lg border border-border-subtle bg-surface hover:bg-surface-secondary text-ink text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={boldDeleting || !boldDeletePassword.trim()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+                >
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {boldDeleting ? 'Validando y eliminando...' : 'Descargar respaldo y eliminar'}
+                  </span>
                 </button>
               </div>
             </form>

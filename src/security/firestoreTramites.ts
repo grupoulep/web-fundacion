@@ -26,10 +26,12 @@ import {
   clampPercent,
   DEFAULT_BILLING_SETTINGS,
   sanitizeBoldPublicApiKey,
+  sanitizeRoundingStep,
   type BillingSettings,
+  type RoundingStepCop,
 } from '../utils/billingCalc';
 
-export type { BillingSettings };
+export type { BillingSettings, RoundingStepCop };
 export const BILLING_SETTINGS_COLLECTION = 'billing_settings';
 export const BILLING_SETTINGS_DOC_ID = 'global';
 export const PAYMENTS_MASTER_COLLECTION = 'payments';
@@ -43,12 +45,48 @@ export const CEDULA_REGEX = /^[0-9]{5,15}$/;
 export const DATE_REGEX = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 export const HTTPS_URL_REGEX = /^https:\/\/.+/;
 
+export const VALID_DOCUMENT_TYPES = ['CC', 'TI', 'CE', 'NIT', 'PAS'] as const;
+export type DocumentType = (typeof VALID_DOCUMENT_TYPES)[number];
+
+export function sanitizeDocumentType(raw: unknown): DocumentType {
+  const upper = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
+  if ((VALID_DOCUMENT_TYPES as readonly string[]).includes(upper)) {
+    return upper as DocumentType;
+  }
+  return 'CC';
+}
+
+export function formatDocumentTypeLabel(docType?: DocumentType | string): string {
+  switch ((docType || 'CC').toUpperCase()) {
+    case 'TI':
+      return 'T.I.';
+    case 'CE':
+      return 'C.E.';
+    case 'NIT':
+      return 'NIT';
+    case 'PAS':
+      return 'Pasaporte';
+    default:
+      return 'C.C.';
+  }
+}
+
 export type PaymentStorageMode = 'multi' | 'legacy';
 
 export interface PaymentRecord {
   id: string;
   storageMode: PaymentStorageMode;
+  documentType?: DocumentType;
   cedula: string;
+  holderName?: string;
+  holderEmail?: string;
+  holderPhone?: string;
+  city?: string;
+  category?: string;
+  billingPeriod?: string;
+  discountCop?: number;
+  paymentMethodManual?: string;
+  internalNotes?: string;
   reference: string;
   amount: string;
   concept: string;
@@ -61,7 +99,17 @@ export interface PaymentRecord {
 }
 
 export interface PaymentInput {
+  documentType?: DocumentType;
   cedula: string;
+  holderName?: string;
+  holderEmail?: string;
+  holderPhone?: string;
+  city?: string;
+  category?: string;
+  billingPeriod?: string;
+  discountCop?: number;
+  paymentMethodManual?: string;
+  internalNotes?: string;
   reference: string;
   amount: string;
   concept: string;
@@ -109,7 +157,18 @@ function mapDocToPayment(
   return {
     id: storageMode === 'legacy' ? `legacy_${docId}` : docId,
     storageMode,
+    documentType: sanitizeDocumentType(data.documentType),
     cedula: String(data.cedula ?? (storageMode === 'legacy' ? docId : '')),
+    holderName: typeof data.holderName === 'string' ? data.holderName : '',
+    holderEmail: typeof data.holderEmail === 'string' ? data.holderEmail : '',
+    holderPhone: typeof data.holderPhone === 'string' ? data.holderPhone : '',
+    city: typeof data.city === 'string' ? data.city : '',
+    category: typeof data.category === 'string' ? data.category : '',
+    billingPeriod: typeof data.billingPeriod === 'string' ? data.billingPeriod : '',
+    discountCop: clampCopAmount(data.discountCop),
+    paymentMethodManual:
+      typeof data.paymentMethodManual === 'string' ? data.paymentMethodManual : '',
+    internalNotes: typeof data.internalNotes === 'string' ? data.internalNotes : '',
     reference: String(data.reference ?? ''),
     amount: String(data.amount ?? ''),
     concept: String(data.concept ?? ''),
@@ -146,7 +205,17 @@ function requireVerifiedAdminUid(): string {
 }
 
 function sanitizePaymentInput(input: PaymentInput) {
+  const documentType = sanitizeDocumentType(input.documentType);
   const cleanCedula = input.cedula.replace(/\D/g, '');
+  const holderName = (input.holderName ?? '').trim().slice(0, 140);
+  const holderEmail = (input.holderEmail ?? '').trim().slice(0, 160);
+  const holderPhone = (input.holderPhone ?? '').trim().slice(0, 40);
+  const city = (input.city ?? '').trim().slice(0, 80);
+  const category = (input.category ?? '').trim().slice(0, 80);
+  const billingPeriod = (input.billingPeriod ?? '').trim().slice(0, 60);
+  const discountCop = clampCopAmount(input.discountCop ?? 0);
+  const paymentMethodManual = (input.paymentMethodManual ?? '').trim().slice(0, 60);
+  const internalNotes = (input.internalNotes ?? '').trim().slice(0, 400);
   const cleanRef = input.reference.trim().slice(0, 60);
   const cleanAmount = input.amount.trim().slice(0, 40);
   const cleanConcept = input.concept.trim().slice(0, 160);
@@ -164,7 +233,17 @@ function sanitizePaymentInput(input: PaymentInput) {
   }
 
   return {
+    documentType,
     cleanCedula,
+    holderName,
+    holderEmail,
+    holderPhone,
+    city,
+    category,
+    billingPeriod,
+    discountCop,
+    paymentMethodManual,
+    internalNotes,
     cleanRef,
     cleanAmount,
     cleanConcept,
@@ -348,7 +427,17 @@ export function subscribeAdminPayments(
 export async function createPaymentInFirestore(input: PaymentInput): Promise<PaymentRecord> {
   const uid = requireVerifiedAdminUid();
   const {
+    documentType,
     cleanCedula,
+    holderName,
+    holderEmail,
+    holderPhone,
+    city,
+    category,
+    billingPeriod,
+    discountCop,
+    paymentMethodManual,
+    internalNotes,
     cleanRef,
     cleanAmount,
     cleanConcept,
@@ -367,8 +456,14 @@ export async function createPaymentInFirestore(input: PaymentInput): Promise<Pay
   );
   const path = `${PAYMENTS_MASTER_COLLECTION}/${masterRef.id}`;
 
-  const payload = {
+  const publicPayload = {
+    documentType,
     cedula: cleanCedula,
+    holderName,
+    category,
+    billingPeriod,
+    discountCop,
+    paymentMethodManual,
     reference: cleanRef,
     amount: cleanAmount,
     concept: cleanConcept,
@@ -380,10 +475,18 @@ export async function createPaymentInFirestore(input: PaymentInput): Promise<Pay
     updatedAt: serverTimestamp(),
   };
 
+  const masterPayload = {
+    ...publicPayload,
+    holderEmail,
+    holderPhone,
+    city,
+    internalNotes,
+  };
+
   try {
     const batch = writeBatch(db);
-    batch.set(masterRef, payload);
-    batch.set(queryRef, payload);
+    batch.set(masterRef, masterPayload);
+    batch.set(queryRef, publicPayload);
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -393,7 +496,17 @@ export async function createPaymentInFirestore(input: PaymentInput): Promise<Pay
   return {
     id: masterRef.id,
     storageMode: 'multi',
+    documentType,
     cedula: cleanCedula,
+    holderName,
+    holderEmail,
+    holderPhone,
+    city,
+    category,
+    billingPeriod,
+    discountCop,
+    paymentMethodManual,
+    internalNotes,
     reference: cleanRef,
     amount: cleanAmount,
     concept: cleanConcept,
@@ -415,7 +528,17 @@ export async function updatePaymentInFirestore(
 ): Promise<PaymentRecord> {
   const uid = requireVerifiedAdminUid();
   const {
+    documentType,
     cleanCedula,
+    holderName,
+    holderEmail,
+    holderPhone,
+    city,
+    category,
+    billingPeriod,
+    discountCop,
+    paymentMethodManual,
+    internalNotes,
     cleanRef,
     cleanAmount,
     cleanConcept,
@@ -424,7 +547,13 @@ export async function updatePaymentInFirestore(
     cleanDueDate,
   } = sanitizePaymentInput({ ...input, cedula: target.cedula });
 
-  const updatePayload = {
+  const publicUpdatePayload = {
+    documentType,
+    holderName,
+    category,
+    billingPeriod,
+    discountCop,
+    paymentMethodManual,
     reference: cleanRef,
     amount: cleanAmount,
     concept: cleanConcept,
@@ -435,10 +564,18 @@ export async function updatePaymentInFirestore(
     updatedAt: serverTimestamp(),
   };
 
+  const masterUpdatePayload = {
+    ...publicUpdatePayload,
+    holderEmail,
+    holderPhone,
+    city,
+    internalNotes,
+  };
+
   if (target.storageMode === 'legacy') {
     const path = `${PAYMENTS_COLLECTION}/${cleanCedula}`;
     try {
-      await updateDoc(doc(db, PAYMENTS_COLLECTION, cleanCedula), updatePayload);
+      await updateDoc(doc(db, PAYMENTS_COLLECTION, cleanCedula), publicUpdatePayload);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, path);
     }
@@ -446,10 +583,10 @@ export async function updatePaymentInFirestore(
     const path = `${PAYMENTS_MASTER_COLLECTION}/${target.id}`;
     try {
       const batch = writeBatch(db);
-      batch.update(doc(db, PAYMENTS_MASTER_COLLECTION, target.id), updatePayload);
+      batch.update(doc(db, PAYMENTS_MASTER_COLLECTION, target.id), masterUpdatePayload);
       batch.update(
         doc(db, PAYMENTS_COLLECTION, cleanCedula, PAYMENT_QUERY_ITEMS_SUBCOLLECTION, target.id),
-        updatePayload
+        publicUpdatePayload
       );
       await batch.commit();
     } catch (error) {
@@ -460,7 +597,17 @@ export async function updatePaymentInFirestore(
   return {
     id: target.id,
     storageMode: target.storageMode,
+    documentType,
     cedula: cleanCedula,
+    holderName,
+    holderEmail,
+    holderPhone,
+    city,
+    category,
+    billingPeriod,
+    discountCop,
+    paymentMethodManual,
+    internalNotes,
     reference: cleanRef,
     amount: cleanAmount,
     concept: cleanConcept,
@@ -548,6 +695,53 @@ export async function deletePaymentInFirestore(
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
+}
+
+/**
+ * ADMIN: Bulk delete multiple payment records from Firestore in safe atomic batches
+ * (max 200 records = 400 ops per writeBatch, safely under Firestore's 500-op limit).
+ */
+export async function deletePaymentsBatchInFirestore(
+  targets: Pick<PaymentRecord, 'id' | 'cedula' | 'storageMode'>[]
+): Promise<number> {
+  requireVerifiedAdminUid();
+  if (!Array.isArray(targets) || targets.length === 0) return 0;
+
+  const CHUNK_SIZE = 200;
+  let deletedCount = 0;
+
+  for (let start = 0; start < targets.length; start += CHUNK_SIZE) {
+    const chunk = targets.slice(start, start + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    let opsInBatch = 0;
+
+    for (const target of chunk) {
+      const cleanCedula = target.cedula.replace(/\D/g, '');
+      if (!CEDULA_REGEX.test(cleanCedula)) continue;
+
+      if (target.storageMode === 'legacy') {
+        batch.delete(doc(db, PAYMENTS_COLLECTION, cleanCedula));
+        opsInBatch += 1;
+      } else {
+        batch.delete(doc(db, PAYMENTS_MASTER_COLLECTION, target.id));
+        batch.delete(
+          doc(db, PAYMENTS_COLLECTION, cleanCedula, PAYMENT_QUERY_ITEMS_SUBCOLLECTION, target.id)
+        );
+        opsInBatch += 1;
+      }
+    }
+
+    if (opsInBatch > 0) {
+      try {
+        await batch.commit();
+        deletedCount += opsInBatch;
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `${PAYMENTS_MASTER_COLLECTION}/bulk`);
+      }
+    }
+  }
+
+  return deletedCount;
 }
 
 /**
@@ -810,15 +1004,70 @@ export async function deletePazYSalvoInFirestore(id: string, cedula?: string): P
   }
 }
 
+export interface BillingSettingsInput {
+  taxLabel: string;
+  taxPercent: number;
+  taxFixedCop: number;
+  secondaryTaxLabel?: string;
+  secondaryTaxPercent?: number;
+  secondaryTaxFixedCop?: number;
+  taxRegime?: string;
+  lateFeePercent?: number;
+  lateFeeFixedCop?: number;
+  roundingStepCop?: RoundingStepCop;
+  boldFeeLabel?: string;
+  boldPercent: number;
+  boldFixedCop: number;
+  boldPassFeeToPayer?: boolean;
+  boldMinAmountCop?: number;
+  boldAllowedMethods?: string;
+  invoicePrefix?: string;
+  invoiceFooterNote?: string;
+  showBreakdownOnPdf?: boolean;
+  boldPublicApiKey?: string;
+}
+
 function normalizeBillingSettingsDoc(data: Record<string, unknown> | undefined): BillingSettings {
   if (!data) return { ...DEFAULT_BILLING_SETTINGS };
   const rawLabel = typeof data.taxLabel === 'string' ? data.taxLabel.trim().slice(0, 40) : '';
+  const rawSecLabel =
+    typeof data.secondaryTaxLabel === 'string' ? data.secondaryTaxLabel.trim().slice(0, 40) : '';
+  const rawRegime =
+    typeof data.taxRegime === 'string' ? data.taxRegime.trim().slice(0, 120) : '';
+  const rawBoldLabel =
+    typeof data.boldFeeLabel === 'string' ? data.boldFeeLabel.trim().slice(0, 50) : '';
+  const rawAllowedMethods =
+    typeof data.boldAllowedMethods === 'string'
+      ? data.boldAllowedMethods.trim().slice(0, 140)
+      : '';
+  const rawPrefix =
+    typeof data.invoicePrefix === 'string' ? data.invoicePrefix.trim().slice(0, 20) : '';
+  const rawFooterNote =
+    typeof data.invoiceFooterNote === 'string' ? data.invoiceFooterNote.trim().slice(0, 240) : '';
+
   return {
     taxLabel: rawLabel || DEFAULT_BILLING_SETTINGS.taxLabel,
     taxPercent: clampPercent(data.taxPercent),
     taxFixedCop: clampCopAmount(data.taxFixedCop),
+    secondaryTaxLabel: rawSecLabel,
+    secondaryTaxPercent: clampPercent(data.secondaryTaxPercent),
+    secondaryTaxFixedCop: clampCopAmount(data.secondaryTaxFixedCop),
+    taxRegime: rawRegime || DEFAULT_BILLING_SETTINGS.taxRegime,
+    lateFeePercent: clampPercent(data.lateFeePercent),
+    lateFeeFixedCop: clampCopAmount(data.lateFeeFixedCop),
+    roundingStepCop: sanitizeRoundingStep(data.roundingStepCop),
+    boldFeeLabel: rawBoldLabel || DEFAULT_BILLING_SETTINGS.boldFeeLabel,
     boldPercent: clampPercent(data.boldPercent),
     boldFixedCop: clampCopAmount(data.boldFixedCop),
+    boldPassFeeToPayer: data.boldPassFeeToPayer !== false,
+    boldMinAmountCop:
+      typeof data.boldMinAmountCop === 'number'
+        ? clampCopAmount(data.boldMinAmountCop)
+        : DEFAULT_BILLING_SETTINGS.boldMinAmountCop,
+    boldAllowedMethods: rawAllowedMethods || DEFAULT_BILLING_SETTINGS.boldAllowedMethods,
+    invoicePrefix: rawPrefix || DEFAULT_BILLING_SETTINGS.invoicePrefix,
+    invoiceFooterNote: rawFooterNote,
+    showBreakdownOnPdf: data.showBreakdownOnPdf !== false,
     applyToUnpaidOnly: data.applyToUnpaidOnly !== false,
     boldPublicApiKey: sanitizeBoldPublicApiKey(data.boldPublicApiKey),
     updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : undefined,
@@ -877,22 +1126,38 @@ export function subscribeBillingSettings(
  * ADMIN: Persist global tax and Bold fee settings to /billing_settings/global.
  * Always applies dynamically to unpaid invoices only (paid invoices stay frozen).
  */
-export async function saveBillingSettingsInFirestore(input: {
-  taxLabel: string;
-  taxPercent: number;
-  taxFixedCop: number;
-  boldPercent: number;
-  boldFixedCop: number;
-  boldPublicApiKey?: string;
-}): Promise<BillingSettings> {
+export async function saveBillingSettingsInFirestore(
+  input: BillingSettingsInput
+): Promise<BillingSettings> {
   const uid = requireVerifiedAdminUid();
   const path = `${BILLING_SETTINGS_COLLECTION}/${BILLING_SETTINGS_DOC_ID}`;
   const cleanLabel = input.taxLabel.trim().slice(0, 40) || 'Impuesto';
   const taxPercent = clampPercent(input.taxPercent);
   const taxFixedCop = clampCopAmount(input.taxFixedCop);
+  const secondaryTaxLabel = (input.secondaryTaxLabel ?? '').trim().slice(0, 40);
+  const secondaryTaxPercent = clampPercent(input.secondaryTaxPercent ?? 0);
+  const secondaryTaxFixedCop = clampCopAmount(input.secondaryTaxFixedCop ?? 0);
+  const taxRegime =
+    (input.taxRegime ?? '').trim().slice(0, 120) || DEFAULT_BILLING_SETTINGS.taxRegime || 'Entidad Sin Ánimo de Lucro';
+  const lateFeePercent = clampPercent(input.lateFeePercent ?? 0);
+  const lateFeeFixedCop = clampCopAmount(input.lateFeeFixedCop ?? 0);
+  const roundingStepCop = sanitizeRoundingStep(input.roundingStepCop ?? 0);
+  const boldFeeLabel =
+    (input.boldFeeLabel ?? '').trim().slice(0, 50) || DEFAULT_BILLING_SETTINGS.boldFeeLabel || 'Cobro pasarela Bold';
   const boldPercent = clampPercent(input.boldPercent);
   const boldFixedCop = clampCopAmount(input.boldFixedCop);
-  const rawPublicKey = typeof input.boldPublicApiKey === 'string' ? input.boldPublicApiKey.trim() : '';
+  const boldPassFeeToPayer = input.boldPassFeeToPayer !== false;
+  const boldMinAmountCop = clampCopAmount(input.boldMinAmountCop ?? 1000);
+  const boldAllowedMethods =
+    (input.boldAllowedMethods ?? '').trim().slice(0, 140) ||
+    DEFAULT_BILLING_SETTINGS.boldAllowedMethods ||
+    'PSE, Tarjetas, Nequi, Botón Bancolombia';
+  const invoicePrefix = (input.invoicePrefix ?? '').trim().slice(0, 20);
+  const invoiceFooterNote = (input.invoiceFooterNote ?? '').trim().slice(0, 240);
+  const showBreakdownOnPdf = input.showBreakdownOnPdf !== false;
+
+  const rawPublicKey =
+    typeof input.boldPublicApiKey === 'string' ? input.boldPublicApiKey.trim() : '';
   if (rawPublicKey && !sanitizeBoldPublicApiKey(rawPublicKey)) {
     throw new Error(
       'La Llave de identidad pública de Bold debe tener entre 24 y 80 caracteres alfanuméricos (no ingreses la Llave secreta de 22 caracteres).'
@@ -905,8 +1170,22 @@ export async function saveBillingSettingsInFirestore(input: {
       taxLabel: cleanLabel,
       taxPercent,
       taxFixedCop,
+      secondaryTaxLabel,
+      secondaryTaxPercent,
+      secondaryTaxFixedCop,
+      taxRegime,
+      lateFeePercent,
+      lateFeeFixedCop,
+      roundingStepCop,
+      boldFeeLabel,
       boldPercent,
       boldFixedCop,
+      boldPassFeeToPayer,
+      boldMinAmountCop,
+      boldAllowedMethods,
+      invoicePrefix,
+      invoiceFooterNote,
+      showBreakdownOnPdf,
       applyToUnpaidOnly: true,
       boldPublicApiKey: cleanPublicKey,
       updatedBy: uid,
@@ -920,8 +1199,22 @@ export async function saveBillingSettingsInFirestore(input: {
     taxLabel: cleanLabel,
     taxPercent,
     taxFixedCop,
+    secondaryTaxLabel,
+    secondaryTaxPercent,
+    secondaryTaxFixedCop,
+    taxRegime,
+    lateFeePercent,
+    lateFeeFixedCop,
+    roundingStepCop,
+    boldFeeLabel,
     boldPercent,
     boldFixedCop,
+    boldPassFeeToPayer,
+    boldMinAmountCop,
+    boldAllowedMethods,
+    invoicePrefix,
+    invoiceFooterNote,
+    showBreakdownOnPdf,
     applyToUnpaidOnly: true,
     boldPublicApiKey: cleanPublicKey,
     updatedBy: uid,

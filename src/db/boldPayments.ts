@@ -257,3 +257,15 @@ export async function findBoldPaymentByTransactionId(
   return rows[0] ?? null;
 }
 
+export async function deleteBoldPaymentsByIds(ids: number[]): Promise<BoldPaymentRow[]> {
+  const safeIds = Array.from(
+    new Set(ids.filter((id) => Number.isInteger(id) && id > 0))
+  ).slice(0, 300);
+  if (safeIds.length === 0) return [];
+  return db
+    .delete(boldPayments)
+    .where(inArray(boldPayments.id, safeIds))
+    .returning();
+}
+
+

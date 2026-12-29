@@ -47,33 +47,26 @@ service cloud.firestore {
       return resource.data;
     }
 
-    // Validation Blueprint: PaymentQuery (shared by /payments/{recordId}, /payment_queries/{cedula}, and /payment_queries/{cedula}/items/{recordId})
-    function isValidPaymentRecord(data) {
-      return data.keys().hasAll([
-          'cedula',
-          'reference',
-          'amount',
-          'concept',
-          'isPaid',
-          'hasDueDate',
-          'dueDate',
-          'updatedBy',
-          'createdAt',
-          'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'cedula',
-          'reference',
-          'amount',
-          'concept',
-          'isPaid',
-          'hasDueDate',
-          'dueDate',
-          'updatedBy',
-          'createdAt',
-          'updatedAt'
-        ])
-        && isValidCedula(data.cedula)
+    // Shared optional public/print fields for PaymentQuery & PaymentAdminRecord
+    function isValidPaymentPublicOptionalFields(data) {
+      return (!('documentType' in data) || (data.documentType is string && data.documentType in ['CC', 'TI', 'CE', 'NIT', 'PAS']))
+        && (!('holderName' in data) || (data.holderName is string && data.holderName.size() <= 140))
+        && (!('category' in data) || (data.category is string && data.category.size() <= 80))
+        && (!('billingPeriod' in data) || (data.billingPeriod is string && data.billingPeriod.size() <= 60))
+        && (!('discountCop' in data) || (data.discountCop is number && data.discountCop >= 0 && data.discountCop <= 100000000))
+        && (!('paymentMethodManual' in data) || (data.paymentMethodManual is string && data.paymentMethodManual.size() <= 60));
+    }
+
+    // Admin-only PII & internal notes fields (ONLY allowed in /payments/{recordId}, NEVER in /payment_queries)
+    function isValidPaymentAdminOptionalFields(data) {
+      return (!('holderEmail' in data) || (data.holderEmail is string && data.holderEmail.size() <= 160))
+        && (!('holderPhone' in data) || (data.holderPhone is string && data.holderPhone.size() <= 40))
+        && (!('city' in data) || (data.city is string && data.city.size() <= 80))
+        && (!('internalNotes' in data) || (data.internalNotes is string && data.internalNotes.size() <= 400));
+    }
+
+    function isValidPaymentBaseFields(data) {
+      return isValidCedula(data.cedula)
         && data.reference is string && data.reference.size() >= 1 && data.reference.size() <= 60
         && data.amount is string && data.amount.size() <= 40
         && data.concept is string && data.concept.size() <= 160
@@ -88,6 +81,83 @@ service cloud.firestore {
         && data.updatedBy == request.auth.uid
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: PaymentQuery (public exact-cedula lookup; zero admin PII)
+    function isValidPaymentRecord(data) {
+      return data.keys().hasAll([
+          'cedula',
+          'reference',
+          'amount',
+          'concept',
+          'isPaid',
+          'hasDueDate',
+          'dueDate',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'documentType',
+          'cedula',
+          'holderName',
+          'category',
+          'billingPeriod',
+          'discountCop',
+          'paymentMethodManual',
+          'reference',
+          'amount',
+          'concept',
+          'isPaid',
+          'hasDueDate',
+          'dueDate',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidPaymentBaseFields(data)
+        && isValidPaymentPublicOptionalFields(data);
+    }
+
+    // Validation Blueprint: PaymentAdminRecord (strictly admin-only /payments/{recordId})
+    function isValidPaymentAdminRecord(data) {
+      return data.keys().hasAll([
+          'cedula',
+          'reference',
+          'amount',
+          'concept',
+          'isPaid',
+          'hasDueDate',
+          'dueDate',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'documentType',
+          'cedula',
+          'holderName',
+          'holderEmail',
+          'holderPhone',
+          'city',
+          'category',
+          'billingPeriod',
+          'discountCop',
+          'paymentMethodManual',
+          'internalNotes',
+          'reference',
+          'amount',
+          'concept',
+          'isPaid',
+          'hasDueDate',
+          'dueDate',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidPaymentBaseFields(data)
+        && isValidPaymentPublicOptionalFields(data)
+        && isValidPaymentAdminOptionalFields(data);
     }
 
     function isValidPaymentQuery(data, cedulaId) {
@@ -294,8 +364,22 @@ service cloud.firestore {
           'taxLabel',
           'taxPercent',
           'taxFixedCop',
+          'secondaryTaxLabel',
+          'secondaryTaxPercent',
+          'secondaryTaxFixedCop',
+          'taxRegime',
+          'lateFeePercent',
+          'lateFeeFixedCop',
+          'roundingStepCop',
+          'boldFeeLabel',
           'boldPercent',
           'boldFixedCop',
+          'boldPassFeeToPayer',
+          'boldMinAmountCop',
+          'boldAllowedMethods',
+          'invoicePrefix',
+          'invoiceFooterNote',
+          'showBreakdownOnPdf',
           'applyToUnpaidOnly',
           'boldPublicApiKey',
           'updatedBy',
@@ -304,8 +388,22 @@ service cloud.firestore {
         && data.taxLabel is string && data.taxLabel.size() >= 1 && data.taxLabel.size() <= 40
         && data.taxPercent is number && data.taxPercent >= 0 && data.taxPercent <= 100
         && data.taxFixedCop is number && data.taxFixedCop >= 0 && data.taxFixedCop <= 100000000
+        && (!('secondaryTaxLabel' in data) || (data.secondaryTaxLabel is string && data.secondaryTaxLabel.size() <= 40))
+        && (!('secondaryTaxPercent' in data) || (data.secondaryTaxPercent is number && data.secondaryTaxPercent >= 0 && data.secondaryTaxPercent <= 100))
+        && (!('secondaryTaxFixedCop' in data) || (data.secondaryTaxFixedCop is number && data.secondaryTaxFixedCop >= 0 && data.secondaryTaxFixedCop <= 100000000))
+        && (!('taxRegime' in data) || (data.taxRegime is string && data.taxRegime.size() <= 120))
+        && (!('lateFeePercent' in data) || (data.lateFeePercent is number && data.lateFeePercent >= 0 && data.lateFeePercent <= 100))
+        && (!('lateFeeFixedCop' in data) || (data.lateFeeFixedCop is number && data.lateFeeFixedCop >= 0 && data.lateFeeFixedCop <= 100000000))
+        && (!('roundingStepCop' in data) || (data.roundingStepCop is number && data.roundingStepCop in [0, 50, 100, 500, 1000]))
+        && (!('boldFeeLabel' in data) || (data.boldFeeLabel is string && data.boldFeeLabel.size() <= 50))
         && data.boldPercent is number && data.boldPercent >= 0 && data.boldPercent <= 100
         && data.boldFixedCop is number && data.boldFixedCop >= 0 && data.boldFixedCop <= 100000000
+        && (!('boldPassFeeToPayer' in data) || data.boldPassFeeToPayer is bool)
+        && (!('boldMinAmountCop' in data) || (data.boldMinAmountCop is number && data.boldMinAmountCop >= 0 && data.boldMinAmountCop <= 100000000))
+        && (!('boldAllowedMethods' in data) || (data.boldAllowedMethods is string && data.boldAllowedMethods.size() <= 140))
+        && (!('invoicePrefix' in data) || (data.invoicePrefix is string && data.invoicePrefix.size() <= 20))
+        && (!('invoiceFooterNote' in data) || (data.invoiceFooterNote is string && data.invoiceFooterNote.size() <= 240))
+        && (!('showBreakdownOnPdf' in data) || data.showBreakdownOnPdf is bool)
         && data.applyToUnpaidOnly is bool && data.applyToUnpaidOnly == true
         && (
           !('boldPublicApiKey' in data) ||
@@ -413,6 +511,12 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
+          'documentType',
+          'holderName',
+          'category',
+          'billingPeriod',
+          'discountCop',
+          'paymentMethodManual',
           'reference',
           'amount',
           'concept',
@@ -436,18 +540,28 @@ service cloud.firestore {
 
       allow create: if isSignedIn()
         && isValidId(recordId)
-        && isValidPaymentRecord(incoming())
+        && isValidPaymentAdminRecord(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && isAdmin();
 
       allow update: if isSignedIn()
         && isValidId(recordId)
-        && isValidPaymentRecord(incoming())
+        && isValidPaymentAdminRecord(incoming())
         && incoming().cedula == existing().cedula
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
+          'documentType',
+          'holderName',
+          'holderEmail',
+          'holderPhone',
+          'city',
+          'category',
+          'billingPeriod',
+          'discountCop',
+          'paymentMethodManual',
+          'internalNotes',
           'reference',
           'amount',
           'concept',
@@ -488,6 +602,12 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
+          'documentType',
+          'holderName',
+          'category',
+          'billingPeriod',
+          'discountCop',
+          'paymentMethodManual',
           'reference',
           'amount',
           'concept',
@@ -670,8 +790,22 @@ service cloud.firestore {
           'taxLabel',
           'taxPercent',
           'taxFixedCop',
+          'secondaryTaxLabel',
+          'secondaryTaxPercent',
+          'secondaryTaxFixedCop',
+          'taxRegime',
+          'lateFeePercent',
+          'lateFeeFixedCop',
+          'roundingStepCop',
+          'boldFeeLabel',
           'boldPercent',
           'boldFixedCop',
+          'boldPassFeeToPayer',
+          'boldMinAmountCop',
+          'boldAllowedMethods',
+          'invoicePrefix',
+          'invoiceFooterNote',
+          'showBreakdownOnPdf',
           'applyToUnpaidOnly',
           'boldPublicApiKey',
           'updatedBy',

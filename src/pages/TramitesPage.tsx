@@ -37,6 +37,7 @@ import { withBase } from '../security/paths';
 import { getMediaData, getOrgData } from '../security/vault';
 import { sanitizeExternalUrl } from '../security/security';
 import {
+  formatDocumentTypeLabel,
   getBillingSettingsFromFirestore,
   getPublicPaymentsByCedulaFromFirestore,
   getPublicPazYSalvosByCedulaFromFirestore,
@@ -701,11 +702,17 @@ function PublicConsultaPagosPanel({
       paymentMethod?: string;
       transactionId?: string;
       confirmedAtFormatted?: string;
+      taxRegime?: string;
       subtotalDisplay?: string;
+      discountDisplay?: string;
       taxLabel?: string;
       taxDisplay?: string;
+      secondaryTaxLabel?: string;
+      secondaryTaxDisplay?: string;
+      lateFeeDisplay?: string;
       boldFeeLabel?: string;
       boldFeeDisplay?: string;
+      invoiceFooterNote?: string;
     }
   ) => {
     if (downloadingInvoiceId) return;
@@ -777,7 +784,8 @@ function PublicConsultaPagosPanel({
           activeInvoice.amount,
           webhookState.effectiveIsPaid,
           billingSettings,
-          webhookState.effectiveIsPaid ? webhookState.approvedMatch?.amountDisplay : undefined
+          webhookState.effectiveIsPaid ? webhookState.approvedMatch?.amountDisplay : undefined,
+          { discountCop: activeInvoice.discountCop, isOverdue: overdue }
         );
         const effectiveInvoice: PaymentRecord = {
           ...activeInvoice,
@@ -995,7 +1003,8 @@ function PublicConsultaPagosPanel({
                       billingSettings,
                       rowWebhook.effectiveIsPaid
                         ? rowWebhook.approvedMatch?.amountDisplay
-                        : undefined
+                        : undefined,
+                      { discountCop: item.discountCop, isOverdue: rowOverdue }
                     );
 
                     const statusDotClass = rowWebhook.effectiveIsPaid
@@ -1175,11 +1184,24 @@ function PublicConsultaPagosPanel({
               <div className="px-6 py-5 space-y-5">
                 {/* Concise 2-Item Holder & Due Date Row */}
                 <div className="grid grid-cols-2 gap-4 text-xs pb-4 border-b border-slate-200/80">
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-ink-muted">Titular</p>
-                    <p className="font-bold text-brand-dark tabular-nums mt-0.5">
-                      C.C. {activeDetails.invoice.cedula}
-                    </p>
+                    {activeDetails.invoice.holderName ? (
+                      <>
+                        <p className="font-bold text-brand-dark mt-0.5 truncate">
+                          {activeDetails.invoice.holderName}
+                        </p>
+                        <p className="text-[11px] font-medium text-ink-muted tabular-nums">
+                          {formatDocumentTypeLabel(activeDetails.invoice.documentType)}{' '}
+                          {activeDetails.invoice.cedula}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="font-bold text-brand-dark tabular-nums mt-0.5">
+                        {formatDocumentTypeLabel(activeDetails.invoice.documentType)}{' '}
+                        {activeDetails.invoice.cedula}
+                      </p>
+                    )}
                   </div>
                   <div className="text-right">
                     <p className="text-ink-muted">Fecha límite</p>
@@ -1200,6 +1222,13 @@ function PublicConsultaPagosPanel({
                         {activeDetails.invoice.concept ||
                           `Factura N.º ${activeDetails.invoice.reference}`}
                       </p>
+                      {(activeDetails.invoice.category || activeDetails.invoice.billingPeriod) && (
+                        <p className="text-[11px] text-ink-muted mt-1">
+                          {[activeDetails.invoice.category, activeDetails.invoice.billingPeriod]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </p>
+                      )}
                     </div>
                   </div>
 
@@ -1221,17 +1250,42 @@ function PublicConsultaPagosPanel({
                   {activeDetails.effectiveIsPaid ? (
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        const showBreakdown = billingSettings.showBreakdownOnPdf !== false;
+                        const bd = activeDetails.breakdown;
                         void handleDownloadInvoice(activeDetails.effectiveInvoice, true, {
-                          paymentMethod: activeDetails.approvedMatch?.paymentMethod,
+                          paymentMethod:
+                            activeDetails.approvedMatch?.paymentMethod ||
+                            activeDetails.invoice.paymentMethodManual ||
+                            undefined,
                           transactionId: activeDetails.approvedMatch?.paymentLinkId,
                           confirmedAtFormatted: formatReceiptDateTime(
                             activeDetails.approvedMatch?.transactionDate ||
                               activeDetails.invoice.updatedAt ||
                               activeDetails.invoice.createdAt
                           ),
-                        })
-                      }
+                          taxRegime: billingSettings.taxRegime || undefined,
+                          invoiceFooterNote: billingSettings.invoiceFooterNote || undefined,
+                          ...(showBreakdown && bd.hasChargesApplied
+                            ? {
+                                subtotalDisplay: bd.baseDisplay,
+                                discountDisplay:
+                                  bd.discountCop > 0 ? bd.discountDisplay : undefined,
+                                taxLabel: billingSettings.taxLabel || undefined,
+                                taxDisplay: bd.taxCop > 0 ? bd.taxDisplay : undefined,
+                                secondaryTaxLabel: billingSettings.secondaryTaxLabel || undefined,
+                                secondaryTaxDisplay:
+                                  bd.secondaryTaxCop > 0 ? bd.secondaryTaxDisplay : undefined,
+                                lateFeeDisplay: bd.lateFeeCop > 0 ? bd.lateFeeDisplay : undefined,
+                                boldFeeLabel: billingSettings.boldFeeLabel || undefined,
+                                boldFeeDisplay:
+                                  bd.boldFeeChargedToPayerCop > 0
+                                    ? bd.boldFeeChargedToPayerDisplay
+                                    : undefined,
+                              }
+                            : {}),
+                        });
+                      }}
                       disabled={activeDetails.isDownloading}
                       className="btn-success w-full min-h-[52px] px-7 py-3 text-sm sm:text-base"
                     >

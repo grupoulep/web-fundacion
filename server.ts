@@ -26,6 +26,7 @@ import {
 } from './src/db/tramites.ts';
 import {
   createBoldPaymentSession,
+  deleteBoldPaymentsByIds,
   findBoldPaymentByTransactionId,
   listAllBoldPayments,
   listApprovedBoldPaymentsByCedula,
@@ -270,6 +271,36 @@ async function verifyCredentials(username: string, password: string): Promise<bo
   const userOk = crypto.timingSafeEqual(userBuf, expectedUser);
   const passOk = crypto.timingSafeEqual(passBuf, expectedPass);
   return userOk && passOk;
+}
+
+async function verifyBoldDeletePassword(rawPassword: string): Promise<boolean> {
+  const password = rawPassword.trim();
+  if (!password) return false;
+
+  const dedicatedSecret = process.env.BOLD_DELETE_PASSWORD?.trim();
+  if (dedicatedSecret) {
+    return safeEqualStrings(password, dedicatedSecret);
+  }
+
+  const envAdminPass = process.env.ADMIN_PASSWORD?.trim();
+  if (envAdminPass) {
+    return safeEqualStrings(password, envAdminPass);
+  }
+
+  const stored = await getStoredAdminCredentials();
+  if (stored) {
+    const passBuf = scryptDigest(password, stored.salt);
+    const expectedPass = Buffer.from(stored.passwordHash, 'hex');
+    if (passBuf.length === expectedPass.length && crypto.timingSafeEqual(passBuf, expectedPass)) {
+      return true;
+    }
+  }
+
+  if (DEFAULT_ADMIN_PANEL_PASSWORD && safeEqualStrings(password, DEFAULT_ADMIN_PANEL_PASSWORD)) {
+    return true;
+  }
+
+  return false;
 }
 
 function createSessionToken(): string {
@@ -3780,6 +3811,116 @@ async function startServer() {
     }
   );
 
+  // ADMIN: Password-verified deletion of Bold payment ledger record(s)
+  app.post(
+    '/api/admin/bold-payments/delete',
+    requireAdmin,
+    async (req: AuthRequest, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      const rawPassword = typeof req.body?.password === 'string' ? req.body.password : '';
+      const rawIds: unknown[] = Array.isArray(req.body?.ids)
+        ? req.body.ids
+        : req.body?.id !== undefined
+          ? [req.body.id]
+          : [];
+
+      const safeIds = Array.from(
+        new Set(
+          rawIds
+            .map((v) => Number.parseInt(String(v), 10))
+            .filter((n) => Number.isInteger(n) && n > 0)
+        )
+      ).slice(0, 300);
+
+      if (safeIds.length === 0) {
+        res.status(400).json({ error: 'Selecciona al menos un registro válido de Pagos Bold.' });
+        return;
+      }
+
+      const passwordOk = await verifyBoldDeletePassword(rawPassword);
+      if (!passwordOk) {
+        res.status(403).json({ error: 'Contraseña incorrecta. No se eliminó ningún registro.' });
+        return;
+      }
+
+      try {
+        const deletedIdSet = new Set<number>();
+
+        if (isSqlConfigured) {
+          const deletedSql = await deleteBoldPaymentsByIds(safeIds);
+          for (const row of deletedSql) {
+            deletedIdSet.add(row.id);
+          }
+        }
+
+        const sb = getServerSupabaseConfig();
+        if (sb) {
+          const sbRes = await fetch(
+            `${sb.url}/rest/v1/bold_payments?id=in.(${safeIds.join(',')})`,
+            {
+              method: 'DELETE',
+              headers: {
+                apikey: sb.serviceKey,
+                Authorization: `Bearer ${sb.serviceKey}`,
+                Prefer: 'return=representation',
+              },
+              signal: AbortSignal.timeout(8000),
+            }
+          );
+          if (sbRes.ok) {
+            const rows = (await sbRes.json().catch(() => [])) as Record<string, unknown>[];
+            if (Array.isArray(rows)) {
+              for (const row of rows) {
+                const rid = Number(row.id);
+                if (Number.isInteger(rid) && rid > 0) {
+                  deletedIdSet.add(rid);
+                }
+              }
+            }
+          }
+        }
+
+        const fallbackItems = ensureFallbackLedgerLoaded();
+        const idLookup = new Set(safeIds);
+        let removedFromFallback = false;
+        for (let i = fallbackItems.length - 1; i >= 0; i -= 1) {
+          if (idLookup.has(fallbackItems[i].id)) {
+            deletedIdSet.add(fallbackItems[i].id);
+            fallbackItems.splice(i, 1);
+            removedFromFallback = true;
+          }
+        }
+        if (removedFromFallback) {
+          persistFallbackLedger();
+        }
+
+        if (deletedIdSet.size === 0) {
+          res.status(404).json({ error: 'No se encontró el registro de Pagos Bold para eliminar.' });
+          return;
+        }
+
+        const deletedIds = Array.from(deletedIdSet);
+        const actor = formatActorLabel(req);
+        await recordAuditLog({
+          action: 'ELIMINAR',
+          module: 'PAGOS',
+          targetKey: deletedIds.length === 1 ? `bold#${deletedIds[0]}` : `${deletedIds.length} bold`,
+          actor,
+          summary: `Eliminó ${deletedIds.length} registro(s) en Pagos Bold con verificación de contraseña`,
+          details: `IDs eliminados: ${deletedIds.slice(0, 20).join(', ')}${
+            deletedIds.length > 20 ? ` (+${deletedIds.length - 20} más)` : ''
+          }`,
+          ...extractAuditContext(req),
+        });
+
+        res.json({ ok: true, deletedIds });
+      } catch (error) {
+        console.error('Delete Bold payment failed:', error);
+        res.status(500).json({ error: 'No se pudo eliminar el registro de Pagos Bold.' });
+      }
+    }
+  );
+
   // Firebase Auth user verification & Cloud SQL user sync
   app.get('/api/auth/me', requireAuth, async (req: AuthRequest, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -4344,6 +4485,243 @@ async function startServer() {
       const message =
         error instanceof Error ? error.message : 'No se pudo eliminar el registro de pago.';
       res.status(500).json({ error: message });
+    }
+  });
+
+  // ADMIN: Fetch external public Google Drive / Google Sheets workbook securely (SSRF-hardened)
+  app.post('/api/admin/fetch-drive-file', requireAdmin, async (req: AuthRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+    if (!rawUrl || rawUrl.length > 1000) {
+      res.status(400).json({ error: 'Ingresa un enlace válido de Google Drive o Google Sheets.' });
+      return;
+    }
+
+    let parsedInput: URL;
+    try {
+      parsedInput = new URL(rawUrl);
+    } catch {
+      res.status(400).json({ error: 'El enlace ingresado no es una URL válida.' });
+      return;
+    }
+
+    if (parsedInput.protocol !== 'https:') {
+      res.status(400).json({ error: 'El enlace debe comenzar con https://.' });
+      return;
+    }
+
+    const inputHost = parsedInput.hostname.toLowerCase();
+    const DRIVE_ID_RE = /^[A-Za-z0-9_-]{10,120}$/;
+    const PUB_ID_RE = /^2PACX-[A-Za-z0-9_-]{10,140}$/;
+    const GID_RE = /^[0-9]{1,20}$/;
+
+    const rawGid =
+      parsedInput.searchParams.get('gid') ||
+      (/(?:^|[#&])gid=(\d{1,20})/.exec(parsedInput.hash)?.[1] ?? '');
+    const safeGid = GID_RE.test(rawGid) ? rawGid : '';
+
+    const candidateUrls: string[] = [];
+    let suggestedName = 'archivo_google_drive.xlsx';
+
+    if (inputHost === 'docs.google.com') {
+      const pubMatch = /^\/spreadsheets\/d\/e\/(2PACX-[A-Za-z0-9_-]{10,140})(?:\/|$)/.exec(
+        parsedInput.pathname
+      );
+      const sheetMatch = /^\/spreadsheets\/d\/([A-Za-z0-9_-]{10,120})(?:\/|$)/.exec(
+        parsedInput.pathname
+      );
+      if (pubMatch && PUB_ID_RE.test(pubMatch[1])) {
+        const pubId = pubMatch[1];
+        const gidPart = safeGid ? `&gid=${safeGid}&single=true` : '';
+        candidateUrls.push(
+          `https://docs.google.com/spreadsheets/d/e/${pubId}/pub?output=xlsx${gidPart}`,
+          `https://docs.google.com/spreadsheets/d/e/${pubId}/pub?output=csv${gidPart}`
+        );
+      } else if (sheetMatch && DRIVE_ID_RE.test(sheetMatch[1])) {
+        const fileId = sheetMatch[1];
+        const gidPart = safeGid ? `&gid=${safeGid}` : '';
+        candidateUrls.push(
+          `https://docs.google.com/spreadsheets/d/${fileId}/export?format=xlsx${gidPart}`,
+          `https://docs.google.com/spreadsheets/d/${fileId}/export?format=csv${gidPart}`
+        );
+      }
+    } else if (inputHost === 'drive.google.com' || inputHost === 'drive.usercontent.google.com') {
+      const pathMatch = /^\/file\/d\/([A-Za-z0-9_-]{10,120})(?:\/|$)/.exec(parsedInput.pathname);
+      const queryId = parsedInput.searchParams.get('id') || '';
+      const fileId = pathMatch?.[1] || queryId;
+      if (fileId && DRIVE_ID_RE.test(fileId)) {
+        candidateUrls.push(
+          `https://drive.usercontent.google.com/download?id=${fileId}&export=download&confirm=t`,
+          `https://drive.google.com/uc?export=download&id=${fileId}`,
+          `https://docs.google.com/spreadsheets/d/${fileId}/export?format=xlsx`
+        );
+      }
+    }
+
+    if (candidateUrls.length === 0) {
+      res.status(400).json({
+        error:
+          'Solo se admiten enlaces oficiales de Google Drive o Google Sheets (drive.google.com o docs.google.com/spreadsheets).',
+      });
+      return;
+    }
+
+    const isAllowedRedirectHost = (hostname: string): boolean => {
+      const h = hostname.toLowerCase();
+      if (h === 'accounts.google.com') return false;
+      return (
+        h === 'drive.google.com' ||
+        h === 'docs.google.com' ||
+        h === 'drive.usercontent.google.com' ||
+        h.endsWith('.googleusercontent.com') ||
+        h.endsWith('.docs.google.com') ||
+        h.endsWith('.drive.google.com')
+      );
+    };
+
+    const MAX_BYTES = 10 * 1024 * 1024; // 10 MB
+
+    const fetchWithVerifiedRedirects = async (
+      startUrl: string
+    ): Promise<{ buffer: Buffer; filename: string; isHtml: boolean; privateAccess: boolean }> => {
+      let currentUrl = startUrl;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 15_000);
+
+      try {
+        for (let hop = 0; hop < 5; hop += 1) {
+          const parsedHop = new URL(currentUrl);
+          if (parsedHop.protocol !== 'https:' || !isAllowedRedirectHost(parsedHop.hostname)) {
+            return {
+              buffer: Buffer.alloc(0),
+              filename: suggestedName,
+              isHtml: false,
+              privateAccess: parsedHop.hostname.toLowerCase() === 'accounts.google.com',
+            };
+          }
+
+          const upstream = await fetch(parsedHop.toString(), {
+            method: 'GET',
+            redirect: 'manual',
+            signal: controller.signal,
+            headers: {
+              'User-Agent': 'FundacionULEP-SpreadsheetImporter/1.0',
+            },
+          });
+
+          if (upstream.status >= 300 && upstream.status < 400) {
+            const location = upstream.headers.get('location');
+            if (!location) break;
+            const nextUrl = new URL(location, parsedHop);
+            if (nextUrl.hostname.toLowerCase() === 'accounts.google.com') {
+              return { buffer: Buffer.alloc(0), filename: suggestedName, isHtml: true, privateAccess: true };
+            }
+            currentUrl = nextUrl.toString();
+            continue;
+          }
+
+          if (!upstream.ok) {
+            return {
+              buffer: Buffer.alloc(0),
+              filename: suggestedName,
+              isHtml: false,
+              privateAccess: upstream.status === 401 || upstream.status === 403,
+            };
+          }
+
+          const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
+          const disposition = upstream.headers.get('content-disposition') || '';
+          const utf8Name = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
+          const plainName = /filename="?([^";]+)"?/i.exec(disposition)?.[1];
+          let resolvedName = suggestedName;
+          if (utf8Name) {
+            try {
+              resolvedName = decodeURIComponent(utf8Name);
+            } catch {
+              resolvedName = suggestedName;
+            }
+          } else if (plainName) {
+            resolvedName = plainName;
+          } else if (contentType.includes('text/csv')) {
+            resolvedName = 'archivo_google_drive.csv';
+          }
+          resolvedName = resolvedName.replace(/[^\w.\-() ]+/g, '_').slice(0, 120) || suggestedName;
+
+          const reader = upstream.body?.getReader();
+          const chunks: Buffer[] = [];
+          let total = 0;
+
+          if (reader) {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (value) {
+                total += value.byteLength;
+                if (total > MAX_BYTES) {
+                  await reader.cancel();
+                  throw new Error('FILE_TOO_LARGE');
+                }
+                chunks.push(Buffer.from(value));
+              }
+            }
+          } else {
+            const arr = await upstream.arrayBuffer();
+            if (arr.byteLength > MAX_BYTES) {
+              throw new Error('FILE_TOO_LARGE');
+            }
+            chunks.push(Buffer.from(arr));
+          }
+
+          const fullBuf = Buffer.concat(chunks);
+          const headText = fullBuf.subarray(0, Math.min(fullBuf.length, 512)).toString('utf8').trim().toLowerCase();
+          const looksHtml =
+            contentType.includes('text/html') ||
+            headText.startsWith('<!doctype html') ||
+            headText.startsWith('<html');
+
+          return {
+            buffer: fullBuf,
+            filename: resolvedName,
+            isHtml: looksHtml,
+            privateAccess: looksHtml && headText.includes('accounts.google.com'),
+          };
+        }
+      } finally {
+        clearTimeout(timeout);
+      }
+
+      return { buffer: Buffer.alloc(0), filename: suggestedName, isHtml: false, privateAccess: false };
+    };
+
+    try {
+      let sawPrivate = false;
+      for (const candidateUrl of candidateUrls) {
+        const result = await fetchWithVerifiedRedirects(candidateUrl);
+        if (result.privateAccess) {
+          sawPrivate = true;
+          continue;
+        }
+        if (result.buffer.length > 0 && !result.isHtml) {
+          res.setHeader('Content-Type', 'application/octet-stream');
+          res.setHeader('X-Drive-Filename', encodeURIComponent(result.filename));
+          res.send(result.buffer);
+          return;
+        }
+      }
+
+      res.status(sawPrivate ? 403 : 422).json({
+        error: sawPrivate
+          ? 'El archivo en Google Drive es privado. Compártelo como "Cualquier persona con el enlace" (Lector) e intenta nuevamente.'
+          : 'No se pudo descargar el archivo desde ese enlace de Google Drive. Verifica que el enlace sea público ("Cualquier persona con el enlace") y corresponda a un libro Excel, Google Sheets o CSV.',
+      });
+    } catch (error: unknown) {
+      if (error instanceof Error && error.message === 'FILE_TOO_LARGE') {
+        res.status(413).json({ error: 'El archivo de Google Drive supera el límite máximo de 10 MB.' });
+        return;
+      }
+      res.status(502).json({
+        error: 'No se pudo conectar con Google Drive en este momento. Intenta de nuevo.',
+      });
     }
   });
 

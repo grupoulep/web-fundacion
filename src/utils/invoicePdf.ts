@@ -1,5 +1,8 @@
 import { jsPDF } from 'jspdf';
-import type { PaymentRecord } from '../security/firestoreTramites';
+import {
+  formatDocumentTypeLabel,
+  type PaymentRecord,
+} from '../security/firestoreTramites';
 
 export interface InvoicePdfOptions {
   payment: PaymentRecord;
@@ -12,11 +15,17 @@ export interface InvoicePdfOptions {
   paymentMethod?: string;
   transactionId?: string;
   confirmedAtFormatted?: string;
+  taxRegime?: string;
   subtotalDisplay?: string;
+  discountDisplay?: string;
   taxLabel?: string;
   taxDisplay?: string;
+  secondaryTaxLabel?: string;
+  secondaryTaxDisplay?: string;
+  lateFeeDisplay?: string;
   boldFeeLabel?: string;
   boldFeeDisplay?: string;
+  invoiceFooterNote?: string;
 }
 
 const FONT_STACK = '"Montserrat", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
@@ -196,11 +205,17 @@ export async function downloadInvoicePdf(options: InvoicePdfOptions): Promise<vo
     paymentMethod,
     transactionId,
     confirmedAtFormatted,
+    taxRegime,
     subtotalDisplay,
+    discountDisplay,
     taxLabel,
     taxDisplay,
+    secondaryTaxLabel,
+    secondaryTaxDisplay,
+    lateFeeDisplay,
     boldFeeLabel,
     boldFeeDisplay,
+    invoiceFooterNote,
   } = options;
 
   if (document.fonts?.ready) {
@@ -285,9 +300,12 @@ export async function downloadInvoicePdf(options: InvoicePdfOptions): Promise<vo
   ctx.font = `800 32px ${FONT_STACK}`;
   ctx.fillText('FUNDACIÓN ULEP', issuerTextX, headerTop + 2);
 
+  const regimeText = (taxRegime || '').trim() || 'Entidad Sin Ánimo de Lucro';
+  const nitLine = `NIT ${nit} · ${regimeText}`;
+  const nitFontSize = fitFontSize(ctx, nitLine, '700', 20, 15, issuerMaxW);
   ctx.fillStyle = '#334155';
-  ctx.font = `700 20px ${FONT_STACK}`;
-  ctx.fillText(`NIT ${nit} · Entidad Sin Ánimo de Lucro`, issuerTextX, headerTop + 44);
+  ctx.font = `700 ${nitFontSize}px ${FONT_STACK}`;
+  ctx.fillText(nitLine, issuerTextX, headerTop + 44);
 
   ctx.fillStyle = '#64748B';
   ctx.font = `500 18px ${FONT_STACK}`;
@@ -363,10 +381,20 @@ export async function downloadInvoicePdf(options: InvoicePdfOptions): Promise<vo
   ctx.fillStyle = '#F8FAFC';
   ctx.fillRect(cardX, curY + 1, cardW, metaTotalH);
 
+  const docLabel = formatDocumentTypeLabel(payment.documentType);
+  const docValue = `${docLabel} ${payment.cedula}`;
+  const holderName = (payment.holderName || '').trim();
+  const resolvedPaymentMethod =
+    paymentMethod ||
+    (payment.paymentMethodManual || '').trim() ||
+    (payment.isPaid ? 'Pago verificado en línea' : 'Pasarela Bold');
+
   const colW = innerW / 3;
-  const metaCells = [
+  const metaCells: { label: string; value: string; subValue?: string }[][] = [
     [
-      { label: 'DOCUMENTO DEL TITULAR', value: `C.C. ${payment.cedula}` },
+      holderName
+        ? { label: 'TITULAR', value: holderName, subValue: docValue }
+        : { label: 'DOCUMENTO DEL TITULAR', value: docValue },
       { label: 'REFERENCIA DE PAGO', value: payment.reference },
       { label: 'FECHA LÍMITE DE PAGO', value: dueDateFormatted },
     ],
@@ -377,7 +405,7 @@ export async function downloadInvoicePdf(options: InvoicePdfOptions): Promise<vo
       },
       {
         label: 'MEDIO / CANAL DE PAGO',
-        value: paymentMethod || (payment.isPaid ? 'Pago verificado en línea' : 'Pasarela Bold'),
+        value: resolvedPaymentMethod,
       },
       {
         label: 'N.º DE ORDEN / REGISTRO',
@@ -413,12 +441,24 @@ export async function downloadInvoicePdf(options: InvoicePdfOptions): Promise<vo
 
       ctx.fillStyle = '#64748B';
       ctx.font = `700 16px ${FONT_STACK}`;
-      ctx.fillText(cell.label, cellX, rowTop + 22);
+      ctx.fillText(cell.label, cellX, rowTop + (cell.subValue ? 16 : 22));
 
-      const valSize = fitFontSize(ctx, cell.value, '800', 25, 17, cellMaxW);
-      ctx.fillStyle = '#172554';
-      ctx.font = `800 ${valSize}px ${FONT_STACK}`;
-      ctx.fillText(cell.value, cellX, rowTop + 52);
+      if (cell.subValue) {
+        const valSize = fitFontSize(ctx, cell.value, '800', 22, 15, cellMaxW);
+        ctx.fillStyle = '#172554';
+        ctx.font = `800 ${valSize}px ${FONT_STACK}`;
+        ctx.fillText(cell.value, cellX, rowTop + 42);
+
+        const subSize = fitFontSize(ctx, cell.subValue, '700', 17, 14, cellMaxW);
+        ctx.fillStyle = '#475569';
+        ctx.font = `700 ${subSize}px ${FONT_STACK}`;
+        ctx.fillText(cell.subValue, cellX, rowTop + 74);
+      } else {
+        const valSize = fitFontSize(ctx, cell.value, '800', 25, 17, cellMaxW);
+        ctx.fillStyle = '#172554';
+        ctx.font = `800 ${valSize}px ${FONT_STACK}`;
+        ctx.fillText(cell.value, cellX, rowTop + 52);
+      }
     });
   });
 
@@ -460,7 +500,10 @@ export async function downloadInvoicePdf(options: InvoicePdfOptions): Promise<vo
   // Primary concept row
   const conceptText = payment.concept?.trim() || 'Pago institucional Fundación ULEP';
   const amountDisplay = payment.amount?.trim() || '—';
-  const hasBreakdown = Boolean(subtotalDisplay && (taxDisplay || boldFeeDisplay));
+  const hasBreakdown = Boolean(
+    subtotalDisplay &&
+      (discountDisplay || taxDisplay || secondaryTaxDisplay || lateFeeDisplay || boldFeeDisplay)
+  );
   const primaryRowValue = hasBreakdown && subtotalDisplay ? subtotalDisplay : amountDisplay;
 
   ctx.textAlign = 'left';
@@ -477,13 +520,18 @@ export async function downloadInvoicePdf(options: InvoicePdfOptions): Promise<vo
   });
 
   const subLineY = curY + conceptLines.length * 38 + 8;
+  const conceptSubText = [
+    payment.category?.trim(),
+    payment.billingPeriod?.trim(),
+    `Ref. ${payment.reference}`,
+    docValue,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const subFontSize = fitFontSize(ctx, conceptSubText, '500', 19, 14, innerW * 0.62);
   ctx.fillStyle = '#64748B';
-  ctx.font = `500 19px ${FONT_STACK}`;
-  ctx.fillText(
-    `Referencia: ${payment.reference} · Titular C.C. ${payment.cedula}`,
-    innerLeft + 128,
-    subLineY
-  );
+  ctx.font = `500 ${subFontSize}px ${FONT_STACK}`;
+  ctx.fillText(conceptSubText, innerLeft + 128, subLineY);
 
   const primaryValSize = fitFontSize(ctx, primaryRowValue, '800', 28, 20, innerW * 0.25);
   ctx.textAlign = 'right';
@@ -491,16 +539,38 @@ export async function downloadInvoicePdf(options: InvoicePdfOptions): Promise<vo
   ctx.font = `800 ${primaryValSize}px ${FONT_STACK}`;
   ctx.fillText(primaryRowValue, innerRight - 24, curY + 2);
 
-  curY = subLineY + 46;
+  curY = subLineY + 44;
 
-  // Optional itemized breakdown rows (tax & Bold fee)
+  // Optional itemized breakdown rows (discount, primary/secondary tax, late fee & Bold fee)
   let itemNum = 2;
-  const extraItems: { code: string; label: string; value: string }[] = [];
+  const extraItems: { code: string; label: string; value: string; isCredit?: boolean }[] = [];
+  if (discountDisplay) {
+    extraItems.push({
+      code: String(itemNum++).padStart(2, '0'),
+      label: 'Descuento / Beca aplicada',
+      value: `-${discountDisplay}`,
+      isCredit: true,
+    });
+  }
   if (taxDisplay) {
     extraItems.push({
       code: String(itemNum++).padStart(2, '0'),
       label: taxLabel || 'Impuesto aplicable',
       value: taxDisplay,
+    });
+  }
+  if (secondaryTaxDisplay) {
+    extraItems.push({
+      code: String(itemNum++).padStart(2, '0'),
+      label: secondaryTaxLabel || 'Cargo adicional',
+      value: secondaryTaxDisplay,
+    });
+  }
+  if (lateFeeDisplay) {
+    extraItems.push({
+      code: String(itemNum++).padStart(2, '0'),
+      label: 'Recargo por mora',
+      value: lateFeeDisplay,
     });
   }
   if (boldFeeDisplay) {
@@ -511,6 +581,10 @@ export async function downloadInvoicePdf(options: InvoicePdfOptions): Promise<vo
     });
   }
 
+  const compactRows = extraItems.length >= 3;
+  const rowPadTop = compactRows ? 16 : 22;
+  const rowStep = compactRows ? 38 : 46;
+
   for (const extra of extraItems) {
     ctx.strokeStyle = '#E2E8F0';
     ctx.lineWidth = 1.5;
@@ -519,26 +593,26 @@ export async function downloadInvoicePdf(options: InvoicePdfOptions): Promise<vo
     ctx.lineTo(innerRight, curY);
     ctx.stroke();
 
-    curY += 22;
+    curY += rowPadTop;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.fillStyle = '#64748B';
     ctx.font = `700 20px ${FONT_STACK}`;
     ctx.fillText(extra.code, innerLeft + 24, curY);
 
-    ctx.fillStyle = '#334155';
+    ctx.fillStyle = extra.isCredit ? '#047857' : '#334155';
     ctx.font = `600 22px ${FONT_STACK}`;
     ctx.fillText(extra.label, innerLeft + 128, curY);
 
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#172554';
+    ctx.fillStyle = extra.isCredit ? '#047857' : '#172554';
     ctx.font = `700 23px ${FONT_STACK}`;
     ctx.fillText(extra.value, innerRight - 24, curY);
-    curY += 46;
+    curY += rowStep;
   }
 
   // Dashed divider below line items
-  curY += 12;
+  curY += compactRows ? 8 : 12;
   ctx.strokeStyle = '#CBD5E1';
   ctx.lineWidth = 2;
   ctx.setLineDash([10, 10]);
@@ -549,7 +623,7 @@ export async function downloadInvoicePdf(options: InvoicePdfOptions): Promise<vo
   ctx.setLineDash([]);
 
   // --- 4. TOTAL SUMMARY & VERIFICATION CODE BLOCK ---
-  curY += 42;
+  curY += compactRows ? 28 : 42;
   const totalBoxW = 540;
   const totalBoxH = 162;
   const totalBoxX = innerRight - totalBoxW;
@@ -633,13 +707,15 @@ export async function downloadInvoicePdf(options: InvoicePdfOptions): Promise<vo
   ctx.fillText('CONSTANCIA DE VALIDACIÓN', innerLeft + 32, certBoxY + 26);
 
   ctx.fillStyle = '#475569';
-  ctx.font = `500 18px ${FONT_STACK}`;
-  const certNote = payment.isPaid
+  ctx.font = `500 17px ${FONT_STACK}`;
+  const baseCertNote = payment.isPaid
     ? 'Este documento certifica que el pago correspondiente a la referencia indicada fue registrado exitosamente en el sistema administrativo de la Fundación ULEP y es válido como soporte oficial.'
     : 'Este documento corresponde a la liquidación vigente emitida por la Fundación ULEP. Una vez confirmado el recaudo en línea, podrá descargar su certificado definitivo de pago.';
-  const certLines = wrapTextLines(ctx, certNote, innerW * 0.56, 4);
+  const cleanFooterNote = (invoiceFooterNote || '').trim();
+  const certNote = cleanFooterNote ? `${baseCertNote} ${cleanFooterNote}` : baseCertNote;
+  const certLines = wrapTextLines(ctx, certNote, innerW * 0.56, 5);
   certLines.forEach((line, i) => {
-    ctx.fillText(line, innerLeft + 32, certBoxY + 60 + i * 26);
+    ctx.fillText(line, innerLeft + 32, certBoxY + 56 + i * 24);
   });
 
   // Right side: Official signature line

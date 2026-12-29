@@ -5,12 +5,41 @@
       "description": "Registro de consulta de pago asociado a un número de cédula, administrado desde el panel interno y consultable por cédula exacta.",
       "type": "object",
       "properties": {
+        "documentType": {
+          "type": "string",
+          "description": "Tipo de documento del titular (CC, TI, CE, NIT, PAS).",
+          "enum": ["CC", "TI", "CE", "NIT", "PAS"]
+        },
         "cedula": {
           "type": "string",
-          "description": "Número de cédula del titular (solo dígitos).",
+          "description": "Número de documento del titular (solo dígitos).",
           "minLength": 5,
           "maxLength": 15,
           "pattern": "^[0-9]{5,15}$"
+        },
+        "holderName": {
+          "type": "string",
+          "description": "Nombre completo o razón social del titular impreso en la factura.",
+          "maxLength": 140
+        },
+        "category": {
+          "type": "string",
+          "description": "Categoría o programa institucional del cobro (ej. Matrícula, Mensualidad, Certificado).",
+          "maxLength": 80
+        },
+        "billingPeriod": {
+          "type": "string",
+          "description": "Período o número de cuota correspondiente al pago.",
+          "maxLength": 60
+        },
+        "discountCop": {
+          "type": "number",
+          "description": "Descuento o beca aplicada en pesos COP (0 a 100000000)."
+        },
+        "paymentMethodManual": {
+          "type": "string",
+          "description": "Medio o canal de pago registrado (ej. Pasarela Bold, Transferencia, Efectivo).",
+          "maxLength": 60
         },
         "reference": {
           "type": "string",
@@ -57,6 +86,111 @@
           "type": "string",
           "format": "date-time",
           "description": "Marca de tiempo de última actualización generada por el servidor."
+        }
+      },
+      "required": [
+        "cedula",
+        "reference",
+        "amount",
+        "concept",
+        "isPaid",
+        "hasDueDate",
+        "dueDate",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PaymentAdminRecord": {
+      "title": "PaymentAdminRecord",
+      "description": "Registro maestro administrativo de pago en /payments/{recordId} que incluye datos de contacto y observaciones internas exclusivamente visibles en el panel admin.",
+      "type": "object",
+      "properties": {
+        "documentType": {
+          "type": "string",
+          "enum": ["CC", "TI", "CE", "NIT", "PAS"]
+        },
+        "cedula": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 15,
+          "pattern": "^[0-9]{5,15}$"
+        },
+        "holderName": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "holderEmail": {
+          "type": "string",
+          "description": "Correo electrónico del titular (solo panel admin; nunca público ni impreso).",
+          "maxLength": 160
+        },
+        "holderPhone": {
+          "type": "string",
+          "description": "Teléfono o WhatsApp del titular (solo panel admin; nunca público ni impreso).",
+          "maxLength": 40
+        },
+        "city": {
+          "type": "string",
+          "description": "Ciudad o municipio del titular (solo panel admin).",
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "billingPeriod": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "discountCop": {
+          "type": "number"
+        },
+        "paymentMethodManual": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "internalNotes": {
+          "type": "string",
+          "description": "Observaciones internas administrativas (nunca públicas ni impresas en PDF).",
+          "maxLength": 400
+        },
+        "reference": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "amount": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "concept": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "isPaid": {
+          "type": "boolean"
+        },
+        "hasDueDate": {
+          "type": "boolean"
+        },
+        "dueDate": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2})?$"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
         }
       },
       "required": [
@@ -448,17 +582,52 @@
       "properties": {
         "taxLabel": {
           "type": "string",
-          "description": "Nombre visible del impuesto aplicado a las facturas no pagadas (ej. IVA, Impuesto).",
+          "description": "Nombre visible del impuesto principal aplicado a las facturas no pagadas (ej. IVA, Impuesto).",
           "minLength": 1,
           "maxLength": 40
         },
         "taxPercent": {
           "type": "number",
-          "description": "Porcentaje de impuesto aplicado sobre el valor base (0 a 100)."
+          "description": "Porcentaje de impuesto principal aplicado sobre el valor base (0 a 100)."
         },
         "taxFixedCop": {
           "type": "number",
-          "description": "Valor fijo adicional de impuesto en pesos COP (0 a 100000000)."
+          "description": "Valor fijo adicional del impuesto principal en pesos COP (0 a 100000000)."
+        },
+        "secondaryTaxLabel": {
+          "type": "string",
+          "description": "Nombre opcional de un segundo impuesto o cargo institucional (ej. Estampilla, Seguro).",
+          "maxLength": 40
+        },
+        "secondaryTaxPercent": {
+          "type": "number",
+          "description": "Porcentaje del segundo impuesto o cargo (0 a 100)."
+        },
+        "secondaryTaxFixedCop": {
+          "type": "number",
+          "description": "Valor fijo del segundo impuesto o cargo en pesos COP (0 a 100000000)."
+        },
+        "taxRegime": {
+          "type": "string",
+          "description": "Leyenda de régimen tributario impresa junto al NIT en el encabezado del PDF.",
+          "maxLength": 120
+        },
+        "lateFeePercent": {
+          "type": "number",
+          "description": "Porcentaje de recargo por mora aplicado automáticamente a facturas vencidas no pagadas (0 a 100)."
+        },
+        "lateFeeFixedCop": {
+          "type": "number",
+          "description": "Valor fijo de recargo por mora en pesos COP para facturas vencidas no pagadas (0 a 100000000)."
+        },
+        "roundingStepCop": {
+          "type": "number",
+          "description": "Paso de redondeo hacia arriba del total en COP (0, 50, 100, 500 o 1000)."
+        },
+        "boldFeeLabel": {
+          "type": "string",
+          "description": "Etiqueta visible del cobro de pasarela Bold en la liquidación.",
+          "maxLength": 50
         },
         "boldPercent": {
           "type": "number",
@@ -467,6 +636,33 @@
         "boldFixedCop": {
           "type": "number",
           "description": "Tarifa fija de Bold por registro en pesos COP (0 a 100000000)."
+        },
+        "boldPassFeeToPayer": {
+          "type": "boolean",
+          "description": "Si es true suma la comisión Bold al total de la factura; si es false la asume internamente la Fundación."
+        },
+        "boldMinAmountCop": {
+          "type": "number",
+          "description": "Monto mínimo de referencia en COP para pagos por Bold (0 a 100000000)."
+        },
+        "boldAllowedMethods": {
+          "type": "string",
+          "description": "Resumen de medios de pago habilitados en Bold (solo referencia administrativa).",
+          "maxLength": 140
+        },
+        "invoicePrefix": {
+          "type": "string",
+          "description": "Prefijo sugerido al autogenerar referencias de factura desde el panel admin.",
+          "maxLength": 20
+        },
+        "invoiceFooterNote": {
+          "type": "string",
+          "description": "Nota institucional opcional impresa en el bloque de validación del PDF.",
+          "maxLength": 240
+        },
+        "showBreakdownOnPdf": {
+          "type": "boolean",
+          "description": "Si es true desglosa descuentos, impuestos y Bold en la factura PDF impresa."
         },
         "applyToUnpaidOnly": {
           "type": "boolean",
@@ -622,8 +818,8 @@
       "description": "Registros heredados de consulta de pago indexados por número de cédula exacto (compatibilidad con registros previos)."
     },
     "/payments/{recordId}": {
-      "schema": { "$ref": "#/entities/PaymentQuery" },
-      "description": "Catálogo maestro administrativo de facturas y pagos (permite múltiples facturas por cédula; acceso exclusivo para administradores)."
+      "schema": { "$ref": "#/entities/PaymentAdminRecord" },
+      "description": "Catálogo maestro administrativo de facturas y pagos con contacto y notas internas (acceso exclusivo para administradores)."
     },
     "/payment_queries/{cedula}/items/{recordId}": {
       "schema": { "$ref": "#/entities/PaymentQuery" },
