@@ -453,6 +453,8 @@ $$;
 grant execute on function public.lookup_bold_status_by_cedula(text) to anon, authenticated;
 
 grant select, insert, update on public.bold_payments to authenticated;
+grant all on table public.bold_payments to service_role;
+grant usage, select on all sequences in schema public to service_role;
 alter table public.bold_payments enable row level security;
 
 drop policy if exists "admin_all_bold_payments" on public.bold_payments;

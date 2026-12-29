@@ -6,7 +6,16 @@
 // Webhook URL to configure in Bold Dashboard:
 //   https://<TU-PROJECT-REF>.supabase.co/functions/v1/bold-webhook
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient } from 'npm:@supabase/supabase-js@2';
+
+function normalizeSecret(raw: string | undefined): string {
+  if (!raw) return '';
+  let val = raw.trim();
+  if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+    val = val.slice(1, -1).trim();
+  }
+  return val.replace(/^(?:Authorization\s*:\s*)?(?:x-api-key|bearer)\s+/i, '').trim();
+}
 
 function toBase64(bytes: Uint8Array): string {
   let binary = '';
@@ -140,13 +149,16 @@ Deno.serve(async (req: Request) => {
   const secretCandidates = Array.from(
     new Set(
       [
-        (Deno.env.get('BOLD_WEBHOOK_SECRET') ?? '').trim(),
-        (Deno.env.get('BOLD_SECRET_KEY') ?? '').trim(),
-        (Deno.env.get('BOLD_API_KEY') ?? '').trim(),
+        normalizeSecret(Deno.env.get('BOLD_WEBHOOK_SECRET')),
+        normalizeSecret(Deno.env.get('BOLD_SECRET_KEY') ?? Deno.env.get('BOLD_INTEGRITY_KEY')),
+        normalizeSecret(Deno.env.get('BOLD_API_KEY') ?? Deno.env.get('BOLD_IDENTITY_KEY')),
       ].filter((s) => Boolean(s) && !/^https?:\/\//i.test(s))
     )
   );
-  const sandboxMode = (Deno.env.get('BOLD_SANDBOX_MODE') ?? '').trim().toLowerCase() === 'true';
+  const sandboxMode =
+    (Deno.env.get('BOLD_SANDBOX_MODE') ?? Deno.env.get('BOLD_SANDBOX') ?? '')
+      .trim()
+      .toLowerCase() === 'true';
 
   if (!supabaseUrl || !serviceRoleKey) {
     return new Response(JSON.stringify({ error: 'Supabase service credentials missing.' }), {
@@ -271,7 +283,13 @@ Deno.serve(async (req: Request) => {
   );
   const metadataReference = (candidateRefs[0] || boldSubject).slice(0, 120);
 
-  const supabase = createClient(supabaseUrl, serviceRoleKey);
+  const supabase = createClient(supabaseUrl, serviceRoleKey, {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+      detectSessionInUrl: false,
+    },
+  });
 
   // Idempotency check (self-heal if already stored as APPROVED but invoice wasn't synced yet)
   let existingDuplicateId: number | null = null;
@@ -514,11 +532,22 @@ Deno.serve(async (req: Request) => {
   }
 
   if (dbErr) {
-    console.error('Supabase bold_payments save failed:', dbErr);
-    return new Response(JSON.stringify({ error: 'Database error storing webhook.' }), {
-      status: 500,
-      headers: { 'Content-Type': 'application/json' },
+    const errObj = dbErr as { code?: string; message?: string; details?: string };
+    console.error('Supabase bold_payments save failed:', {
+      code: errObj?.code,
+      message: errObj?.message,
+      details: errObj?.details,
     });
+    return new Response(
+      JSON.stringify({
+        error: 'Database error storing webhook.',
+        dbErrorCode: errObj?.code || '',
+      }),
+      {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      }
+    );
   }
 
   return new Response(

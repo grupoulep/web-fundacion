@@ -6,7 +6,17 @@
 // Works seamlessly for static GitHub Pages deployments (https://fundacionulep.fun)
 // as well as full-stack deployments, keeping BOLD_SECRET_KEY strictly server-side.
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient } from 'npm:@supabase/supabase-js@2';
+
+function createServiceSupabaseClient(supabaseUrl: string, serviceRoleKey: string) {
+  return createClient(supabaseUrl, serviceRoleKey, {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+      detectSessionInUrl: false,
+    },
+  });
+}
 
 const CEDULA_REGEX = /^[0-9]{5,15}$/;
 const INVOICE_ID_REGEX = /^[A-Za-z0-9._:-]{1,120}$/;
@@ -639,7 +649,7 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const supabase = createClient(supabaseUrl, serviceRoleKey);
+    const supabase = createServiceSupabaseClient(supabaseUrl, serviceRoleKey);
 
     if (body.mode === 'admin_list_bold') {
       const { data: rows, error: listErr } = await supabase
@@ -649,8 +659,18 @@ Deno.serve(async (req: Request) => {
         .limit(300);
 
       if (listErr) {
+        console.error('[bold-checkout-config] admin_list_bold query error:', {
+          code: listErr.code,
+          message: listErr.message,
+          details: listErr.details,
+          hint: listErr.hint,
+        });
         return new Response(
-          JSON.stringify({ error: 'No se pudieron consultar los pagos Bold desde Supabase.' }),
+          JSON.stringify({
+            error: 'No se pudieron consultar los pagos Bold desde Supabase.',
+            dbErrorCode: listErr.code || '',
+            dbErrorMessage: listErr.message || '',
+          }),
           { status: 500, headers }
         );
       }
@@ -749,7 +769,10 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const supabase = supabaseUrl && serviceRoleKey ? createClient(supabaseUrl, serviceRoleKey) : null;
+    const supabase =
+      supabaseUrl && serviceRoleKey
+        ? createServiceSupabaseClient(supabaseUrl, serviceRoleKey)
+        : null;
     let existingRow: Record<string, unknown> | null = null;
     if (supabase) {
       const { data: rows } = await supabase
@@ -976,10 +999,11 @@ Deno.serve(async (req: Request) => {
         : 'Donación voluntaria La Fundación ULEP'
     ).slice(0, 100);
 
+    let sessionPersisted = false;
     if (supabaseUrl && serviceRoleKey) {
       try {
-        const supabase = createClient(supabaseUrl, serviceRoleKey);
-        await supabase.from('bold_payments').insert({
+        const supabase = createServiceSupabaseClient(supabaseUrl, serviceRoleKey);
+        const { error: insertErr } = await supabase.from('bold_payments').insert({
           payment_link_id: orderId,
           checkout_url: 'https://checkout.bold.co/library/boldPaymentButton.js',
           invoice_id: 'DONACION',
@@ -993,8 +1017,16 @@ Deno.serve(async (req: Request) => {
           event_type: 'SESSION_CREATED',
           firestore_synced: false,
         });
-      } catch {
-        // Non-blocking audit log
+        if (insertErr) {
+          console.error('[bold-checkout-config] donation insert error:', {
+            code: insertErr.code,
+            message: insertErr.message,
+          });
+        } else {
+          sessionPersisted = true;
+        }
+      } catch (err) {
+        console.error('[bold-checkout-config] donation insert exception:', err);
       }
     }
 
@@ -1009,6 +1041,7 @@ Deno.serve(async (req: Request) => {
         redirectionUrl,
         originUrl,
         amountCop,
+        sessionPersisted,
       }),
       { status: 201, headers }
     );
@@ -1067,10 +1100,11 @@ Deno.serve(async (req: Request) => {
     rawConcept ? `Factura ${reference} - ${rawConcept}` : `Factura ${reference} - La Fundación ULEP`
   ).slice(0, 100);
 
+  let sessionPersisted = false;
   if (supabaseUrl && serviceRoleKey) {
     try {
-      const supabase = createClient(supabaseUrl, serviceRoleKey);
-      await supabase.from('bold_payments').insert({
+      const supabase = createServiceSupabaseClient(supabaseUrl, serviceRoleKey);
+      const { error: insertErr } = await supabase.from('bold_payments').insert({
         payment_link_id: orderId,
         checkout_url: 'https://checkout.bold.co/library/boldPaymentButton.js',
         invoice_id: invoiceId,
@@ -1084,8 +1118,16 @@ Deno.serve(async (req: Request) => {
         event_type: 'SESSION_CREATED',
         firestore_synced: false,
       });
-    } catch {
-      // Non-blocking audit log
+      if (insertErr) {
+        console.error('[bold-checkout-config] invoice insert error:', {
+          code: insertErr.code,
+          message: insertErr.message,
+        });
+      } else {
+        sessionPersisted = true;
+      }
+    } catch (err) {
+      console.error('[bold-checkout-config] invoice insert exception:', err);
     }
   }
 
@@ -1100,6 +1142,7 @@ Deno.serve(async (req: Request) => {
       redirectionUrl,
       originUrl,
       amountCop,
+      sessionPersisted,
     }),
     { status: 201, headers }
   );
