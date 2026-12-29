@@ -3,6 +3,7 @@ import { Loader2 } from 'lucide-react';
 import type { PaymentRecord } from '../security/firestoreTramites';
 import { formatCopAmount, parseCopAmount } from '../utils/billingCalc';
 import {
+  API_BASE_URL,
   resolveApiUrl,
   resolveSupabaseEdgeFunction,
   shouldUseSameOriginApi,
@@ -294,6 +295,16 @@ export default function BoldPayButton({
       ]);
 
       if (!configResult || !configResult.isJson) {
+        if (
+          !shouldUseSameOriginApi() &&
+          !API_BASE_URL &&
+          !resolveSupabaseEdgeFunction('bold-checkout-config')
+        ) {
+          onError(
+            'Este despliegue estático no recibió VITE_SUPABASE_URL ni VITE_SUPABASE_ANON_KEY en el build de GitHub Actions. Guárdalas en GitHub → Settings → Secrets → Actions (Repository secrets) y vuelve a desplegar.'
+          );
+          return;
+        }
         onError('No se pudo conectar con el servidor de pagos Bold. Intenta nuevamente.');
         return;
       }
