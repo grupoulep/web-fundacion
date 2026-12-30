@@ -2488,6 +2488,7 @@ async function startServer() {
       redirectionUrl,
       originUrl,
       amountCop,
+      emailNotified: isResendConfigured(),
     });
   });
 
@@ -2829,6 +2830,7 @@ async function startServer() {
       redirectionUrl,
       originUrl,
       amountCop,
+      emailNotified: isResendConfigured(),
     });
   });
 

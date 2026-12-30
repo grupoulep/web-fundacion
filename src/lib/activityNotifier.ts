@@ -1,4 +1,9 @@
-import { resolveApiUrl } from './apiUrl';
+import {
+  API_BASE_URL,
+  resolveApiUrl,
+  resolveSupabaseEdgeFunction,
+  shouldUseSameOriginApi,
+} from './apiUrl';
 
 export type ClientActivityEventType =
   | 'pago'
@@ -25,8 +30,49 @@ export interface ClientActivityPayload {
   replyTo?: string;
 }
 
+async function postToExpressApi(body: string): Promise<boolean> {
+  try {
+    const res = await fetch(resolveApiUrl('/api/notifications/activity'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body,
+      keepalive: true,
+    });
+    if (!res.ok) return false;
+    const ct = res.headers.get('content-type') || '';
+    if (!ct.toLowerCase().includes('application/json')) return false;
+    const json = (await res.json().catch(() => null)) as { sent?: boolean; ok?: boolean } | null;
+    return Boolean(json?.sent || json?.ok);
+  } catch {
+    return false;
+  }
+}
+
+async function postToSupabaseEdge(body: string): Promise<boolean> {
+  const edgeFn = resolveSupabaseEdgeFunction('resend-notify');
+  if (!edgeFn) return false;
+  try {
+    const res = await fetch(edgeFn.url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: edgeFn.anonKey,
+        Authorization: `Bearer ${edgeFn.anonKey}`,
+      },
+      body,
+      keepalive: true,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Dispatches a non-blocking site activity summary to the backend Resend mailer.
+ * Dispatches a non-blocking site activity summary to Resend via Express API or
+ * Supabase Edge Function (`resend-notify`) depending on deployment environment.
  * Never throws or blocks user interactions if offline or email delivery is unconfigured.
  */
 export function notifySiteActivity(payload: ClientActivityPayload): void {
@@ -51,18 +97,21 @@ export function notifySiteActivity(payload: ClientActivityPayload): void {
     replyTo: payload.replyTo?.trim().slice(0, 160) || undefined,
   });
 
-  try {
-    void fetch(resolveApiUrl('/api/notifications/activity'), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body,
-      keepalive: true,
-    }).catch(() => {
-      // Ignore network errors so user flows are never disrupted
-    });
-  } catch {
-    // Ignore unexpected browser errors
-  }
+  void (async () => {
+    const preferEdge = !shouldUseSameOriginApi() && Boolean(resolveSupabaseEdgeFunction('resend-notify'));
+    if (preferEdge) {
+      const sentViaEdge = await postToSupabaseEdge(body);
+      if (!sentViaEdge && API_BASE_URL) {
+        await postToExpressApi(body);
+      }
+      return;
+    }
+
+    const sentViaExpress = await postToExpressApi(body);
+    if (!sentViaExpress) {
+      await postToSupabaseEdge(body);
+    }
+  })().catch(() => {
+    // Ignore unexpected errors so user flows are never disrupted
+  });
 }

@@ -7,6 +7,7 @@
 //   https://<TU-PROJECT-REF>.supabase.co/functions/v1/bold-webhook
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { sendResendActivityEmail } from '../_shared/resend.ts';
 
 function normalizeSecret(raw: string | undefined): string {
   if (!raw) return '';
@@ -548,6 +549,62 @@ Deno.serve(async (req: Request) => {
         headers: { 'Content-Type': 'application/json' },
       }
     );
+  }
+
+  if (existingDuplicateId === null) {
+    const isDonation =
+      matchedCedula === 'DONACION' ||
+      matchedInvoiceId === 'DONACION' ||
+      /^DON/i.test(matchedRef) ||
+      candidateRefs.some((c) => /^DON-ULEP-/i.test(c));
+    const statusLabel =
+      effectiveStatus === 'APPROVED'
+        ? 'Aprobado'
+        : effectiveStatus === 'REJECTED'
+        ? 'Rechazado'
+        : effectiveStatus === 'VOIDED'
+        ? 'Anulado'
+        : effectiveStatus;
+    const amountText =
+      amountCop > 0 ? `$${amountCop.toLocaleString('es-CO')} ${currency}` : 'No informado';
+
+    await sendResendActivityEmail({
+      eventType: isDonation ? 'donacion' : 'pago',
+      title: isDonation
+        ? `Donación ${statusLabel.toLowerCase()} vía Bold (${amountText})`
+        : `Pago ${statusLabel.toLowerCase()} vía Bold (${matchedRef || boldPaymentId || 'Sin referencia'})`,
+      summary: isDonation
+        ? `Bold confirmó una donación (${eventType || effectiveStatus}) por ${amountText}.`
+        : `Bold confirmó el estado ${statusLabel.toLowerCase()} (${eventType || effectiveStatus}) para la referencia ${
+            matchedRef || boldPaymentId || 'sin referencia'
+          }.`,
+      details: [
+        { label: 'Estado', value: `${statusLabel} (${eventType || 'WEBHOOK'})` },
+        { label: 'Valor', value: amountText },
+        ...(matchedCedula && matchedCedula !== 'DONACION'
+          ? [{ label: 'Cédula / Documento', value: matchedCedula }]
+          : []),
+        ...(matchedRef ? [{ label: 'Referencia / Orden', value: matchedRef }] : []),
+        ...(descriptionText ? [{ label: 'Concepto', value: descriptionText }] : []),
+        ...(paymentMethod
+          ? [
+              {
+                label: 'Método de pago',
+                value: cardBrand ? `${paymentMethod} (${cardBrand})` : paymentMethod,
+              },
+            ]
+          : []),
+        ...(boldPaymentId ? [{ label: 'ID Transacción Bold', value: boldPaymentId }] : []),
+        {
+          label: 'Factura actualizada automáticamente',
+          value: paymentMarkedPaid ? 'Sí, marcada como pagada' : 'Pendiente / No aplica',
+        },
+      ],
+      pagePath: isDonation ? '/donaciones.html' : '/tramites.html',
+      dedupeKey: webhookEventId
+        ? `bold-webhook:${webhookEventId}`
+        : `bold-webhook:${boldPaymentId || matchedRef}:${effectiveStatus}`,
+    });
   }
 
   return new Response(

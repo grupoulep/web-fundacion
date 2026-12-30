@@ -8,6 +8,7 @@ import {
   resolveSupabaseEdgeFunction,
   shouldUseSameOriginApi,
 } from '../lib/apiUrl';
+import { notifySiteActivity } from '../lib/activityNotifier';
 
 const BOLD_BUTTON_SCRIPT_SRC = 'https://checkout.bold.co/library/boldPaymentButton.js';
 
@@ -152,6 +153,7 @@ export default function BoldPayButton({
           description?: string;
           redirectionUrl?: string;
           originUrl?: string;
+          emailNotified?: boolean;
           code?: string;
           error?: string;
         };
@@ -330,10 +332,34 @@ export default function BoldPayButton({
         checkoutParams.originUrl = data.originUrl;
       }
 
+      const notifyFallbackIfNeeded = () => {
+        if (data.emailNotified) return;
+        notifySiteActivity({
+          eventType: 'pago',
+          title: `Inicio de pago en línea (${invoice.reference})`,
+          summary: `Un usuario abrió el Botón de Pagos Bold para cancelar la factura ${invoice.reference}.`,
+          details: [
+            { label: 'Cédula / Documento', value: invoice.cedula },
+            { label: 'Referencia', value: invoice.reference },
+            { label: 'Concepto', value: invoice.concept || 'Pago institucional Fundación ULEP' },
+            {
+              label: 'Valor',
+              value:
+                resolvedAmountCop >= 1000
+                  ? `$${Math.round(resolvedAmountCop).toLocaleString('es-CO')} COP`
+                  : invoice.amount,
+            },
+            ...(data.orderId ? [{ label: 'Orden Bold', value: data.orderId }] : []),
+          ],
+          pagePath: '/tramites.html',
+        });
+      };
+
       try {
         document.querySelectorAll('bold-embedded-checkout').forEach((el) => el.remove());
         const checkout = new window.BoldCheckout(checkoutParams);
         onCheckoutStarted?.(invoice, data.orderId);
+        notifyFallbackIfNeeded();
         checkout.open();
       } catch {
         const redirectCheckout = new window.BoldCheckout({
@@ -341,6 +367,7 @@ export default function BoldPayButton({
           renderMode: 'redirect',
         });
         onCheckoutStarted?.(invoice, data.orderId);
+        notifyFallbackIfNeeded();
         redirectCheckout.open();
       }
     } catch {

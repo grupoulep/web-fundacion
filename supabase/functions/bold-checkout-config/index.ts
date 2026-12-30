@@ -7,6 +7,7 @@
 // as well as full-stack deployments, keeping BOLD_SECRET_KEY strictly server-side.
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { sendResendActivityEmail } from '../_shared/resend.ts';
 
 function createServiceSupabaseClient(supabaseUrl: string, serviceRoleKey: string) {
   return createClient(supabaseUrl, serviceRoleKey, {
@@ -878,6 +879,46 @@ Deno.serve(async (req: Request) => {
             })
             .eq('id', existingRow.id);
         }
+
+        const prevStatus = String(existingRow?.status ?? '').toUpperCase();
+        if (prevStatus !== persistedStatus) {
+          const isDonation = knownCedula === 'DONACION' || knownInvoiceId === 'DONACION' || /^DON/i.test(orderId);
+          const statusLabel =
+            persistedStatus === 'APPROVED'
+              ? 'Aprobado'
+              : persistedStatus === 'VOIDED'
+              ? 'Anulado'
+              : 'Rechazado';
+          const amountText =
+            safeAmountCop > 0
+              ? `$${safeAmountCop.toLocaleString('es-CO')} ${currency}`
+              : 'No informado';
+          await sendResendActivityEmail({
+            eventType: isDonation ? 'donacion' : 'pago',
+            title: isDonation
+              ? `Donación ${statusLabel.toLowerCase()} vía Bold (${amountText})`
+              : `Pago ${statusLabel.toLowerCase()} vía Bold (${knownRef || orderId})`,
+            summary: isDonation
+              ? `Bold confirmó una donación (${apiEventType}) por ${amountText}.`
+              : `Bold confirmó el estado ${statusLabel.toLowerCase()} para la factura ${knownRef || orderId}.`,
+            details: [
+              { label: 'Estado', value: `${statusLabel} (${apiEventType})` },
+              { label: 'Valor', value: amountText },
+              ...(knownCedula && knownCedula !== 'DONACION'
+                ? [{ label: 'Cédula / Documento', value: knownCedula }]
+                : []),
+              { label: 'Referencia / Orden', value: knownRef || orderId },
+              ...(paymentMethod ? [{ label: 'Método de pago', value: paymentMethod }] : []),
+              ...(remotePaymentId ? [{ label: 'ID Transacción Bold', value: remotePaymentId }] : []),
+              {
+                label: 'Factura actualizada automáticamente',
+                value: invoiceSynced ? 'Sí, marcada como pagada' : 'Pendiente / No aplica',
+              },
+            ],
+            pagePath: isDonation ? '/donaciones.html' : '/tramites.html',
+            dedupeKey: `bold-verify:${orderId}:${persistedStatus}`,
+          });
+        }
       }
 
       return new Response(
@@ -1030,6 +1071,25 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    const donationEmailRes = await sendResendActivityEmail({
+      eventType: 'donacion',
+      title: `Inicio de donación (${
+        amountCop >= 1000 ? `$${amountCop.toLocaleString('es-CO')} COP` : 'Monto abierto'
+      })`,
+      summary: 'Un visitante abrió el Botón de Pagos Bold para realizar una donación voluntaria.',
+      details: [
+        ...(donorName ? [{ label: 'Donante', value: donorName }] : []),
+        {
+          label: 'Valor',
+          value: amountCop >= 1000 ? `$${amountCop.toLocaleString('es-CO')} COP` : 'Monto abierto',
+        },
+        { label: 'Descripción', value: description },
+        { label: 'Orden Bold', value: orderId },
+      ],
+      pagePath: '/donaciones.html',
+      dedupeKey: `bold-donation:${orderId}`,
+    });
+
     return new Response(
       JSON.stringify({
         apiKey: boldApiKey,
@@ -1042,6 +1102,7 @@ Deno.serve(async (req: Request) => {
         originUrl,
         amountCop,
         sessionPersisted,
+        emailNotified: donationEmailRes.sent,
       }),
       { status: 201, headers }
     );
@@ -1131,6 +1192,21 @@ Deno.serve(async (req: Request) => {
     }
   }
 
+  const invoiceEmailRes = await sendResendActivityEmail({
+    eventType: 'pago',
+    title: `Inicio de pago en línea (${reference})`,
+    summary: `Un usuario abrió el Botón de Pagos Bold para cancelar la factura ${reference}.`,
+    details: [
+      { label: 'Cédula / Documento', value: rawCedula },
+      { label: 'Referencia', value: reference },
+      { label: 'Concepto', value: rawConcept || 'Pago institucional Fundación ULEP' },
+      { label: 'Valor', value: rawAmount || `$${amountCop.toLocaleString('es-CO')} COP` },
+      { label: 'Orden Bold', value: orderId },
+    ],
+    pagePath: '/tramites.html',
+    dedupeKey: `bold-checkout:${orderId}`,
+  });
+
   return new Response(
     JSON.stringify({
       apiKey: boldApiKey,
@@ -1143,6 +1219,7 @@ Deno.serve(async (req: Request) => {
       originUrl,
       amountCop,
       sessionPersisted,
+      emailNotified: invoiceEmailRes.sent,
     }),
     { status: 201, headers }
   );
