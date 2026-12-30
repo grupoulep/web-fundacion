@@ -1004,6 +1004,55 @@ export async function deletePazYSalvoInFirestore(id: string, cedula?: string): P
   }
 }
 
+/**
+ * ADMIN: Bulk delete multiple Paz y Salvo certificates from Firestore in safe atomic batches
+ * (max 200 records = max 400 ops per writeBatch, safely under Firestore's 500-op limit).
+ */
+export async function deletePazYSalvosBatchInFirestore(
+  targets: Pick<PazYSalvoRecord, 'id' | 'cedula'>[]
+): Promise<number> {
+  requireVerifiedAdminUid();
+  if (!Array.isArray(targets) || targets.length === 0) return 0;
+
+  const CHUNK_SIZE = 200;
+  let deletedCount = 0;
+
+  for (let start = 0; start < targets.length; start += CHUNK_SIZE) {
+    const chunk = targets.slice(start, start + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    let itemsInBatch = 0;
+
+    for (const target of chunk) {
+      if (!target.id) continue;
+      batch.delete(doc(db, PAZ_Y_SALVOS_COLLECTION, target.id));
+      const cleanCedula = (target.cedula ?? '').replace(/\D/g, '');
+      if (cleanCedula && CEDULA_REGEX.test(cleanCedula)) {
+        batch.delete(
+          doc(
+            db,
+            PAZ_Y_SALVO_QUERIES_COLLECTION,
+            cleanCedula,
+            PAZ_Y_SALVO_QUERY_ITEMS_SUBCOLLECTION,
+            target.id
+          )
+        );
+      }
+      itemsInBatch += 1;
+    }
+
+    if (itemsInBatch > 0) {
+      try {
+        await batch.commit();
+        deletedCount += itemsInBatch;
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `${PAZ_Y_SALVOS_COLLECTION}/bulk`);
+      }
+    }
+  }
+
+  return deletedCount;
+}
+
 export interface BillingSettingsInput {
   taxLabel: string;
   taxPercent: number;

@@ -35,3 +35,7 @@
 19. **Public Enumeration of `chat_sessions`**: Unauthenticated `list` on `/chat_sessions` attempting to view other visitors' conversations (restricted strictly to verified Modo Empresa admin).
 20. **Company Reply Spoofing on `chat_sessions/{sessionId}/messages`**: Unauthenticated visitor attempting `create` with `sender: "company"` must be denied (`isAdmin()` required for company messages).
 21. **Closed Chat Injection & Status Tampering**: Unauthenticated visitor attempting to post a message to a `CLOSED` chat session or tamper with `status` / `visitorName` on `/chat_sessions/{sessionId}` must be denied.
+22. **Unauthorized Write to `empresa_chat_settings/public`**: Non-admin attempting `create` or `update` on `/empresa_chat_settings/public` (online toggle, WhatsApp redirection, or published flow) must be denied.
+23. **Public PII Scrape on `chat_sessions_private` & `notes`**: Unauthenticated or non-admin attempting `get` or `list` on `/chat_sessions_private/{sessionId}` or `/chat_sessions_private/{sessionId}/notes/{noteId}` must be denied so private visitor contact details and internal team notes are never exposed publicly.
+24. **Orphaned Private Contact / Internal Note**: Admin attempting `create` on `/chat_sessions_private/{sessionId}` or its `/notes` subcollection when the parent `/chat_sessions/{sessionId}` does not exist must be denied.
+

@@ -484,6 +484,184 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    // Validation Blueprint: EmpresaChatPublicSettings (public exact doc 'public', admin-only write)
+    function isValidEmpresaChatPublicSettings(data) {
+      return data.keys().hasAll([
+          'isChatOnline',
+          'whatsappPhone',
+          'whatsappMessage',
+          'welcomeTitle',
+          'welcomeSubtitle',
+          'flowEnabled',
+          'flowStartNodeId',
+          'flowNodes',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'isChatOnline',
+          'whatsappPhone',
+          'whatsappMessage',
+          'welcomeTitle',
+          'welcomeSubtitle',
+          'flowEnabled',
+          'flowStartNodeId',
+          'flowNodes',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.isChatOnline is bool
+        && data.whatsappPhone is string && data.whatsappPhone.size() <= 30
+        && data.whatsappMessage is string && data.whatsappMessage.size() <= 500
+        && data.welcomeTitle is string && data.welcomeTitle.size() >= 1 && data.welcomeTitle.size() <= 120
+        && data.welcomeSubtitle is string && data.welcomeSubtitle.size() <= 160
+        && data.flowEnabled is bool
+        && data.flowStartNodeId is string && data.flowStartNodeId.size() >= 1 && data.flowStartNodeId.size() <= 80
+        && data.flowNodes is list && data.flowNodes.size() <= 40
+        && (data.flowNodes.size() == 0 || data.flowNodes[0] is map)
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: EmpresaChatFlow (admin-only saved chat flows)
+    function isValidEmpresaChatFlow(data, flowId) {
+      return data.keys().hasAll([
+          'id',
+          'name',
+          'description',
+          'isActive',
+          'startNodeId',
+          'nodes',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'name',
+          'description',
+          'isActive',
+          'startNodeId',
+          'nodes',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == flowId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.description is string && data.description.size() <= 300
+        && data.isActive is bool
+        && data.startNodeId is string && data.startNodeId.size() >= 1 && data.startNodeId.size() <= 80
+        && data.nodes is list && data.nodes.size() <= 40
+        && (data.nodes.size() == 0 || data.nodes[0] is map)
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: EmpresaChatShortcut (admin-only quick replies)
+    function isValidEmpresaChatShortcut(data, shortcutId) {
+      return data.keys().hasAll([
+          'id',
+          'trigger',
+          'title',
+          'text',
+          'sortOrder',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'trigger',
+          'title',
+          'text',
+          'sortOrder',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == shortcutId
+        && data.trigger is string && data.trigger.size() >= 1 && data.trigger.size() <= 40
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 1000
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: ChatSessionPrivateContact (admin-only isolated visitor PII)
+    function isValidChatSessionPrivateContact(data, sessionId) {
+      return data.keys().hasAll([
+          'sessionId',
+          'fullName',
+          'documentId',
+          'phone',
+          'email',
+          'city',
+          'personType',
+          'observations',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'sessionId',
+          'fullName',
+          'documentId',
+          'phone',
+          'email',
+          'city',
+          'personType',
+          'observations',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && isValidChatSessionId(data.sessionId)
+        && data.sessionId == sessionId
+        && data.fullName is string && data.fullName.size() <= 140
+        && data.documentId is string && data.documentId.size() <= 40
+        && data.phone is string && data.phone.size() <= 40
+        && data.email is string && data.email.size() <= 160
+        && data.city is string && data.city.size() <= 80
+        && data.personType is string && data.personType.size() <= 40
+        && data.observations is string && data.observations.size() <= 1000
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: ChatSessionInternalNote (admin-only internal conversation notes)
+    function isValidChatSessionInternalNote(data, sessionId, noteId) {
+      return data.keys().hasAll([
+          'id',
+          'sessionId',
+          'authorName',
+          'authorUsername',
+          'authorUid',
+          'text',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'sessionId',
+          'authorName',
+          'authorUsername',
+          'authorUid',
+          'text',
+          'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == noteId
+        && isValidChatSessionId(data.sessionId)
+        && data.sessionId == sessionId
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && data.authorUsername is string && data.authorUsername.size() <= 160
+        && data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128
+        && data.authorUid == request.auth.uid
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 1000
+        && data.createdAt is timestamp;
+    }
+
     // Admins RBAC table (read own entry only, no client writes)
     match /admins/{uid} {
       allow get: if isValidId(uid) && isSignedIn() && request.auth.uid == uid;
@@ -911,6 +1089,160 @@ service cloud.firestore {
       allow delete: if isSignedIn()
         && isValidChatSessionId(sessionId)
         && isValidId(messageId)
+        && isAdmin();
+    }
+
+    // Public real-time chat line & active flow settings (exact document 'public'; admin-only writes)
+    match /empresa_chat_settings/{settingId} {
+      allow get: if settingId == 'public';
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && settingId == 'public'
+        && isValidEmpresaChatPublicSettings(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isSignedIn()
+        && settingId == 'public'
+        && isValidEmpresaChatPublicSettings(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'isChatOnline',
+          'whatsappPhone',
+          'whatsappMessage',
+          'welcomeTitle',
+          'welcomeSubtitle',
+          'flowEnabled',
+          'flowStartNodeId',
+          'flowNodes',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && isAdmin();
+
+      allow delete: if false;
+    }
+
+    // Modo Empresa saved chat flows catalog (strictly admin-only)
+    match /empresa_chat_flows/{flowId} {
+      allow get: if isValidId(flowId) && isAdmin();
+      allow list: if isPrimaryAdmin();
+
+      allow create: if isSignedIn()
+        && isValidId(flowId)
+        && isValidEmpresaChatFlow(incoming(), flowId)
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isSignedIn()
+        && isValidId(flowId)
+        && isValidEmpresaChatFlow(incoming(), flowId)
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'description',
+          'isActive',
+          'startNodeId',
+          'nodes',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && isAdmin();
+
+      allow delete: if isSignedIn()
+        && isValidId(flowId)
+        && isAdmin();
+    }
+
+    // Modo Empresa quick reply shortcuts (strictly admin-only)
+    match /empresa_chat_shortcuts/{shortcutId} {
+      allow get: if isValidId(shortcutId) && isAdmin();
+      allow list: if isPrimaryAdmin();
+
+      allow create: if isSignedIn()
+        && isValidId(shortcutId)
+        && isValidEmpresaChatShortcut(incoming(), shortcutId)
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isSignedIn()
+        && isValidId(shortcutId)
+        && isValidEmpresaChatShortcut(incoming(), shortcutId)
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'trigger',
+          'title',
+          'text',
+          'sortOrder',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && isAdmin();
+
+      allow delete: if isSignedIn()
+        && isValidId(shortcutId)
+        && isAdmin();
+    }
+
+    // Isolated visitor PII contact cards for Modo Empresa (strictly admin-only)
+    match /chat_sessions_private/{sessionId} {
+      allow get: if isValidChatSessionId(sessionId) && isAdmin();
+      allow list: if isPrimaryAdmin();
+
+      allow create: if isSignedIn()
+        && isValidChatSessionId(sessionId)
+        && isValidChatSessionPrivateContact(incoming(), sessionId)
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/chat_sessions/$(sessionId))
+        && isAdmin();
+
+      allow update: if isSignedIn()
+        && isValidChatSessionId(sessionId)
+        && isValidChatSessionPrivateContact(incoming(), sessionId)
+        && incoming().sessionId == existing().sessionId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName',
+          'documentId',
+          'phone',
+          'email',
+          'city',
+          'personType',
+          'observations',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && isAdmin();
+
+      allow delete: if isSignedIn()
+        && isValidChatSessionId(sessionId)
+        && isAdmin();
+    }
+
+    // Internal team notes per chat session (strictly admin-only, immutable append/delete)
+    match /chat_sessions_private/{sessionId}/notes/{noteId} {
+      allow get: if isValidChatSessionId(sessionId)
+        && isValidId(noteId)
+        && isAdmin();
+
+      allow list: if isValidChatSessionId(sessionId) && isPrimaryAdmin();
+
+      allow create: if isSignedIn()
+        && isValidChatSessionId(sessionId)
+        && isValidId(noteId)
+        && isValidChatSessionInternalNote(incoming(), sessionId, noteId)
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/chat_sessions/$(sessionId))
+        && isAdmin();
+
+      allow update: if false;
+
+      allow delete: if isSignedIn()
+        && isValidChatSessionId(sessionId)
+        && isValidId(noteId)
         && isAdmin();
     }
   }

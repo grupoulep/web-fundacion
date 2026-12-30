@@ -10,6 +10,37 @@ import {
   SUPABASE_ADMIN_EMAIL,
   getSupabaseClient,
 } from '../lib/supabase';
+import { auth } from './firebase';
+import {
+  buildFirebaseEmpresaOwnerProfile,
+  fsAddEmpresaInternalNote,
+  fsCreatePublicChatEventSource,
+  fsCreatePublicChatSession,
+  fsDeleteEmpresaInternalNote,
+  fsDeleteEmpresaSession,
+  fsFetchEmpresaFlow,
+  fsFetchEmpresaFlowsCatalog,
+  fsFetchEmpresaLineData,
+  fsFetchEmpresaSessionMessages,
+  fsFetchEmpresaSessions,
+  fsFetchEmpresaShortcuts,
+  fsFetchPublicChatConfig,
+  fsFetchPublicChatSession,
+  fsGetEmpresaAuthStatus,
+  fsMarkEmpresaSessionRead,
+  fsMarkPublicSessionRead,
+  fsOpenEmpresaEventSource,
+  fsSaveEmpresaFlow,
+  fsSaveEmpresaFlowsCatalog,
+  fsSaveEmpresaLineData,
+  fsSaveEmpresaSessionContact,
+  fsSaveEmpresaShortcuts,
+  fsSendEmpresaReply,
+  fsSendPublicVisitorMessage,
+  fsSignInEmpresaGoogle,
+  fsSignOutEmpresaGoogle,
+  fsUpdateEmpresaSessionStatus,
+} from './firestoreEmpresaChat';
 import type {
   ChatFlowDefinition,
   ChatQuickShortcut,
@@ -26,6 +57,9 @@ import type {
 } from '../types/empresaChat';
 
 export const VISITOR_SESSION_STORAGE_KEY = 'ulep_live_chat_session_v2';
+
+export const hasEmpresaBackendServer = shouldUseSameOriginApi() || Boolean(API_BASE_URL);
+export const isEmpresaFirestoreMode = !hasEmpresaBackendServer;
 
 export interface StoredVisitorSession {
   sessionId: string;
@@ -120,14 +154,14 @@ async function apiJson<T>(
       typeof data.error === 'string' && data.error.trim()
         ? data.error
         : !isJson && (res.status === 404 || res.status === 405)
-          ? 'El servicio de Modo Empresa no está activo en este dominio estático. Configura VITE_API_BASE_URL con la URL del servidor desplegado.'
+          ? 'El servicio de Modo Empresa no respondió en este dominio. Ingresa con Google autorizado para operar en la nube.'
           : 'Ocurrió un error al comunicarse con el servidor.';
     throw new Error(errMsg);
   }
 
   if (!isJson) {
     throw new Error(
-      'El servidor devolvió una respuesta no válida (HTML en lugar de API). Si desplegaste el sitio estático, configura VITE_API_BASE_URL.'
+      'El servidor devolvió una respuesta no válida. Utiliza el acceso directo en la nube de Modo Empresa.'
     );
   }
 
@@ -139,6 +173,9 @@ async function apiJson<T>(
 // ============================================================================
 
 export async function fetchPublicChatConfig(): Promise<PublicChatConfig> {
+  if (isEmpresaFirestoreMode) {
+    return fsFetchPublicChatConfig();
+  }
   const res = await apiJson<{ config: PublicChatConfig }>('/api/chat/public/config');
   return res.config;
 }
@@ -149,6 +186,9 @@ export async function createPublicChatSession(input: {
   firstMessage: string;
   flowSummary?: string;
 }): Promise<{ session: EmpresaChatSessionDTO; messages: EmpresaChatMessageDTO[] }> {
+  if (isEmpresaFirestoreMode) {
+    return fsCreatePublicChatSession(input);
+  }
   return apiJson('/api/chat/public/sessions', {
     method: 'POST',
     body: input,
@@ -158,6 +198,9 @@ export async function createPublicChatSession(input: {
 export async function fetchPublicChatSession(
   sessionId: string
 ): Promise<{ session: EmpresaChatSessionDTO; messages: EmpresaChatMessageDTO[] }> {
+  if (isEmpresaFirestoreMode) {
+    return fsFetchPublicChatSession(sessionId);
+  }
   return apiJson(`/api/chat/public/sessions/${encodeURIComponent(sessionId)}`);
 }
 
@@ -165,6 +208,9 @@ export async function sendPublicVisitorMessage(
   sessionId: string,
   input: { visitorName?: string; text: string }
 ): Promise<{ session: EmpresaChatSessionDTO; message: EmpresaChatMessageDTO }> {
+  if (isEmpresaFirestoreMode) {
+    return fsSendPublicVisitorMessage(sessionId, input);
+  }
   return apiJson(`/api/chat/public/sessions/${encodeURIComponent(sessionId)}/messages`, {
     method: 'POST',
     body: input,
@@ -172,19 +218,24 @@ export async function sendPublicVisitorMessage(
 }
 
 export async function markPublicSessionRead(sessionId: string): Promise<void> {
+  if (isEmpresaFirestoreMode) {
+    await fsMarkPublicSessionRead(sessionId);
+    return;
+  }
   await apiJson(`/api/chat/public/sessions/${encodeURIComponent(sessionId)}/read`, {
     method: 'POST',
   });
 }
 
 export function createPublicChatEventSource(sessionId: string | null): EventSource {
+  if (isEmpresaFirestoreMode) {
+    return fsCreatePublicChatEventSource(sessionId);
+  }
   const url = sessionId
     ? resolveApiUrl(`/api/chat/public/stream?sessionId=${encodeURIComponent(sessionId)}`)
     : resolveApiUrl('/api/chat/public/stream');
   return new EventSource(url);
 }
-
-const hasEmpresaBackendServer = shouldUseSameOriginApi() || Boolean(API_BASE_URL);
 
 function buildSupabaseEmpresaOwnerProfile(username?: string): EmpresaOperatorProfile {
   const now = new Date().toISOString();
@@ -204,30 +255,42 @@ function buildSupabaseEmpresaOwnerProfile(username?: string): EmpresaOperatorPro
 }
 
 // ============================================================================
-// MODO EMPRESA AUTH API (USERNAME & PASSWORD)
+// MODO EMPRESA AUTH API
 // ============================================================================
 
 export async function fetchEmpresaAuthStatus(token: string | null): Promise<{
   configured: boolean;
   authenticated: boolean;
   user: EmpresaOperatorProfile | null;
+  token?: string;
 }> {
-  if (!hasEmpresaBackendServer && isSupabaseConfigured) {
-    const session = await getVerifiedSupabaseAdminSession();
-    if (session && (!token || token === session.access_token)) {
-      return {
-        configured: true,
-        authenticated: true,
-        user: buildSupabaseEmpresaOwnerProfile(session.user.email || SUPABASE_ADMIN_EMAIL),
-      };
+  if (isEmpresaFirestoreMode) {
+    const fsStatus = await fsGetEmpresaAuthStatus();
+    if (fsStatus.authenticated && fsStatus.user) {
+      return fsStatus;
     }
-    return {
-      configured: true,
-      authenticated: false,
-      user: null,
-    };
+    if (isSupabaseConfigured) {
+      const session = await getVerifiedSupabaseAdminSession();
+      if (session && (!token || token === session.access_token)) {
+        return {
+          configured: true,
+          authenticated: true,
+          user: buildSupabaseEmpresaOwnerProfile(session.user.email || SUPABASE_ADMIN_EMAIL),
+          token: session.access_token,
+        };
+      }
+    }
+    return fsStatus;
   }
   return apiJson('/api/empresa-chat/auth/status', { token });
+}
+
+export async function loginEmpresaWithGoogle(): Promise<{
+  ok: boolean;
+  token: string;
+  user: EmpresaOperatorProfile;
+}> {
+  return fsSignInEmpresaGoogle();
 }
 
 export async function setupPrimaryEmpresaAccount(input: {
@@ -235,6 +298,9 @@ export async function setupPrimaryEmpresaAccount(input: {
   displayName: string;
   password: string;
 }): Promise<{ ok: boolean; token: string; user: EmpresaOperatorProfile }> {
+  if (isEmpresaFirestoreMode) {
+    return fsSignInEmpresaGoogle();
+  }
   return apiJson('/api/empresa-chat/auth/setup', {
     method: 'POST',
     body: input,
@@ -245,16 +311,21 @@ export async function loginEmpresaAccount(input: {
   username: string;
   password: string;
 }): Promise<{ ok: boolean; token: string; user: EmpresaOperatorProfile }> {
-  if (!hasEmpresaBackendServer && isSupabaseConfigured) {
-    const result = await signInSupabasePanelAccount(input.username, input.password);
-    if (!result.ok) {
-      throw new Error(result.error);
+  if (isEmpresaFirestoreMode) {
+    if (isSupabaseConfigured) {
+      const result = await signInSupabasePanelAccount(input.username, input.password);
+      if (!result.ok) {
+        throw new Error(result.error);
+      }
+      return {
+        ok: true,
+        token: result.session.access_token,
+        user: buildSupabaseEmpresaOwnerProfile(result.user.email || input.username),
+      };
     }
-    return {
-      ok: true,
-      token: result.session.access_token,
-      user: buildSupabaseEmpresaOwnerProfile(result.user.email || input.username),
-    };
+    throw new Error(
+      'En este dominio, ingresa utilizando el botón «Continuar con Google autorizado».'
+    );
   }
   return apiJson('/api/empresa-chat/auth/login', {
     method: 'POST',
@@ -263,9 +334,12 @@ export async function loginEmpresaAccount(input: {
 }
 
 export async function logoutEmpresaAccount(token: string | null): Promise<void> {
-  if (!hasEmpresaBackendServer && isSupabaseConfigured) {
-    const client = getSupabaseClient();
-    await client?.auth.signOut().catch(() => undefined);
+  if (isEmpresaFirestoreMode) {
+    await fsSignOutEmpresaGoogle();
+    if (isSupabaseConfigured) {
+      const client = getSupabaseClient();
+      await client?.auth.signOut().catch(() => undefined);
+    }
     return;
   }
   await apiJson('/api/empresa-chat/auth/logout', {
@@ -275,6 +349,9 @@ export async function logoutEmpresaAccount(token: string | null): Promise<void> 
 }
 
 export async function openEmpresaEventSource(token: string): Promise<EventSource> {
+  if (isEmpresaFirestoreMode) {
+    return fsOpenEmpresaEventSource();
+  }
   const { ticket } = await apiJson<{ ticket: string }>('/api/empresa-chat/events-ticket', {
     method: 'POST',
     token,
@@ -292,6 +369,9 @@ export async function fetchEmpresaLineData(token: string): Promise<{
   config: PublicChatConfig;
   stats: EmpresaLineStats;
 }> {
+  if (isEmpresaFirestoreMode) {
+    return fsFetchEmpresaLineData();
+  }
   return apiJson('/api/empresa-chat/line', { token });
 }
 
@@ -305,6 +385,9 @@ export async function saveEmpresaLineData(
     welcomeSubtitle: string;
   }
 ): Promise<{ config: PublicChatConfig; stats: EmpresaLineStats }> {
+  if (isEmpresaFirestoreMode) {
+    return fsSaveEmpresaLineData(input);
+  }
   return apiJson('/api/empresa-chat/line', {
     method: 'PUT',
     token,
@@ -313,6 +396,9 @@ export async function saveEmpresaLineData(
 }
 
 export async function fetchEmpresaSessions(token: string): Promise<EmpresaChatSessionDTO[]> {
+  if (isEmpresaFirestoreMode) {
+    return fsFetchEmpresaSessions();
+  }
   const res = await apiJson<{ sessions: EmpresaChatSessionDTO[] }>('/api/empresa-chat/sessions', {
     token,
   });
@@ -323,6 +409,9 @@ export async function fetchEmpresaSessionMessages(
   token: string,
   sessionId: string
 ): Promise<{ session: EmpresaChatSessionDTO; messages: EmpresaChatMessageDTO[] }> {
+  if (isEmpresaFirestoreMode) {
+    return fsFetchEmpresaSessionMessages(sessionId);
+  }
   return apiJson(`/api/empresa-chat/sessions/${encodeURIComponent(sessionId)}/messages`, {
     token,
   });
@@ -333,6 +422,9 @@ export async function sendEmpresaReply(
   sessionId: string,
   text: string
 ): Promise<{ session: EmpresaChatSessionDTO; message: EmpresaChatMessageDTO }> {
+  if (isEmpresaFirestoreMode) {
+    return fsSendEmpresaReply(sessionId, text);
+  }
   return apiJson(`/api/empresa-chat/sessions/${encodeURIComponent(sessionId)}/reply`, {
     method: 'POST',
     token,
@@ -341,6 +433,10 @@ export async function sendEmpresaReply(
 }
 
 export async function markEmpresaSessionRead(token: string, sessionId: string): Promise<void> {
+  if (isEmpresaFirestoreMode) {
+    await fsMarkEmpresaSessionRead(sessionId);
+    return;
+  }
   await apiJson(`/api/empresa-chat/sessions/${encodeURIComponent(sessionId)}/read`, {
     method: 'POST',
     token,
@@ -352,6 +448,9 @@ export async function updateEmpresaSessionStatus(
   sessionId: string,
   status: ChatSessionStatus
 ): Promise<{ session: EmpresaChatSessionDTO }> {
+  if (isEmpresaFirestoreMode) {
+    return fsUpdateEmpresaSessionStatus(sessionId, status);
+  }
   return apiJson(`/api/empresa-chat/sessions/${encodeURIComponent(sessionId)}/status`, {
     method: 'PATCH',
     token,
@@ -360,6 +459,10 @@ export async function updateEmpresaSessionStatus(
 }
 
 export async function deleteEmpresaSession(token: string, sessionId: string): Promise<void> {
+  if (isEmpresaFirestoreMode) {
+    await fsDeleteEmpresaSession(sessionId);
+    return;
+  }
   await apiJson(`/api/empresa-chat/sessions/${encodeURIComponent(sessionId)}`, {
     method: 'DELETE',
     token,
@@ -371,6 +474,9 @@ export async function saveEmpresaSessionContact(
   sessionId: string,
   contact: VisitorContactInfo
 ): Promise<{ session: EmpresaChatSessionDTO }> {
+  if (isEmpresaFirestoreMode) {
+    return fsSaveEmpresaSessionContact(sessionId, contact);
+  }
   return apiJson(`/api/empresa-chat/sessions/${encodeURIComponent(sessionId)}/contact`, {
     method: 'PUT',
     token,
@@ -383,6 +489,9 @@ export async function addEmpresaInternalNote(
   sessionId: string,
   text: string
 ): Promise<{ session: EmpresaChatSessionDTO; note: InternalChatNote }> {
+  if (isEmpresaFirestoreMode) {
+    return fsAddEmpresaInternalNote(sessionId, text);
+  }
   return apiJson(`/api/empresa-chat/sessions/${encodeURIComponent(sessionId)}/notes`, {
     method: 'POST',
     token,
@@ -395,6 +504,9 @@ export async function deleteEmpresaInternalNote(
   sessionId: string,
   noteId: string
 ): Promise<{ session: EmpresaChatSessionDTO }> {
+  if (isEmpresaFirestoreMode) {
+    return fsDeleteEmpresaInternalNote(sessionId, noteId);
+  }
   return apiJson(
     `/api/empresa-chat/sessions/${encodeURIComponent(sessionId)}/notes/${encodeURIComponent(noteId)}`,
     {
@@ -405,6 +517,9 @@ export async function deleteEmpresaInternalNote(
 }
 
 export async function fetchEmpresaShortcuts(token: string): Promise<ChatQuickShortcut[]> {
+  if (isEmpresaFirestoreMode) {
+    return fsFetchEmpresaShortcuts();
+  }
   const res = await apiJson<{ shortcuts: ChatQuickShortcut[] }>('/api/empresa-chat/shortcuts', {
     token,
   });
@@ -415,6 +530,9 @@ export async function saveEmpresaShortcuts(
   token: string,
   shortcuts: ChatQuickShortcut[]
 ): Promise<ChatQuickShortcut[]> {
+  if (isEmpresaFirestoreMode) {
+    return fsSaveEmpresaShortcuts(shortcuts);
+  }
   const res = await apiJson<{ shortcuts: ChatQuickShortcut[] }>('/api/empresa-chat/shortcuts', {
     method: 'PUT',
     token,
@@ -428,6 +546,9 @@ export async function fetchEmpresaFlowsCatalog(token: string): Promise<{
   whatsappPhone: string;
   whatsappMessage: string;
 }> {
+  if (isEmpresaFirestoreMode) {
+    return fsFetchEmpresaFlowsCatalog();
+  }
   return apiJson('/api/empresa-chat/flows', { token });
 }
 
@@ -435,6 +556,9 @@ export async function saveEmpresaFlowsCatalog(
   token: string,
   flows: SavedChatFlow[]
 ): Promise<{ flows: SavedChatFlow[] }> {
+  if (isEmpresaFirestoreMode) {
+    return fsSaveEmpresaFlowsCatalog(flows);
+  }
   return apiJson('/api/empresa-chat/flows', {
     method: 'PUT',
     token,
@@ -448,6 +572,9 @@ export async function fetchEmpresaFlow(token: string): Promise<{
   whatsappPhone: string;
   whatsappMessage: string;
 }> {
+  if (isEmpresaFirestoreMode) {
+    return fsFetchEmpresaFlow();
+  }
   return apiJson('/api/empresa-chat/flow', { token });
 }
 
@@ -455,6 +582,9 @@ export async function saveEmpresaFlow(
   token: string,
   input: { flowEnabled: boolean; flow: ChatFlowDefinition }
 ): Promise<{ flowEnabled: boolean; flow: ChatFlowDefinition }> {
+  if (isEmpresaFirestoreMode) {
+    return fsSaveEmpresaFlow(input);
+  }
   return apiJson('/api/empresa-chat/flow', {
     method: 'PUT',
     token,
@@ -463,6 +593,9 @@ export async function saveEmpresaFlow(
 }
 
 export async function fetchEmpresaUsers(token: string): Promise<EmpresaOperatorProfile[]> {
+  if (isEmpresaFirestoreMode) {
+    return [buildFirebaseEmpresaOwnerProfile(auth.currentUser)];
+  }
   const res = await apiJson<{ users: EmpresaOperatorProfile[] }>('/api/empresa-chat/users', {
     token,
   });
@@ -477,6 +610,11 @@ export async function createEmpresaUser(
     password: string;
   } & EmpresaPermissions
 ): Promise<EmpresaOperatorProfile> {
+  if (isEmpresaFirestoreMode) {
+    throw new Error(
+      'En modo nube directo (Firebase) el acceso está protegido por la cuenta Google principal. Crear operadores adicionales con usuario y contraseña requiere vincular un servidor Express externo.'
+    );
+  }
   const res = await apiJson<{ user: EmpresaOperatorProfile }>('/api/empresa-chat/users', {
     method: 'POST',
     token,
@@ -494,6 +632,11 @@ export async function updateEmpresaUser(
     password?: string;
   } & Partial<EmpresaPermissions>
 ): Promise<EmpresaOperatorProfile> {
+  if (isEmpresaFirestoreMode) {
+    throw new Error(
+      'Los permisos de operadores adicionales solo pueden editarse cuando hay un servidor Express vinculado.'
+    );
+  }
   const res = await apiJson<{ user: EmpresaOperatorProfile }>(
     `/api/empresa-chat/users/${id}`,
     {
@@ -506,6 +649,11 @@ export async function updateEmpresaUser(
 }
 
 export async function deleteEmpresaUser(token: string, id: number): Promise<void> {
+  if (isEmpresaFirestoreMode) {
+    throw new Error(
+      'No es posible eliminar la cuenta administradora principal en modo nube directo.'
+    );
+  }
   await apiJson(`/api/empresa-chat/users/${id}`, {
     method: 'DELETE',
     token,

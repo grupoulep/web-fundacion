@@ -62,6 +62,7 @@ import {
   deletePaymentInFirestore,
   deletePaymentsBatchInFirestore,
   deletePazYSalvoInFirestore,
+  deletePazYSalvosBatchInFirestore,
   sanitizeDocumentType,
   saveBillingSettingsInFirestore,
   subscribeAdminPayments,
@@ -2125,6 +2126,107 @@ export default function AdminPortalOverlay({
     }
   };
 
+  const importParsedPazRows = async (
+    parsed: Record<string, string>[],
+    sourceLabel: string
+  ): Promise<boolean> => {
+    const dbName = 'Firestore';
+    if (parsed.length === 0) {
+      setPazNotice({
+        type: 'err',
+        text: 'El archivo está vacío o no tiene el formato de la plantilla de Paz y Salvo.',
+      });
+      return false;
+    }
+    if (parsed.length > 500) {
+      setPazNotice({
+        type: 'err',
+        text: 'Solo se permiten hasta 500 registros por archivo.',
+      });
+      return false;
+    }
+
+    let created = 0;
+    const errors: string[] = [];
+
+    for (let i = 0; i < parsed.length; i += 1) {
+      const row = parsed[i];
+      const rowNum = i + 2;
+      const cedula = (
+        row.cedula ||
+        row.documento ||
+        row.numero_cedula ||
+        row.cc ||
+        ''
+      ).replace(/\D/g, '');
+      const registrationNumber = (
+        row.numero_registro ||
+        row.registro ||
+        row.registration_number ||
+        ''
+      )
+        .trim()
+        .slice(0, 60);
+      const name = (row.nombre || row.name || '').trim().slice(0, 140);
+      const description = (row.descripcion || row.description || '').trim().slice(0, 500);
+      const downloadUrl = (row.link_descarga || row.link || row.url || row.download_url || '')
+        .trim()
+        .slice(0, 500);
+
+      if (!CEDULA_REGEX.test(cedula)) {
+        errors.push(`Fila ${rowNum}: cédula inválida (solo 5 a 15 dígitos).`);
+        continue;
+      }
+      if (!registrationNumber) {
+        errors.push(`Fila ${rowNum} (${cedula}): falta el número de registro.`);
+        continue;
+      }
+      if (!name) {
+        errors.push(`Fila ${rowNum} (${registrationNumber}): falta el nombre.`);
+        continue;
+      }
+      if (!HTTPS_URL_REGEX.test(downloadUrl) || sanitizeExternalUrl(downloadUrl) === '#') {
+        errors.push(
+          `Fila ${rowNum} (${registrationNumber}): link de descarga inválido (debe iniciar con https://).`
+        );
+        continue;
+      }
+
+      await createPazYSalvoInFirestore({
+        cedula,
+        registrationNumber,
+        name,
+        description,
+        downloadUrl,
+      });
+      created += 1;
+    }
+
+    const skipped = errors.length;
+    const errSnippet = errors.length > 0 ? ` (${errors[0]})` : '';
+    setPazNotice({
+      type: created > 0 ? 'ok' : 'err',
+      text:
+        created > 0
+          ? `Carga desde ${sourceLabel} completada en ${dbName}: ${created} Paz y Salvo(s) agregado(s)${
+              skipped > 0 ? `, ${skipped} omitido(s)${errSnippet}` : ''
+            }.`
+          : `No se cargó ningún registro. ${skipped} fila(s) omitida(s)${errSnippet}.`,
+    });
+    onDataChanged?.();
+    if (created > 0 && authToken) {
+      void recordFirestoreAuditEvent(authToken, {
+        action: 'CARGA_MASIVA',
+        module: 'PAZ_Y_SALVO',
+        targetKey: `${created} registro(s)`,
+        summary: `Cargó masivamente ${created} registro(s) de Paz y Salvo (${sourceLabel})`,
+        details: `Agregados: ${created} · Omitidos: ${skipped}`,
+        requestMethod: 'FIRESTORE paz_y_salvos/bulk',
+      });
+    }
+    return created > 0;
+  };
+
   const handleBulkPazFile = async (file: File) => {
     if (!file || !authToken) return;
     const dbName = 'Firestore';
@@ -2139,105 +2241,113 @@ export default function AdminPortalOverlay({
     setPazNotice(null);
     setPazImporting(true);
     try {
-      const { rows: parsed } = await parseSpreadsheetFile(file);
-      if (parsed.length === 0) {
-        setPazNotice({
-          type: 'err',
-          text: 'El archivo está vacío o no tiene el formato de la plantilla de Paz y Salvo.',
-        });
-        return;
-      }
-      if (parsed.length > 500) {
-        setPazNotice({
-          type: 'err',
-          text: 'Solo se permiten hasta 500 registros por archivo.',
-        });
-        return;
-      }
-
-      let created = 0;
-      const errors: string[] = [];
-
-      for (let i = 0; i < parsed.length; i += 1) {
-        const row = parsed[i];
-        const rowNum = i + 2;
-        const cedula = (
-          row.cedula ||
-          row.documento ||
-          row.numero_cedula ||
-          row.cc ||
-          ''
-        ).replace(/\D/g, '');
-        const registrationNumber = (
-          row.numero_registro ||
-          row.registro ||
-          row.registration_number ||
-          ''
-        )
-          .trim()
-          .slice(0, 60);
-        const name = (row.nombre || row.name || '').trim().slice(0, 140);
-        const description = (row.descripcion || row.description || '').trim().slice(0, 500);
-        const downloadUrl = (row.link_descarga || row.link || row.url || row.download_url || '')
-          .trim()
-          .slice(0, 500);
-
-        if (!CEDULA_REGEX.test(cedula)) {
-          errors.push(`Fila ${rowNum}: cédula inválida (solo 5 a 15 dígitos).`);
-          continue;
-        }
-        if (!registrationNumber) {
-          errors.push(`Fila ${rowNum} (${cedula}): falta el número de registro.`);
-          continue;
-        }
-        if (!name) {
-          errors.push(`Fila ${rowNum} (${registrationNumber}): falta el nombre.`);
-          continue;
-        }
-        if (!HTTPS_URL_REGEX.test(downloadUrl) || sanitizeExternalUrl(downloadUrl) === '#') {
-          errors.push(
-            `Fila ${rowNum} (${registrationNumber}): link de descarga inválido (debe iniciar con https://).`
-          );
-          continue;
-        }
-
-        await createPazYSalvoInFirestore({
-          cedula,
-          registrationNumber,
-          name,
-          description,
-          downloadUrl,
-        });
-        created += 1;
-      }
-
-      const skipped = errors.length;
-      const errSnippet = errors.length > 0 ? ` (${errors[0]})` : '';
-      setPazNotice({
-        type: created > 0 ? 'ok' : 'err',
-        text:
-          created > 0
-            ? `Carga en ${dbName} completada: ${created} Paz y Salvo(s) agregado(s)${
-                skipped > 0 ? `, ${skipped} omitido(s)${errSnippet}` : ''
-              }.`
-            : `No se cargó ningún registro. ${skipped} fila(s) omitida(s)${errSnippet}.`,
-      });
-      onDataChanged?.();
-      if (created > 0) {
-        void recordFirestoreAuditEvent(authToken, {
-          action: 'CARGA_MASIVA',
-          module: 'PAZ_Y_SALVO',
-          targetKey: `${created} registro(s)`,
-          summary: `Cargó masivamente ${created} registro(s) de Paz y Salvo`,
-          details: `Agregados: ${created} · Omitidos: ${skipped}`,
-          requestMethod: 'FIRESTORE paz_y_salvos/bulk',
-        });
-      }
-    } catch {
+      const { rows } = await parseSpreadsheetFile(file);
+      await importParsedPazRows(rows, file.name || 'archivo Excel');
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : `Error al leer o subir el libro Excel/CSV a ${dbName}.`;
       setPazNotice({
         type: 'err',
-        text: `Error al leer o subir el archivo CSV a ${dbName}.`,
+        text: message,
       });
+    } finally {
+      setPazImporting(false);
+    }
+  };
+
+  const handleBulkPazDriveUrl = async (rawUrl: string): Promise<boolean> => {
+    if (!authToken) return false;
+    const dbName = 'Firestore';
+    if (!isFirebaseAdmin) {
+      setPazNotice({
+        type: 'err',
+        text: `Conecta primero tu cuenta Google autorizada para cargar Paz y Salvos en ${dbName}.`,
+      });
+      return false;
+    }
+
+    const parsedDrive = parseExternalDriveUrl(rawUrl);
+    if (!parsedDrive) {
+      setPazNotice({
+        type: 'err',
+        text: 'Ingresa un enlace válido de Google Drive o Google Sheets (https://drive.google.com/... o https://docs.google.com/spreadsheets/...).',
+      });
+      return false;
+    }
+
+    setPazNotice(null);
+    setPazImporting(true);
+    try {
+      let buffer: ArrayBuffer | null = null;
+      let resolvedName = 'certificados_google_drive.xlsx';
+
+      if (hasBackendServerApi) {
+        const res = await fetch(resolveApiUrl('/api/admin/fetch-drive-file'), {
+          method: 'POST',
+          headers: buildAuditHeaders(authToken, true),
+          body: JSON.stringify({ url: rawUrl.trim() }),
+        });
+
+        if (!res.ok) {
+          let errText =
+            'No se pudo descargar el archivo desde Google Drive. Verifica que esté compartido como "Cualquier persona con el enlace".';
+          try {
+            const payload = (await res.json()) as { error?: string };
+            if (payload?.error) errText = payload.error;
+          } catch {
+            // Keep default message
+          }
+          setPazNotice({ type: 'err', text: errText });
+          return false;
+        }
+
+        const headerName = res.headers.get('X-Drive-Filename');
+        if (headerName) {
+          try {
+            resolvedName = decodeURIComponent(headerName);
+          } catch {
+            resolvedName = headerName;
+          }
+        }
+        buffer = await res.arrayBuffer();
+      } else if (parsedDrive.directCsvFallbackUrl) {
+        const directRes = await fetch(parsedDrive.directCsvFallbackUrl);
+        if (!directRes.ok) {
+          setPazNotice({
+            type: 'err',
+            text: 'No se pudo leer el enlace de Google Sheets. Compártelo como "Cualquier persona con el enlace" (Lector).',
+          });
+          return false;
+        }
+        buffer = await directRes.arrayBuffer();
+        resolvedName = 'hoja_google_sheets.csv';
+      } else {
+        setPazNotice({
+          type: 'err',
+          text: 'Para enlaces directos de archivos en Drive se requiere el servidor activo. También puedes compartirlo como Google Sheets público o subir el archivo Excel desde tu equipo.',
+        });
+        return false;
+      }
+
+      if (!buffer || buffer.byteLength === 0 || isHtmlResponseBytes(buffer)) {
+        setPazNotice({
+          type: 'err',
+          text: 'El enlace de Google Drive devolvió una página de acceso restringido. Compártelo como "Cualquier persona con el enlace" (Lector) e intenta de nuevo.',
+        });
+        return false;
+      }
+
+      const { rows } = parseSpreadsheetBuffer(buffer, resolvedName);
+      return await importParsedPazRows(rows, 'Google Drive');
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : 'No se pudo importar el libro desde Google Drive. Verifica que el enlace sea público e intenta nuevamente.';
+      setPazNotice({ type: 'err', text: message });
+      return false;
     } finally {
       setPazImporting(false);
     }
@@ -2266,6 +2376,46 @@ export default function AdminPortalOverlay({
         type: 'err',
         text: `No se pudo eliminar el Paz y Salvo en ${dbName}.`,
       });
+    }
+  };
+
+  const handleDeletePazBulk = async (
+    itemsToDelete: PazYSalvoRecord[]
+  ): Promise<{ ok: boolean; deletedCount: number }> => {
+    if (!authToken || !isFirebaseAdmin || itemsToDelete.length === 0) {
+      return { ok: false, deletedCount: 0 };
+    }
+    const dbName = 'Firestore';
+    try {
+      const deletedCount = await deletePazYSalvosBatchInFirestore(itemsToDelete);
+      const uniqueCedulas = new Set(
+        itemsToDelete.map((item) => item.cedula).filter((c) => Boolean(c))
+      );
+      setPazNotice({
+        type: 'ok',
+        text: `Se eliminaron ${deletedCount} certificado(s)${
+          uniqueCedulas.size > 0 ? ` (${uniqueCedulas.size} titular(es))` : ''
+        } correctamente.`,
+      });
+      onDataChanged?.();
+      void recordFirestoreAuditEvent(authToken, {
+        action: 'ELIMINAR',
+        module: 'PAZ_Y_SALVO',
+        targetKey: `${deletedCount} certificado(s)`,
+        summary: `Eliminó masivamente ${deletedCount} certificado(s) de Paz y Salvo`,
+        details: `Registros afectados: ${itemsToDelete
+          .slice(0, 10)
+          .map((item) => `${item.registrationNumber}${item.cedula ? ` (C.C. ${item.cedula})` : ''}`)
+          .join(', ')}${itemsToDelete.length > 10 ? ` (+${itemsToDelete.length - 10} más)` : ''}`,
+        requestMethod: 'FIRESTORE paz_y_salvos/bulk-delete',
+      });
+      return { ok: true, deletedCount };
+    } catch {
+      setPazNotice({
+        type: 'err',
+        text: `No se pudieron eliminar los certificados seleccionados en ${dbName}.`,
+      });
+      return { ok: false, deletedCount: 0 };
     }
   };
 
@@ -3060,9 +3210,11 @@ export default function AdminPortalOverlay({
             onClearNotice={() => setPazNotice(null)}
             onSavePaz={handleSavePazYSalvoRecord}
             onUploadBulkFile={handleBulkPazFile}
+            onImportDriveUrl={handleBulkPazDriveUrl}
             onDownloadTemplate={handleDownloadPazTemplate}
             onExportCsv={handleExportPazCsv}
             onDeletePaz={handleDeletePazRecord}
+            onDeletePazBulk={handleDeletePazBulk}
             formatDateTime={formatDateTime}
             topBanner={
               !isFirebaseAdmin ? (

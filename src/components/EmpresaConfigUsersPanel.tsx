@@ -16,6 +16,7 @@ import {
   createEmpresaUser,
   deleteEmpresaUser,
   fetchEmpresaUsers,
+  isEmpresaFirestoreMode,
   updateEmpresaUser,
 } from '../security/empresaChatApi';
 import type { EmpresaOperatorProfile, EmpresaPermissions } from '../types/empresaChat';
@@ -251,7 +252,23 @@ export default function EmpresaConfigUsersPanel({
 
       <div className="flex-1 overflow-y-auto p-5 sm:p-7">
         <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Create User Card */}
+          {/* Create User Card (Express backend) OR Institutional Google Mode Notice (Static Firestore) */}
+          {isEmpresaFirestoreMode ? (
+            <div className="lg:col-span-5 bg-white rounded-2xl border border-border-subtle p-5 sm:p-6 space-y-3 shadow-2xs h-fit">
+              <div className="flex items-center gap-2.5 text-brand-dark">
+                <Shield className="w-5 h-5 text-brand shrink-0" />
+                <h2 className="font-display text-[16px] font-bold">
+                  Acceso directo con Google autorizado
+                </h2>
+              </div>
+              <p className="text-[13px] text-ink-muted leading-relaxed">
+                En este dominio estático, Modo Empresa opera directamente con la base de datos en la nube y valida el ingreso únicamente mediante la cuenta de Google institucional autorizada.
+              </p>
+              <p className="text-[12.5px] text-ink-muted leading-relaxed">
+                Todas las funciones de Línea, Chat en vivo, Ficha de contacto, Notas internas, Atajos y Flujos de Chats están activas en tiempo real.
+              </p>
+            </div>
+          ) : (
           <form
             onSubmit={handleCreateUser}
             className="lg:col-span-5 bg-white rounded-2xl border border-border-subtle p-5 sm:p-6 space-y-4 shadow-2xs h-fit"
@@ -357,6 +374,7 @@ export default function EmpresaConfigUsersPanel({
               <span>Crear usuario</span>
             </button>
           </form>
+          )}
 
           {/* Users List */}
           <div className="lg:col-span-7 space-y-4">

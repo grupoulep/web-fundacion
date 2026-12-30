@@ -1,11 +1,14 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Check,
+  Copy,
   Download,
   ExternalLink,
   FileCheck2,
   FilePlus2,
   FileSpreadsheet,
+  Link2,
   Pencil,
   Plus,
   Save,
@@ -16,6 +19,7 @@ import {
 } from 'lucide-react';
 import type { PazYSalvoRecord } from '../security/firestoreTramites';
 import { sanitizeExternalUrl } from '../security/security';
+import { EXCEL_FILE_ACCEPT } from '../utils/spreadsheetParser';
 
 export type PazSubTab = 'certificados' | 'registrar' | 'carga-masiva';
 type PazFilterKey = 'todos' | 'con-cedula' | 'sin-cedula';
@@ -41,9 +45,13 @@ interface AdminPazYSalvoSectionProps {
     editingTarget?: PazYSalvoRecord | null
   ) => Promise<{ ok: boolean; message: string }>;
   onUploadBulkFile: (file: File) => Promise<void>;
+  onImportDriveUrl?: (url: string) => Promise<boolean>;
   onDownloadTemplate: () => void;
   onExportCsv: (rows: PazYSalvoRecord[], label?: string) => void;
   onDeletePaz: (item: PazYSalvoRecord) => Promise<void>;
+  onDeletePazBulk?: (
+    items: PazYSalvoRecord[]
+  ) => Promise<{ ok: boolean; deletedCount: number }>;
   formatDateTime: (isoStr: string) => string;
   topBanner?: React.ReactNode;
 }
@@ -72,9 +80,11 @@ export default function AdminPazYSalvoSection({
   onClearNotice,
   onSavePaz,
   onUploadBulkFile,
+  onImportDriveUrl,
   onDownloadTemplate,
   onExportCsv,
   onDeletePaz,
+  onDeletePazBulk,
   formatDateTime,
   topBanner,
 }: AdminPazYSalvoSectionProps) {
@@ -86,6 +96,12 @@ export default function AdminPazYSalvoSection({
   const [sortBy, setSortBy] = useState<PazSortKey>('recientes');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
+
+  // Multi-select & bulk deletion state
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
 
   // Create form state ("Registrar certificado")
   const [psCedula, setPsCedula] = useState('');
@@ -106,9 +122,28 @@ export default function AdminPazYSalvoSection({
   const [editSaving, setEditSaving] = useState(false);
   const [editError, setEditError] = useState('');
 
-  // Bulk CSV dropzone state
+  // Bulk Excel/CSV & External Google Drive state
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [dragActive, setDragActive] = useState(false);
+  const [driveUrlInput, setDriveUrlInput] = useState('');
+  const [driveUrlError, setDriveUrlError] = useState('');
+
+  useEffect(() => {
+    const validIds = new Set(items.map((item) => item.id));
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (validIds.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [items]);
 
   const summaryStats = useMemo(() => {
     const uniqueCedulas = new Set<string>();
@@ -164,6 +199,88 @@ export default function AdminPazYSalvoSection({
 
   const hasActiveFilters =
     searchQuery.trim().length > 0 || filterKey !== 'todos' || sortBy !== 'recientes';
+
+  const selectedItems = useMemo(
+    () => items.filter((item) => selectedIds.has(item.id)),
+    [items, selectedIds]
+  );
+
+  const selectedUniqueCedulasCount = useMemo(
+    () => new Set(selectedItems.map((item) => item.cedula).filter((c) => Boolean(c))).size,
+    [selectedItems]
+  );
+
+  const allFilteredSelected =
+    filteredItems.length > 0 && filteredItems.every((item) => selectedIds.has(item.id));
+  const someFilteredSelected =
+    !allFilteredSelected && filteredItems.some((item) => selectedIds.has(item.id));
+
+  const toggleSelectItem = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectAllFiltered = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allFilteredSelected) {
+        for (const item of filteredItems) {
+          next.delete(item.id);
+        }
+      } else {
+        for (const item of filteredItems) {
+          next.add(item.id);
+        }
+      }
+      return next;
+    });
+  };
+
+  const selectEveryItem = () => {
+    setSelectedIds(new Set(items.map((item) => item.id)));
+  };
+
+  const handleConfirmBulkDelete = async () => {
+    if (!onDeletePazBulk || selectedItems.length === 0 || bulkDeleting) return;
+    setBulkDeleting(true);
+    try {
+      const result = await onDeletePazBulk(selectedItems);
+      if (result.ok) {
+        setSelectedIds(new Set());
+        setBulkDeleteConfirmOpen(false);
+      }
+    } finally {
+      setBulkDeleting(false);
+    }
+  };
+
+  const handleCopyDownloadUrl = async (item: PazYSalvoRecord) => {
+    const safeUrl = sanitizeExternalUrl(item.downloadUrl);
+    if (safeUrl === '#') return;
+    try {
+      await navigator.clipboard.writeText(safeUrl);
+      setCopiedLinkId(item.id);
+      window.setTimeout(() => {
+        setCopiedLinkId((current) => (current === item.id ? null : current));
+      }, 2000);
+    } catch {
+      // Clipboard API unavailable in restricted context
+    }
+  };
+
+  const handleSuggestRegistrationNumber = () => {
+    const now = new Date();
+    const ym = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const rand = String(Math.floor(1000 + Math.random() * 9000));
+    setPsRegNumber(`PS-${ym}-${rand}`);
+  };
 
   const resetCreateForm = () => {
     setPsCedula('');
@@ -309,6 +426,21 @@ export default function AdminPazYSalvoSection({
     const file = e.dataTransfer.files?.[0];
     if (file) {
       void onUploadBulkFile(file);
+    }
+  };
+
+  const handleDriveUrlSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!onImportDriveUrl || importing) return;
+    const cleaned = driveUrlInput.trim();
+    if (!cleaned) {
+      setDriveUrlError('Pega primero el enlace compartido de Google Drive o Google Sheets.');
+      return;
+    }
+    setDriveUrlError('');
+    const ok = await onImportDriveUrl(cleaned);
+    if (ok) {
+      setDriveUrlInput('');
     }
   };
 
@@ -533,6 +665,60 @@ export default function AdminPazYSalvoSection({
               </div>
             </div>
 
+            {/* Bulk Selection Action Bar */}
+            {selectedItems.length > 0 && (
+              <div className="rounded-xl border border-brand/25 bg-brand/5 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
+                  <span className="font-bold text-brand-dark tabular-nums">
+                    {selectedItems.length} certificado(s) seleccionado(s)
+                  </span>
+                  {selectedUniqueCedulasCount > 0 && (
+                    <span className="text-ink-muted tabular-nums">
+                      · {selectedUniqueCedulasCount} titular(es)
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {selectedItems.length < items.length && (
+                    <button
+                      type="button"
+                      onClick={selectEveryItem}
+                      className="px-3 py-1.5 rounded-lg border border-border-subtle bg-surface hover:bg-surface-secondary text-xs font-semibold text-brand transition-colors cursor-pointer"
+                    >
+                      Seleccionar todos ({items.length})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onExportCsv(selectedItems, 'seleccionados')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border-subtle bg-surface hover:bg-surface-secondary text-xs font-semibold text-ink transition-colors cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-brand shrink-0" />
+                    <span>Exportar seleccionados</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedIds(new Set())}
+                    className="px-3 py-1.5 rounded-lg border border-border-subtle bg-surface hover:bg-surface-secondary text-xs font-semibold text-ink-muted hover:text-ink transition-colors cursor-pointer"
+                  >
+                    Limpiar selección
+                  </button>
+                  {onDeletePazBulk && (
+                    <button
+                      type="button"
+                      disabled={!isFirebaseAdmin || bulkDeleting}
+                      onClick={() => setBulkDeleteConfirmOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Eliminar seleccionados ({selectedItems.length})</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Certificates Data Table */}
             {loading ? (
               <div className="rounded-xl border border-border-subtle bg-surface-secondary py-12 px-4 text-center text-sm text-ink-muted">
@@ -566,9 +752,21 @@ export default function AdminPazYSalvoSection({
             ) : (
               <div className="rounded-xl border border-border-subtle bg-surface overflow-hidden">
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse min-w-[780px]">
+                  <table className="w-full text-left border-collapse min-w-[820px]">
                     <thead>
-                      <tr className="bg-surface-secondary border-b border-border-subtle text-xs font-semibold text-ink-muted">
+                      <tr className="bg-surface-secondary border-b border-border-subtle text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+                        <th className="py-3 pl-4 pr-2 w-10">
+                          <input
+                            type="checkbox"
+                            aria-label="Seleccionar todos los certificados visibles"
+                            checked={allFilteredSelected}
+                            ref={(el) => {
+                              if (el) el.indeterminate = someFilteredSelected;
+                            }}
+                            onChange={toggleSelectAllFiltered}
+                            className="w-4 h-4 rounded border-border-subtle text-brand focus:ring-brand cursor-pointer"
+                          />
+                        </th>
                         <th className="py-3 px-4">Cédula</th>
                         <th className="py-3 px-4">Registro</th>
                         <th className="py-3 px-4">Certificado</th>
@@ -581,12 +779,30 @@ export default function AdminPazYSalvoSection({
                         const safeHref = sanitizeExternalUrl(item.downloadUrl);
                         const isConfirmingDelete = confirmDeleteId === item.id;
                         const isDeleting = deletingId === item.id;
+                        const isRowSelected = selectedIds.has(item.id);
+                        const isLinkCopied = copiedLinkId === item.id;
 
                         return (
                           <tr
                             key={item.id}
-                            className="hover:bg-surface-secondary/60 transition-colors"
+                            className={`transition-colors ${
+                              isRowSelected
+                                ? 'bg-brand/5 hover:bg-brand/10'
+                                : 'hover:bg-surface-secondary/60'
+                            }`}
                           >
+                            <td className="py-3.5 pl-4 pr-2 w-10 align-top">
+                              <input
+                                type="checkbox"
+                                aria-label={`Seleccionar certificado ${item.registrationNumber}${
+                                  item.cedula ? ` de ${item.cedula}` : ''
+                                }`}
+                                checked={isRowSelected}
+                                onChange={() => toggleSelectItem(item.id)}
+                                className="w-4 h-4 mt-0.5 rounded border-border-subtle text-brand focus:ring-brand cursor-pointer"
+                              />
+                            </td>
+
                             <td className="py-3.5 px-4 whitespace-nowrap align-top">
                               {item.cedula ? (
                                 <span className="font-bold text-brand-dark tabular-nums">
@@ -656,6 +872,21 @@ export default function AdminPazYSalvoSection({
                                 </div>
                               ) : (
                                 <div className="inline-flex items-center gap-1.5">
+                                  {safeHref !== '#' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleCopyDownloadUrl(item)}
+                                      title={isLinkCopied ? 'Enlace copiado' : 'Copiar enlace'}
+                                      aria-label={`Copiar enlace de ${item.name}`}
+                                      className="p-1.5 rounded-lg border border-border-subtle bg-surface hover:bg-surface-secondary text-ink-muted hover:text-brand transition-colors cursor-pointer"
+                                    >
+                                      {isLinkCopied ? (
+                                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                      ) : (
+                                        <Copy className="w-3.5 h-3.5" />
+                                      )}
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     disabled={isDeleting}
@@ -684,6 +915,21 @@ export default function AdminPazYSalvoSection({
                     </tbody>
                   </table>
                 </div>
+
+                {/* Table Footer */}
+                <div className="px-4 py-2.5 bg-surface-secondary/70 border-t border-border-subtle flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+                  <span className="tabular-nums">
+                    Mostrando <strong className="text-ink">{filteredItems.length}</strong> de{' '}
+                    <strong className="text-ink">{items.length}</strong> certificado(s)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSubTab('carga-masiva')}
+                    className="font-semibold text-brand hover:underline cursor-pointer"
+                  >
+                    Ir a carga masiva / exportar →
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -710,10 +956,8 @@ export default function AdminPazYSalvoSection({
 
             {/* Section 1: Titular y certificado */}
             <section className="rounded-2xl border border-border-subtle bg-surface p-5 sm:p-6 space-y-4">
-              <div className="flex items-center gap-2.5 pb-3 border-b border-border-subtle">
-                <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-brand/10 text-brand text-xs font-extrabold tabular-nums">
-                  1
-                </span>
+              <div className="flex items-start gap-2.5 pb-3 border-b border-border-subtle">
+                <span className="text-xs font-extrabold text-brand tabular-nums mt-0.5">01</span>
                 <div>
                   <h4 className="text-sm font-bold text-brand-dark">Titular y certificado</h4>
                   <p className="text-xs text-ink-muted">
@@ -744,12 +988,21 @@ export default function AdminPazYSalvoSection({
                 </div>
 
                 <div>
-                  <label
-                    htmlFor="ps-registro"
-                    className="block text-xs font-semibold text-ink mb-1.5"
-                  >
-                    Número de registro *
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label
+                      htmlFor="ps-registro"
+                      className="block text-xs font-semibold text-ink"
+                    >
+                      Número de registro *
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleSuggestRegistrationNumber}
+                      className="text-[11px] font-semibold text-brand hover:underline cursor-pointer"
+                    >
+                      Generar código
+                    </button>
+                  </div>
                   <input
                     id="ps-registro"
                     type="text"
@@ -783,10 +1036,8 @@ export default function AdminPazYSalvoSection({
 
             {/* Section 2: Enlace y descripción */}
             <section className="rounded-2xl border border-border-subtle bg-surface p-5 sm:p-6 space-y-4">
-              <div className="flex items-center gap-2.5 pb-3 border-b border-border-subtle">
-                <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-brand/10 text-brand text-xs font-extrabold tabular-nums">
-                  2
-                </span>
+              <div className="flex items-start gap-2.5 pb-3 border-b border-border-subtle">
+                <span className="text-xs font-extrabold text-brand tabular-nums mt-0.5">02</span>
                 <div>
                   <h4 className="text-sm font-bold text-brand-dark">Enlace y descripción</h4>
                   <p className="text-xs text-ink-muted">
@@ -854,7 +1105,7 @@ export default function AdminPazYSalvoSection({
         )}
 
         {/* =================================================================== */}
-        {/* SUB-TAB 3: CARGA MASIVA (PLANTILLA + SUBIR CSV + EXPORTAR)          */}
+        {/* SUB-TAB 3: CARGA MASIVA (PLANTILLA + EXCEL/DRIVE + EXPORTAR)        */}
         {/* =================================================================== */}
         {subTab === 'carga-masiva' && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
@@ -862,9 +1113,7 @@ export default function AdminPazYSalvoSection({
             <div className="rounded-2xl border border-border-subtle bg-surface-secondary p-5 sm:p-6 flex flex-col justify-between gap-5">
               <div className="space-y-3">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-lg bg-brand/10 text-brand flex items-center justify-center shrink-0">
-                    <FileSpreadsheet className="w-5 h-5" />
-                  </div>
+                  <FileSpreadsheet className="w-5 h-5 text-brand shrink-0" />
                   <div>
                     <h4 className="text-base font-bold text-brand-dark">1. Descargar plantilla</h4>
                     <p className="text-xs text-ink-muted">plantilla_paz_y_salvo_ulep.csv</p>
@@ -907,28 +1156,28 @@ export default function AdminPazYSalvoSection({
               </button>
             </div>
 
-            {/* Card 2: Upload Bulk CSV List */}
+            {/* Card 2: Upload Any Excel Workbook, CSV, or External Google Drive Link */}
             <div className="rounded-2xl border border-border-subtle bg-surface-secondary p-5 sm:p-6 flex flex-col justify-between gap-5">
               <div className="space-y-3">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-lg bg-brand/10 text-brand flex items-center justify-center shrink-0">
-                    <Upload className="w-5 h-5" />
-                  </div>
+                  <Upload className="w-5 h-5 text-brand shrink-0" />
                   <div>
-                    <h4 className="text-base font-bold text-brand-dark">2. Subir lista CSV</h4>
-                    <p className="text-xs text-ink-muted">Hasta 500 registros por carga</p>
+                    <h4 className="text-base font-bold text-brand-dark">
+                      2. Subir libro Excel o Drive
+                    </h4>
+                    <p className="text-xs text-ink-muted">Hasta 500 registros · máx. 10 MB</p>
                   </div>
                 </div>
 
                 <p className="text-xs text-ink-muted leading-relaxed">
-                  Carga el archivo CSV diligenciado para publicar los certificados en Firestore y
-                  habilitar su consulta por cédula.
+                  Carga cualquier formato de libro de Excel o CSV desde tu equipo, o importa
+                  directamente desde un enlace externo de Google Drive o Google Sheets.
                 </p>
 
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".csv,text/csv"
+                  accept={EXCEL_FILE_ACCEPT}
                   onChange={handleFileInputChange}
                   className="hidden"
                 />
@@ -949,42 +1198,91 @@ export default function AdminPazYSalvoSection({
                       fileInputRef.current?.click();
                     }
                   }}
-                  className={`rounded-xl border-2 border-dashed p-6 text-center transition-colors cursor-pointer ${
+                  className={`rounded-xl border-2 border-dashed p-5 text-center transition-colors cursor-pointer ${
                     dragActive
                       ? 'border-brand bg-brand/5'
                       : 'border-border-subtle bg-surface hover:border-brand/60'
                   }`}
                 >
-                  <Upload className="w-6 h-6 text-brand mx-auto mb-2" />
+                  <FileSpreadsheet className="w-6 h-6 text-brand mx-auto mb-2" />
                   <p className="text-xs font-bold text-ink">
                     {importing
-                      ? 'Subiendo registros a Firestore...'
-                      : 'Arrastra tu archivo CSV aquí o haz clic'}
+                      ? 'Procesando y subiendo certificados...'
+                      : 'Arrastra cualquier libro Excel o CSV aquí'}
                   </p>
                   <p className="text-[11px] text-ink-muted mt-1">
-                    Compatible con comas (,) y punto y coma (;)
+                    Compatible con .xlsx, .xls, .xlsm, .xlsb, .ods, .csv y .tsv
                   </p>
                 </div>
+
+                <button
+                  type="button"
+                  disabled={importing || !isFirebaseAdmin}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-brand hover:bg-brand-hover disabled:opacity-60 text-on-brand text-sm font-semibold transition-colors cursor-pointer"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>
+                    {importing ? 'Subiendo registros...' : 'Seleccionar libro Excel / CSV'}
+                  </span>
+                </button>
               </div>
 
-              <button
-                type="button"
-                disabled={importing || !isFirebaseAdmin}
-                onClick={() => fileInputRef.current?.click()}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-brand hover:bg-brand-hover disabled:opacity-60 text-on-brand text-sm font-semibold transition-colors cursor-pointer"
-              >
-                <Upload className="w-4 h-4" />
-                <span>{importing ? 'Subiendo registros...' : 'Seleccionar archivo CSV'}</span>
-              </button>
+              {onImportDriveUrl && (
+                <form
+                  onSubmit={handleDriveUrlSubmit}
+                  className="pt-4 border-t border-border-subtle space-y-2.5"
+                  noValidate
+                >
+                  <label
+                    htmlFor="paz-bulk-drive-url-input"
+                    className="flex items-center gap-1.5 text-xs font-bold text-brand-dark"
+                  >
+                    <Link2 className="w-4 h-4 text-brand shrink-0" />
+                    <span>O importar desde enlace externo de Google Drive</span>
+                  </label>
+                  <input
+                    id="paz-bulk-drive-url-input"
+                    type="url"
+                    inputMode="url"
+                    autoComplete="off"
+                    value={driveUrlInput}
+                    onChange={(e) => {
+                      setDriveUrlInput(e.target.value);
+                      if (driveUrlError) setDriveUrlError('');
+                    }}
+                    disabled={importing || !isFirebaseAdmin}
+                    placeholder="https://drive.google.com/file/d/... o Google Sheets"
+                    className="w-full px-3 py-2 rounded-lg bg-surface border border-border-subtle text-xs text-ink placeholder:text-ink-muted/70 focus:outline-none focus:border-brand"
+                  />
+                  {driveUrlError && (
+                    <p role="alert" className="text-[11px] font-medium text-red-700">
+                      {driveUrlError}
+                    </p>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={importing || !isFirebaseAdmin || !driveUrlInput.trim()}
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg border border-brand/30 bg-surface hover:bg-brand/5 disabled:opacity-50 text-brand-dark text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    <Link2 className="w-3.5 h-3.5 text-brand shrink-0" />
+                    <span>
+                      {importing ? 'Importando desde Drive...' : 'Cargar desde Google Drive'}
+                    </span>
+                  </button>
+                  <p className="text-[11px] text-ink-muted leading-snug">
+                    Comparte el libro en Drive como <strong>Cualquier persona con el enlace</strong>{' '}
+                    (Lector).
+                  </p>
+                </form>
+              )}
             </div>
 
             {/* Card 3: Export Certificates CSV */}
             <div className="rounded-2xl border border-border-subtle bg-surface-secondary p-5 sm:p-6 flex flex-col justify-between gap-5">
               <div className="space-y-3">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-lg bg-brand/10 text-brand flex items-center justify-center shrink-0">
-                    <Download className="w-5 h-5" />
-                  </div>
+                  <Download className="w-5 h-5 text-brand shrink-0" />
                   <div>
                     <h4 className="text-base font-bold text-brand-dark">3. Exportar registros</h4>
                     <p className="text-xs text-ink-muted">Respaldo completo en CSV</p>
@@ -1182,6 +1480,100 @@ export default function AdminPazYSalvoSection({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* BULK DELETE CERTIFICATES CONFIRMATION MODAL                         */}
+      {/* =================================================================== */}
+      {bulkDeleteConfirmOpen && selectedItems.length > 0 && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="bulk-delete-paz-modal-title"
+          onClick={() => {
+            if (!bulkDeleting) setBulkDeleteConfirmOpen(false);
+          }}
+          className="fixed inset-0 z-[10000] bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-border-subtle bg-surface shadow-2xl overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-border-subtle flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Trash2 className="w-5 h-5 text-red-600 shrink-0" />
+                <h3
+                  id="bulk-delete-paz-modal-title"
+                  className="text-base font-extrabold text-brand-dark"
+                >
+                  Eliminar certificados masivamente
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={bulkDeleting}
+                onClick={() => setBulkDeleteConfirmOpen(false)}
+                aria-label="Cerrar ventana"
+                className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-surface-secondary cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <p className="text-xs sm:text-sm text-ink leading-relaxed">
+                Estás a punto de eliminar permanentemente{' '}
+                <strong className="text-red-700">{selectedItems.length} certificado(s)</strong>
+                {selectedUniqueCedulasCount > 0 ? (
+                  <>
+                    {' '}
+                    correspondientes a{' '}
+                    <strong className="text-brand-dark">
+                      {selectedUniqueCedulasCount} titular(es)
+                    </strong>
+                  </>
+                ) : null}
+                . Esta acción no se puede deshacer.
+              </p>
+
+              <div className="rounded-xl border border-border-subtle bg-surface-secondary p-3 space-y-1.5 max-h-40 overflow-y-auto text-xs">
+                {selectedItems.slice(0, 6).map((item) => (
+                  <p key={item.id} className="text-ink truncate tabular-nums">
+                    <strong>{item.cedula ? `C.C. ${item.cedula}` : 'Sin cédula'}</strong> · Reg.{' '}
+                    {item.registrationNumber} · {item.name}
+                  </p>
+                ))}
+                {selectedItems.length > 6 && (
+                  <p className="text-ink-muted font-semibold pt-0.5">
+                    + {selectedItems.length - 6} certificado(s) adicional(es)
+                  </p>
+                )}
+              </div>
+
+              <div className="pt-2 border-t border-border-subtle flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  disabled={bulkDeleting}
+                  onClick={() => setBulkDeleteConfirmOpen(false)}
+                  className="px-4 py-2 rounded-lg border border-border-subtle bg-surface hover:bg-surface-secondary text-ink text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkDeleting}
+                  onClick={() => void handleConfirmBulkDelete()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4 shrink-0" />
+                  <span>
+                    {bulkDeleting ? 'Eliminando...' : `Sí, eliminar (${selectedItems.length})`}
+                  </span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

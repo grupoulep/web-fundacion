@@ -810,6 +810,290 @@
         "text",
         "createdAt"
       ]
+    },
+    "EmpresaChatPublicSettings": {
+      "title": "EmpresaChatPublicSettings",
+      "description": "Configuración pública en tiempo real de la línea de chat de Fundación ULEP (estado activo/WhatsApp, bienvenida y flujo publicado).",
+      "type": "object",
+      "properties": {
+        "isChatOnline": {
+          "type": "boolean",
+          "description": "Indica si el chat en línea está activo (true) o redirige a WhatsApp (false)."
+        },
+        "whatsappPhone": {
+          "type": "string",
+          "description": "Número de WhatsApp institucional sin símbolos.",
+          "maxLength": 30
+        },
+        "whatsappMessage": {
+          "type": "string",
+          "description": "Mensaje predeterminado al abrir WhatsApp.",
+          "maxLength": 500
+        },
+        "welcomeTitle": {
+          "type": "string",
+          "description": "Título principal mostrado en el widget de chat.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "welcomeSubtitle": {
+          "type": "string",
+          "description": "Subtítulo visible en el encabezado del chat.",
+          "maxLength": 160
+        },
+        "flowEnabled": {
+          "type": "boolean",
+          "description": "Indica si el flujo interactivo inicial está habilitado para visitantes."
+        },
+        "flowStartNodeId": {
+          "type": "string",
+          "description": "Identificador del nodo inicial del flujo publicado.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "flowNodes": {
+          "type": "array",
+          "description": "Lista acotada (máximo 40 nodos) del flujo publicado para visitantes."
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "UID del administrador que actualizó la configuración.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha y hora de última actualización generada por el servidor."
+        }
+      },
+      "required": [
+        "isChatOnline",
+        "whatsappPhone",
+        "whatsappMessage",
+        "welcomeTitle",
+        "welcomeSubtitle",
+        "flowEnabled",
+        "flowStartNodeId",
+        "flowNodes",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "EmpresaChatFlow": {
+      "title": "EmpresaChatFlow",
+      "description": "Flujo visual guardado en el constructor de Flujos de Chats de Modo Empresa (exclusivo para administradores).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "startNodeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "nodes": {
+          "type": "array",
+          "description": "Lista acotada (máximo 40 nodos) de piezas del flujo."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "description",
+        "isActive",
+        "startNodeId",
+        "nodes",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "EmpresaChatShortcut": {
+      "title": "EmpresaChatShortcut",
+      "description": "Atajo rápido de respuesta configurado para los asesores en Modo Empresa.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "trigger": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "trigger",
+        "title",
+        "text",
+        "sortOrder",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "ChatSessionPrivateContact": {
+      "title": "ChatSessionPrivateContact",
+      "description": "Ficha privada con datos personales del visitante asociada a una sesión de chat (aislada del documento público; acceso exclusivo para administradores).",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]{20,64}$"
+        },
+        "fullName": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "documentId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "personType": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "observations": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "sessionId",
+        "fullName",
+        "documentId",
+        "phone",
+        "email",
+        "city",
+        "personType",
+        "observations",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "ChatSessionInternalNote": {
+      "title": "ChatSessionInternalNote",
+      "description": "Nota interna del equipo de Fundación ULEP sobre una conversación (nunca visible para el visitante).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]{20,64}$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "authorUsername": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "sessionId",
+        "authorName",
+        "authorUsername",
+        "authorUid",
+        "text",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -860,6 +1144,26 @@
     "/chat_sessions/{sessionId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
       "description": "Subcolección inmutable de mensajes pertenecientes a una sesión de chat en vivo."
+    },
+    "/empresa_chat_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/EmpresaChatPublicSettings" },
+      "description": "Configuración pública de la línea de chat y flujo activo (documento exacto 'public'; escritura exclusiva para administradores)."
+    },
+    "/empresa_chat_flows/{flowId}": {
+      "schema": { "$ref": "#/entities/EmpresaChatFlow" },
+      "description": "Catálogo de flujos conversacionales guardados en Modo Empresa (acceso exclusivo para administradores)."
+    },
+    "/empresa_chat_shortcuts/{shortcutId}": {
+      "schema": { "$ref": "#/entities/EmpresaChatShortcut" },
+      "description": "Catálogo de atajos rápidos de respuesta para asesores en Modo Empresa (acceso exclusivo para administradores)."
+    },
+    "/chat_sessions_private/{sessionId}": {
+      "schema": { "$ref": "#/entities/ChatSessionPrivateContact" },
+      "description": "Ficha privada de contacto del visitante (PII aislada; acceso exclusivo para administradores)."
+    },
+    "/chat_sessions_private/{sessionId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/ChatSessionInternalNote" },
+      "description": "Subcolección de notas internas del equipo asociadas a una sesión de chat (acceso exclusivo para administradores)."
     }
   }
 }

@@ -43,7 +43,9 @@ import {
   fetchEmpresaSessionMessages,
   fetchEmpresaSessions,
   fetchEmpresaShortcuts,
+  isEmpresaFirestoreMode,
   loginEmpresaAccount,
+  loginEmpresaWithGoogle,
   logoutEmpresaAccount,
   markEmpresaSessionRead,
   openEmpresaEventSource,
@@ -65,7 +67,7 @@ import {
   type InternalChatNote,
   type PublicChatConfig,
 } from '../types/empresaChat';
-import { API_BASE_URL, shouldUseSameOriginApi } from '../lib/apiUrl';
+import { isSupabaseConfigured } from '../lib/supabase';
 import EmpresaFlowBuilderPanel from './EmpresaFlowBuilderPanel';
 import EmpresaConfigUsersPanel from './EmpresaConfigUsersPanel';
 import EmpresaChatSidePanel from './EmpresaChatSidePanel';
@@ -211,6 +213,10 @@ export default function EmpresaChatPortalModal({
       const res = await fetchEmpresaAuthStatus(existingToken);
       setConfigured(Boolean(res.configured));
       if (res.authenticated && res.user) {
+        if (res.token && !existingToken) {
+          authTokenRef.current = res.token;
+          setAuthToken(res.token);
+        }
         setCurrentUser(res.user);
         setActivePanel((prev) => {
           const allowed =
@@ -251,16 +257,8 @@ export default function EmpresaChatPortalModal({
   }, [isOpen]);
 
   // Load Línea & Chat data upon authentication
-  const hasBackendServer = shouldUseSameOriginApi() || Boolean(API_BASE_URL);
-
   const refreshLineAndSessions = useCallback(
     async (token: string, user: EmpresaOperatorProfile) => {
-      if (!hasBackendServer) {
-        setSessionsError(
-          'Sesión iniciada correctamente. Las funciones de chat en vivo requieren vincular el servidor de chat (VITE_API_BASE_URL).'
-        );
-        return;
-      }
       if (user.isOwner || user.permLinea) {
         try {
           const lineData = await fetchEmpresaLineData(token);
@@ -288,7 +286,7 @@ export default function EmpresaChatPortalModal({
         }
       }
     },
-    [hasBackendServer]
+    []
   );
 
   useEffect(() => {
@@ -296,9 +294,9 @@ export default function EmpresaChatPortalModal({
     void refreshLineAndSessions(authToken, currentUser);
   }, [isOpen, authToken, currentUser, refreshLineAndSessions]);
 
-  // Real-time SSE connection for authenticated Modo Empresa operators
+  // Real-time stream connection for authenticated Modo Empresa operators
   useEffect(() => {
-    if (!isOpen || !authToken || !currentUser || !hasBackendServer) return;
+    if (!isOpen || !authToken || !currentUser) return;
     let es: EventSource | null = null;
     let cancelled = false;
 
@@ -580,6 +578,25 @@ export default function EmpresaChatPortalModal({
     } catch (err) {
       setAuthError(
         err instanceof Error ? err.message : 'No se pudo iniciar sesión en Modo Empresa.'
+      );
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    setAuthError('');
+    setAuthSubmitting(true);
+    try {
+      const res = await loginEmpresaWithGoogle();
+      setConfigured(true);
+      authTokenRef.current = res.token;
+      setAuthToken(res.token);
+      setCurrentUser(res.user);
+      setActivePanel(getFirstAllowedPanel(res.user));
+    } catch (err) {
+      setAuthError(
+        err instanceof Error ? err.message : 'No se pudo iniciar sesión con Google.'
       );
     } finally {
       setAuthSubmitting(false);
@@ -951,7 +968,9 @@ export default function EmpresaChatPortalModal({
             </div>
 
             <p className="text-[12px] text-white/55 hidden lg:block">
-              Acceso protegido con usuario y contraseña · Fundación ULEP
+              {isEmpresaFirestoreMode
+                ? 'Acceso protegido con cuenta institucional · Fundación ULEP'
+                : 'Acceso protegido con usuario y contraseña · Fundación ULEP'}
             </p>
           </div>
 
@@ -966,18 +985,21 @@ export default function EmpresaChatPortalModal({
               <span>Volver al sitio</span>
             </button>
 
-            <form
-              onSubmit={handleAuthSubmit}
-              className="w-full max-w-md bg-white rounded-2xl border border-border-subtle p-6 sm:p-8 shadow-lg space-y-5"
-            >
+            <div className="w-full max-w-md bg-white rounded-2xl border border-border-subtle p-6 sm:p-8 shadow-lg space-y-5">
               <div className="space-y-1.5">
                 <h2 className="font-display text-[22px] font-bold text-brand-dark tracking-tight">
-                  {configured ? 'Iniciar sesión' : 'Configurar cuenta principal'}
+                  {isEmpresaFirestoreMode
+                    ? 'Ingresar a Modo Empresa'
+                    : configured
+                      ? 'Iniciar sesión'
+                      : 'Configurar cuenta principal'}
                 </h2>
                 <p className="text-[13.5px] text-ink-muted leading-relaxed">
-                  {configured
-                    ? 'Ingresa tu usuario y contraseña autorizados para entrar a Modo Empresa.'
-                    : 'Crea por única vez el usuario y contraseña principal de Modo Empresa.'}
+                  {isEmpresaFirestoreMode
+                    ? 'Accede con la cuenta de Google institucional autorizada para gestionar la línea, chats en vivo y flujos en tiempo real.'
+                    : configured
+                      ? 'Ingresa tu usuario y contraseña autorizados para entrar a Modo Empresa.'
+                      : 'Crea por única vez el usuario y contraseña principal de Modo Empresa.'}
                 </p>
               </div>
 
@@ -997,120 +1019,185 @@ export default function EmpresaChatPortalModal({
                 </div>
               )}
 
-              {!configured && (
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="empresa-setup-name"
-                    className="block text-[12.5px] font-semibold text-brand-dark"
-                  >
-                    Nombre del administrador
-                  </label>
-                  <input
-                    id="empresa-setup-name"
-                    type="text"
-                    value={displayNameInput}
-                    onChange={(e) => setDisplayNameInput(e.target.value)}
-                    maxLength={100}
-                    placeholder="Ej. Coordinación ULEP"
-                    required
-                    className="w-full rounded-xl border border-border-subtle bg-white px-3.5 py-2.5 text-[14px] text-ink focus:outline-none focus:ring-2 focus:ring-brand"
-                  />
-                </div>
-              )}
-
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="empresa-login-user"
-                  className="block text-[12.5px] font-semibold text-brand-dark"
-                >
-                  Usuario
-                </label>
-                <div className="relative">
-                  <User className="w-4 h-4 text-ink-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    id="empresa-login-user"
-                    type="text"
-                    autoComplete="username"
-                    value={usernameInput}
-                    onChange={(e) => setUsernameInput(e.target.value)}
-                    maxLength={80}
-                    placeholder="Ingresa tu usuario"
-                    required
-                    className="w-full rounded-xl border border-border-subtle bg-white pl-10 pr-3.5 py-2.5 text-[14px] text-ink focus:outline-none focus:ring-2 focus:ring-brand"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="empresa-login-pass"
-                  className="block text-[12.5px] font-semibold text-brand-dark"
-                >
-                  Contraseña
-                </label>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-ink-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    id="empresa-login-pass"
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete={configured ? 'current-password' : 'new-password'}
-                    value={passwordInput}
-                    onChange={(e) => setPasswordInput(e.target.value)}
-                    maxLength={128}
-                    placeholder="••••••••"
-                    required
-                    className="w-full rounded-xl border border-border-subtle bg-white pl-10 pr-10 py-2.5 text-[14px] text-ink focus:outline-none focus:ring-2 focus:ring-brand"
-                  />
+              {isEmpresaFirestoreMode && (
+                <div className="space-y-3">
                   <button
                     type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-muted hover:text-brand-dark cursor-pointer"
+                    onClick={() => void handleGoogleSignIn()}
+                    disabled={authSubmitting}
+                    className="w-full inline-flex items-center justify-center gap-2.5 rounded-xl bg-brand-dark hover:bg-brand disabled:opacity-60 text-white font-semibold text-[14.5px] py-3 px-5 transition-colors cursor-pointer"
                   >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    {authSubmitting ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Verificando cuenta...</span>
+                      </>
+                    ) : (
+                      <>
+                        <svg
+                          viewBox="0 0 24 24"
+                          aria-hidden="true"
+                          className="w-4 h-4 shrink-0"
+                        >
+                          <path
+                            fill="#EA4335"
+                            d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.8-5.5 3.8-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.2.8 3.9 1.5l2.7-2.6C16.9 3.2 14.7 2.2 12 2.2 6.6 2.2 2.2 6.6 2.2 12s4.4 9.8 9.8 9.8c5.7 0 9.4-4 9.4-9.6 0-.6-.1-1.1-.2-1.6H12Z"
+                          />
+                          <path
+                            fill="#34A853"
+                            d="M3.3 7.3 6.5 9.6C7.4 7.4 9.5 5.9 12 5.9c1.9 0 3.2.8 3.9 1.5l2.7-2.6C16.9 3.2 14.7 2.2 12 2.2 8.2 2.2 4.9 4.3 3.3 7.3Z"
+                          />
+                          <path
+                            fill="#FBBC05"
+                            d="M12 21.8c2.6 0 4.8-.9 6.4-2.4l-3-2.5c-.8.6-1.9 1-3.4 1-2.6 0-4.7-1.7-5.5-4.1l-3.2 2.4c1.6 3.3 5 5.6 8.7 5.6Z"
+                          />
+                          <path
+                            fill="#4285F4"
+                            d="M21.4 12.2c0-.7-.1-1.3-.2-2H12v3.9h5.5c-.3 1.4-1.1 2.5-2.1 3.2l3 2.5c1.8-1.6 3-4.1 3-7.6Z"
+                          />
+                        </svg>
+                        <span>Continuar con Google autorizado</span>
+                      </>
+                    )}
                   </button>
-                </div>
-              </div>
-
-              {!configured && (
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="empresa-setup-pass2"
-                    className="block text-[12.5px] font-semibold text-brand-dark"
-                  >
-                    Confirmar contraseña
-                  </label>
-                  <input
-                    id="empresa-setup-pass2"
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete="new-password"
-                    value={confirmPasswordInput}
-                    onChange={(e) => setConfirmPasswordInput(e.target.value)}
-                    maxLength={128}
-                    placeholder="Repite la contraseña"
-                    required
-                    className="w-full rounded-xl border border-border-subtle bg-white px-3.5 py-2.5 text-[14px] text-ink focus:outline-none focus:ring-2 focus:ring-brand"
-                  />
+                  <p className="text-[12px] text-ink-muted text-center leading-relaxed">
+                    Conexión directa en tiempo real para el equipo de Fundación ULEP.
+                  </p>
                 </div>
               )}
 
-              <button
-                type="submit"
-                disabled={authSubmitting}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-brand-dark hover:bg-brand disabled:opacity-60 text-white font-semibold text-[14.5px] py-3 px-5 transition-colors cursor-pointer"
-              >
-                {authSubmitting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Verificando...</span>
-                  </>
-                ) : (
-                  <span>
-                    {configured ? 'Ingresar a Modo Empresa' : 'Guardar acceso e ingresar'}
-                  </span>
-                )}
-              </button>
-            </form>
+              {(!isEmpresaFirestoreMode || isSupabaseConfigured) && (
+                <form onSubmit={handleAuthSubmit} className="space-y-4">
+                  {isEmpresaFirestoreMode && isSupabaseConfigured && (
+                    <div className="flex items-center gap-3 pt-1">
+                      <span className="h-px flex-1 bg-slate-200" aria-hidden="true" />
+                      <span className="text-[11.5px] font-medium text-ink-muted">
+                        o con correo y contraseña
+                      </span>
+                      <span className="h-px flex-1 bg-slate-200" aria-hidden="true" />
+                    </div>
+                  )}
+
+                  {!configured && !isEmpresaFirestoreMode && (
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="empresa-setup-name"
+                        className="block text-[12.5px] font-semibold text-brand-dark"
+                      >
+                        Nombre del administrador
+                      </label>
+                      <input
+                        id="empresa-setup-name"
+                        type="text"
+                        value={displayNameInput}
+                        onChange={(e) => setDisplayNameInput(e.target.value)}
+                        maxLength={100}
+                        placeholder="Ej. Coordinación ULEP"
+                        required
+                        className="w-full rounded-xl border border-border-subtle bg-white px-3.5 py-2.5 text-[14px] text-ink focus:outline-none focus:ring-2 focus:ring-brand"
+                      />
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="empresa-login-user"
+                      className="block text-[12.5px] font-semibold text-brand-dark"
+                    >
+                      Usuario
+                    </label>
+                    <div className="relative">
+                      <User className="w-4 h-4 text-ink-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        id="empresa-login-user"
+                        type="text"
+                        autoComplete="username"
+                        value={usernameInput}
+                        onChange={(e) => setUsernameInput(e.target.value)}
+                        maxLength={80}
+                        placeholder="Ingresa tu usuario"
+                        required
+                        className="w-full rounded-xl border border-border-subtle bg-white pl-10 pr-3.5 py-2.5 text-[14px] text-ink focus:outline-none focus:ring-2 focus:ring-brand"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="empresa-login-pass"
+                      className="block text-[12.5px] font-semibold text-brand-dark"
+                    >
+                      Contraseña
+                    </label>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-ink-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        id="empresa-login-pass"
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete={configured ? 'current-password' : 'new-password'}
+                        value={passwordInput}
+                        onChange={(e) => setPasswordInput(e.target.value)}
+                        maxLength={128}
+                        placeholder="••••••••"
+                        required
+                        className="w-full rounded-xl border border-border-subtle bg-white pl-10 pr-10 py-2.5 text-[14px] text-ink focus:outline-none focus:ring-2 focus:ring-brand"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-muted hover:text-brand-dark cursor-pointer"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {!configured && !isEmpresaFirestoreMode && (
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="empresa-setup-pass2"
+                        className="block text-[12.5px] font-semibold text-brand-dark"
+                      >
+                        Confirmar contraseña
+                      </label>
+                      <input
+                        id="empresa-setup-pass2"
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        value={confirmPasswordInput}
+                        onChange={(e) => setConfirmPasswordInput(e.target.value)}
+                        maxLength={128}
+                        placeholder="Repite la contraseña"
+                        required
+                        className="w-full rounded-xl border border-border-subtle bg-white px-3.5 py-2.5 text-[14px] text-ink focus:outline-none focus:ring-2 focus:ring-brand"
+                      />
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={authSubmitting}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-brand-dark hover:bg-brand disabled:opacity-60 text-white font-semibold text-[14.5px] py-3 px-5 transition-colors cursor-pointer"
+                  >
+                    {authSubmitting ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Verificando...</span>
+                      </>
+                    ) : (
+                      <span>
+                        {configured ? 'Ingresar a Modo Empresa' : 'Guardar acceso e ingresar'}
+                      </span>
+                    )}
+                  </button>
+                </form>
+              )}
+            </div>
           </div>
         </div>
       ) : (
