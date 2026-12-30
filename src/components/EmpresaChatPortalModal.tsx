@@ -80,6 +80,56 @@ interface EmpresaChatPortalModalProps {
 type EmpresaPanelId = 'linea' | 'chat' | 'flujos' | 'configuracion';
 type FilterMode = 'ALL' | 'OPEN' | 'CLOSED';
 
+const EMPRESA_PANEL_STATE_KEY = 'ulep_empresa_panel_state_v1';
+const VALID_EMPRESA_PANELS = new Set<EmpresaPanelId>([
+  'linea',
+  'chat',
+  'flujos',
+  'configuracion',
+]);
+
+interface SavedEmpresaPanelState {
+  activePanel: EmpresaPanelId;
+  sidebarCollapsed: boolean;
+  selectedSessionId: string | null;
+  filterMode: FilterMode;
+  sidePanelTab: 'datos' | 'notas';
+}
+
+function loadSavedEmpresaPanelState(): SavedEmpresaPanelState {
+  const fallback: SavedEmpresaPanelState = {
+    activePanel: 'linea',
+    sidebarCollapsed: false,
+    selectedSessionId: null,
+    filterMode: 'ALL',
+    sidePanelTab: 'datos',
+  };
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.sessionStorage.getItem(EMPRESA_PANEL_STATE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<SavedEmpresaPanelState>;
+    return {
+      activePanel:
+        parsed.activePanel && VALID_EMPRESA_PANELS.has(parsed.activePanel)
+          ? parsed.activePanel
+          : 'linea',
+      sidebarCollapsed: Boolean(parsed.sidebarCollapsed),
+      selectedSessionId:
+        typeof parsed.selectedSessionId === 'string' && parsed.selectedSessionId.trim()
+          ? parsed.selectedSessionId.trim()
+          : null,
+      filterMode:
+        parsed.filterMode === 'OPEN' || parsed.filterMode === 'CLOSED'
+          ? parsed.filterMode
+          : 'ALL',
+      sidePanelTab: parsed.sidePanelTab === 'notas' ? 'notas' : 'datos',
+    };
+  } catch {
+    return fallback;
+  }
+}
+
 function formatDateTimeShort(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
@@ -141,9 +191,13 @@ export default function EmpresaChatPortalModal({
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [authError, setAuthError] = useState('');
 
-  // Navigation & collapsible icon-only left rail
-  const [activePanel, setActivePanel] = useState<EmpresaPanelId>('linea');
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  // Navigation & collapsible icon-only left rail (restored across reloads)
+  const [activePanel, setActivePanel] = useState<EmpresaPanelId>(
+    () => loadSavedEmpresaPanelState().activePanel
+  );
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(
+    () => loadSavedEmpresaPanelState().sidebarCollapsed
+  );
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // Panel 1: Línea state
@@ -170,7 +224,9 @@ export default function EmpresaChatPortalModal({
   // Panel 2: Chat inbox state
   const [sessions, setSessions] = useState<EmpresaChatSessionDTO[]>([]);
   const [sessionsError, setSessionsError] = useState('');
-  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(
+    () => loadSavedEmpresaPanelState().selectedSessionId
+  );
   const [messages, setMessages] = useState<EmpresaChatMessageDTO[]>([]);
   const [replyDraft, setReplyDraft] = useState('');
   const [sendingReply, setSendingReply] = useState(false);
@@ -178,7 +234,9 @@ export default function EmpresaChatPortalModal({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
-  const [filterMode, setFilterMode] = useState<FilterMode>('ALL');
+  const [filterMode, setFilterMode] = useState<FilterMode>(
+    () => loadSavedEmpresaPanelState().filterMode
+  );
   const [creatingTestChat, setCreatingTestChat] = useState(false);
   const [simulatingVisitor, setSimulatingVisitor] = useState(false);
 
@@ -196,7 +254,25 @@ export default function EmpresaChatPortalModal({
   const [sidePanelOpen, setSidePanelOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1280 : true
   );
-  const [sidePanelTab, setSidePanelTab] = useState<'datos' | 'notas'>('datos');
+  const [sidePanelTab, setSidePanelTab] = useState<'datos' | 'notas'>(
+    () => loadSavedEmpresaPanelState().sidePanelTab
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const payload: SavedEmpresaPanelState = {
+        activePanel,
+        sidebarCollapsed,
+        selectedSessionId,
+        filterMode,
+        sidePanelTab,
+      };
+      window.sessionStorage.setItem(EMPRESA_PANEL_STATE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [activePanel, sidebarCollapsed, selectedSessionId, filterMode, sidePanelTab]);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const replyTextareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -612,6 +688,11 @@ export default function EmpresaChatPortalModal({
     setMessages([]);
     setReplyDraft('');
     setPasswordInput('');
+    try {
+      window.sessionStorage.removeItem(EMPRESA_PANEL_STATE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
   };
 
   // Línea handlers

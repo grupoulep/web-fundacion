@@ -233,7 +233,28 @@ export default function LiveChatWidget() {
   const [config, setConfig] = useState<PublicChatConfig>(DEFAULT_PUBLIC_CONFIG);
   const [configLoaded, setConfigLoaded] = useState(false);
 
-  const [isOpen, setIsOpen] = useState(false);
+  const [isOpen, setIsOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.sessionStorage.getItem('ulep_live_chat_open_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (isOpen) {
+        window.sessionStorage.setItem('ulep_live_chat_open_v1', '1');
+      } else {
+        window.sessionStorage.removeItem('ulep_live_chat_open_v1');
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [isOpen]);
+
   const [storedSession, setStoredSession] = useState<StoredVisitorSession | null>(() =>
     loadStoredVisitorSession()
   );

@@ -93,15 +93,59 @@ export default function EstudiantesPage() {
     }
   ];
 
-  // Courses search & filter state
+  // Courses search & filter state (restored across reloads)
   const [failedCourseImages, setFailedCourseImages] = useState<Record<string, boolean>>({});
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
+  const [selectedCategories, setSelectedCategories] = useState<string[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = window.sessionStorage.getItem('ulep_estudiantes_state_v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as { categories?: unknown };
+      return Array.isArray(parsed.categories)
+        ? parsed.categories.filter((c): c is string => typeof c === 'string')
+        : [];
+    } catch {
+      return [];
+    }
+  });
   const [filterOpen, setFilterOpen] = useState(false);
   const filterMenuRef = useRef<HTMLDivElement>(null);
 
-  // Course detail preview modal state
-  const [viewingCourse, setViewingCourse] = useState<CourseItem | null>(null);
+  // Course detail preview modal state (restored across reloads)
+  const [viewingCourse, setViewingCourse] = useState<CourseItem | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = window.sessionStorage.getItem('ulep_estudiantes_state_v1');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { viewingCourseId?: unknown };
+      if (typeof parsed.viewingCourseId === 'string') {
+        return INITIAL_COURSES.find((c) => c.id === parsed.viewingCourseId) ?? null;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return null;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (selectedCategories.length === 0 && !viewingCourse) {
+        window.sessionStorage.removeItem('ulep_estudiantes_state_v1');
+      } else {
+        window.sessionStorage.setItem(
+          'ulep_estudiantes_state_v1',
+          JSON.stringify({
+            categories: selectedCategories,
+            viewingCourseId: viewingCourse?.id ?? null,
+          })
+        );
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [selectedCategories, viewingCourse]);
 
   // Enrollment modal state
   const [enrollingCourse, setEnrollingCourse] = useState<CourseItem | null>(null);

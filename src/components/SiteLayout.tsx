@@ -48,7 +48,7 @@ interface SubItem {
 }
 
 interface NavGroup {
-  id: 'personas' | 'empresas';
+  id: 'personas' | 'estudiantes' | 'empresas';
   title: string;
   subtitle: string;
   subitems: SubItem[];
@@ -58,7 +58,7 @@ const navGroups: NavGroup[] = [
   {
     id: 'personas',
     title: 'Personas',
-    subtitle: 'Formación continua, trámites en línea y apoyo social',
+    subtitle: 'Trámites en línea, información institucional y apoyo social',
     subitems: [
       {
         label: 'Inicio',
@@ -66,14 +66,6 @@ const navGroups: NavGroup[] = [
         description:
           'Conoce Fundación ULEP, nuestra misión educativa, nuestra trayectoria institucional y el impacto social que impulsamos desde Popayán para estudiantes, emprendedores y comunidades de toda Colombia.',
         href: '/',
-        highlights: []
-      },
-      {
-        label: 'Cursos',
-        title: 'Cursos y Formación Práctica',
-        description:
-          'Explora nuestra oferta de programas virtuales prácticos en negocios, emprendimiento y desarrollo productivo, diseñados para fortalecer habilidades reales y acompañar tu crecimiento paso a paso.',
-        href: '/estudiantes.html',
         highlights: []
       },
       {
@@ -127,6 +119,21 @@ const navGroups: NavGroup[] = [
     ]
   },
   {
+    id: 'estudiantes',
+    title: 'Estudiantes',
+    subtitle: 'Formación continua y cursos virtuales prácticos',
+    subitems: [
+      {
+        label: 'Cursos',
+        title: 'Cursos y Formación Práctica',
+        description:
+          'Explora nuestra oferta de programas virtuales prácticos en negocios, emprendimiento y desarrollo productivo, diseñados para fortalecer habilidades reales y acompañar tu crecimiento paso a paso.',
+        href: '/estudiantes.html',
+        highlights: []
+      }
+    ]
+  },
+  {
     id: 'empresas',
     title: 'Empresas',
     subtitle: 'Convenios institucionales, proyectos y transparencia',
@@ -167,16 +174,38 @@ const navGroups: NavGroup[] = [
   }
 ];
 
+const EMPRESA_MODAL_STORAGE_KEY = 'ulep_empresa_chat_open_v1';
+
 export default function SiteLayout({ children, subHeader }: SiteLayoutProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeDesktopGroup, setActiveDesktopGroup] = useState<NavGroup['id'] | null>(null);
   const [hoveredSubLabel, setHoveredSubLabel] = useState<string | null>(null);
-  const [empresaChatOpen, setEmpresaChatOpen] = useState(false);
+  const [empresaChatOpen, setEmpresaChatOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.sessionStorage.getItem(EMPRESA_MODAL_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
   const [isScrolled, setIsScrolled] = useState(false);
   const hoverOpenedAtRef = useRef<number>(0);
   const closeTimeoutRef = useRef<number | null>(null);
   const org = getOrgData();
   const media = getMediaData();
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (empresaChatOpen) {
+        window.sessionStorage.setItem(EMPRESA_MODAL_STORAGE_KEY, '1');
+      } else {
+        window.sessionStorage.removeItem(EMPRESA_MODAL_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [empresaChatOpen]);
 
   const clearCloseTimeout = () => {
     if (closeTimeoutRef.current !== null) {
@@ -303,17 +332,12 @@ export default function SiteLayout({ children, subHeader }: SiteLayoutProps) {
               />
             </a>
 
-            {/* Desktop Navigation: Single Unified Button Split Down the Middle (Personas | Empresas) */}
+            {/* Desktop Navigation: Unified Segmented Pill (Personas | Estudiantes | Empresas) */}
             <nav
               aria-label="Navegación principal"
               className="hidden md:flex items-center justify-center flex-1 min-w-0"
             >
-              <div className="relative inline-grid grid-cols-2 items-stretch rounded-full overflow-hidden transition-all duration-300 ease-out bg-white border border-border-subtle shadow-[0_2px_10px_-3px_rgba(23,37,84,0.10)]">
-                {/* Full-Height Center Split Cut */}
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute left-1/2 top-0 bottom-0 -translate-x-1/2 w-px z-10 bg-border-subtle transition-colors duration-200"
-                />
+              <div className="relative inline-grid grid-cols-3 divide-x divide-border-subtle items-stretch rounded-full overflow-hidden transition-all duration-300 ease-out bg-white border border-border-subtle shadow-[0_2px_10px_-3px_rgba(23,37,84,0.10)]">
                 {navGroups.map((group) => {
                   const isOpen = activeDesktopGroup === group.id;
                   return (
@@ -326,7 +350,7 @@ export default function SiteLayout({ children, subHeader }: SiteLayoutProps) {
                         type="button"
                         aria-expanded={isOpen}
                         onClick={() => handleClickToggleGroup(group.id)}
-                        className={`group/navbtn w-full inline-flex items-center justify-center gap-2 min-h-[46px] lg:min-h-[50px] px-6 lg:px-8 py-2 rounded-none text-sm lg:text-[15px] font-semibold tracking-tight transition-colors duration-200 ease-out cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand ${
+                        className={`group/navbtn w-full inline-flex items-center justify-center gap-2 min-h-[46px] lg:min-h-[50px] px-5 lg:px-7 py-2 rounded-none text-sm lg:text-[15px] font-semibold tracking-tight transition-colors duration-200 ease-out cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand ${
                           isOpen
                             ? 'bg-brand text-white'
                             : 'bg-transparent hover:bg-sky-50 text-brand-dark hover:text-brand'

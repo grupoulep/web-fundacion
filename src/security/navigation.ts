@@ -151,9 +151,130 @@ function detectBoldReturnRoute(
   };
 }
 
+const NAV_ROUTE_STORAGE_KEY = 'ulep_virtual_route_v1';
+const NAV_SCROLL_STORAGE_KEY = 'ulep_virtual_scroll_v1';
+
+const VALID_PAGE_KEYS = new Set<VirtualPageKey>([
+  'home',
+  'estudiantes',
+  'cursos',
+  'empresa',
+  'tramites',
+  'transparencia',
+  'pqrs',
+  'preguntas-frecuentes',
+  'donaciones',
+  'campus',
+  'politica-privacidad',
+  'terminos-de-uso',
+]);
+
+interface PersistedRoutePayload {
+  page: VirtualPageKey;
+  hash: string;
+}
+
+interface PersistedScrollPayload {
+  key: string;
+  y: number;
+}
+
+function makeScrollKey(page: VirtualPageKey, hash: string): string {
+  return `${page}|${hash || ''}`;
+}
+
+function savePersistedRoute(state: VirtualRouteState): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const payload: PersistedRoutePayload = {
+      page: state.page,
+      hash: state.hash || '',
+    };
+    window.sessionStorage.setItem(NAV_ROUTE_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage privacy/quota errors
+  }
+}
+
+function loadPersistedRoute(): PersistedRoutePayload | null {
+  if (typeof window === 'undefined') return null;
+
+  try {
+    const historyRoute = (
+      window.history.state as { virtualRoute?: Partial<VirtualRouteState> } | null
+    )?.virtualRoute;
+    if (historyRoute?.page && VALID_PAGE_KEYS.has(historyRoute.page)) {
+      return {
+        page: historyRoute.page,
+        hash: typeof historyRoute.hash === 'string' ? historyRoute.hash : '',
+      };
+    }
+  } catch {
+    // Ignore history state access errors
+  }
+
+  try {
+    const raw = window.sessionStorage.getItem(NAV_ROUTE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedRoutePayload>;
+    if (parsed.page && VALID_PAGE_KEYS.has(parsed.page)) {
+      return {
+        page: parsed.page,
+        hash: typeof parsed.hash === 'string' ? parsed.hash : '',
+      };
+    }
+  } catch {
+    // Ignore storage parse errors
+  }
+  return null;
+}
+
+function savePersistedScroll(page: VirtualPageKey, hash: string, y: number): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const payload: PersistedScrollPayload = {
+      key: makeScrollKey(page, hash),
+      y: Math.max(0, Math.round(y)),
+    };
+    window.sessionStorage.setItem(NAV_SCROLL_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function loadPersistedScroll(page: VirtualPageKey, hash: string): number | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(NAV_SCROLL_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedScrollPayload>;
+    if (
+      parsed.key === makeScrollKey(page, hash) &&
+      typeof parsed.y === 'number' &&
+      Number.isFinite(parsed.y) &&
+      parsed.y >= 0
+    ) {
+      return parsed.y;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
 function buildCleanRootUrl(): string {
   // Always keep address bar strictly at the clean origin root (/) without subpaths or hashes
   return '/';
+}
+
+let pendingReloadScrollY: number | null = null;
+let cancelActiveScrollRestore: (() => void) | null = null;
+
+function stopActiveScrollRestore(): void {
+  if (cancelActiveScrollRestore) {
+    cancelActiveScrollRestore();
+    cancelActiveScrollRestore = null;
+  }
 }
 
 let currentState: VirtualRouteState = (() => {
@@ -163,10 +284,38 @@ let currentState: VirtualRouteState = (() => {
   const initialPathPage = resolvePageKeyFromPathname(window.location.pathname) ?? 'home';
   const rawSearch = window.location.search || '';
   const rawHash = window.location.hash || '';
-  const resolved = detectBoldReturnRoute(initialPathPage, rawSearch, rawHash);
+  const boldResolved = detectBoldReturnRoute(initialPathPage, rawSearch, rawHash);
+
+  const hasExplicitUrlTarget =
+    initialPathPage !== 'home' ||
+    Boolean(rawHash) ||
+    boldResolved.page !== initialPathPage ||
+    boldResolved.hash !== rawHash;
+
+  if (!hasExplicitUrlTarget) {
+    const persisted = loadPersistedRoute();
+    if (persisted) {
+      const savedY = loadPersistedScroll(persisted.page, persisted.hash);
+      if (savedY !== null && savedY > 0) {
+        pendingReloadScrollY = savedY;
+      }
+      return {
+        page: persisted.page,
+        hash: persisted.hash,
+        search: rawSearch,
+        nonce: 1,
+      };
+    }
+  }
+
+  const savedY = loadPersistedScroll(boldResolved.page, boldResolved.hash);
+  if (savedY !== null && savedY > 0) {
+    pendingReloadScrollY = savedY;
+  }
+
   return {
-    page: resolved.page,
-    hash: resolved.hash,
+    page: boldResolved.page,
+    hash: boldResolved.hash,
     search: rawSearch,
     nonce: 1,
   };
@@ -175,6 +324,7 @@ let currentState: VirtualRouteState = (() => {
 const listeners = new Set<(state: VirtualRouteState) => void>();
 
 function notifyListeners() {
+  savePersistedRoute(currentState);
   if (typeof document !== 'undefined') {
     document.title = PAGE_TITLES[currentState.page] || PAGE_TITLES.home;
   }
@@ -199,6 +349,7 @@ export function setInitialVirtualPageIfHome(page: VirtualPageKey): void {
     page: resolved.page,
     hash: resolved.hash,
   };
+  savePersistedRoute(currentState);
   if (typeof document !== 'undefined') {
     document.title = PAGE_TITLES[currentState.page] || PAGE_TITLES.home;
   }
@@ -214,12 +365,16 @@ export function subscribeVirtualRoute(
 }
 
 export function updateVirtualHash(rawHash: string): void {
+  stopActiveScrollRestore();
+  pendingReloadScrollY = null;
   const normalizedHash = rawHash ? (rawHash.startsWith('#') ? rawHash : `#${rawHash}`) : '';
   currentState = {
     ...currentState,
     hash: normalizedHash,
     nonce: currentState.nonce + 1,
   };
+  savePersistedRoute(currentState);
+  savePersistedScroll(currentState.page, currentState.hash, 0);
   if (typeof window !== 'undefined' && !hasAuthCallbackInLocation()) {
     window.history.replaceState({ virtualRoute: currentState }, '', buildCleanRootUrl());
   }
@@ -235,6 +390,66 @@ export function clearVirtualSearchParams(): void {
   if (typeof window !== 'undefined' && !hasAuthCallbackInLocation()) {
     window.history.replaceState({ virtualRoute: currentState }, '', buildCleanRootUrl());
   }
+}
+
+export function restorePendingReloadScroll(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (pendingReloadScrollY === null) return false;
+
+  const targetY = pendingReloadScrollY;
+  pendingReloadScrollY = null;
+  stopActiveScrollRestore();
+
+  let cancelled = false;
+  let timerId: number | null = null;
+  let attempts = 0;
+  const maxAttempts = 24;
+
+  const abortOnUserInteraction = () => {
+    cancelled = true;
+    cleanup();
+  };
+
+  const cleanup = () => {
+    if (timerId !== null) {
+      window.clearTimeout(timerId);
+      timerId = null;
+    }
+    window.removeEventListener('wheel', abortOnUserInteraction);
+    window.removeEventListener('touchstart', abortOnUserInteraction);
+    window.removeEventListener('keydown', abortOnUserInteraction);
+  };
+
+  window.addEventListener('wheel', abortOnUserInteraction, { passive: true });
+  window.addEventListener('touchstart', abortOnUserInteraction, { passive: true });
+  window.addEventListener('keydown', abortOnUserInteraction, { passive: true });
+  cancelActiveScrollRestore = () => {
+    cancelled = true;
+    cleanup();
+  };
+
+  const applyScroll = () => {
+    if (cancelled) return;
+    window.scrollTo({ top: targetY, behavior: 'auto' });
+    const maxScrollable = Math.max(
+      0,
+      document.documentElement.scrollHeight - window.innerHeight
+    );
+    const closeEnough =
+      Math.abs(window.scrollY - targetY) <= 4 ||
+      (maxScrollable > 0 && targetY >= maxScrollable && window.scrollY >= maxScrollable - 4);
+
+    attempts += 1;
+    if (!closeEnough && attempts < maxAttempts) {
+      timerId = window.setTimeout(applyScroll, 50);
+    } else {
+      cleanup();
+      cancelActiveScrollRestore = null;
+    }
+  };
+
+  window.requestAnimationFrame(applyScroll);
+  return true;
 }
 
 export function scrollToVirtualHash(rawHash: string): void {
@@ -263,6 +478,9 @@ export function navigateVirtual(
   const trimmed = rawHref.trim();
   if (!trimmed || trimmed === '#') return false;
 
+  stopActiveScrollRestore();
+  pendingReloadScrollY = null;
+
   // Pure in-page anchor click
   if (trimmed.startsWith('#')) {
     const hashId = trimmed.slice(1);
@@ -271,6 +489,12 @@ export function navigateVirtual(
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return true;
     }
+    currentState = {
+      ...currentState,
+      hash: trimmed,
+      nonce: currentState.nonce + 1,
+    };
+    savePersistedRoute(currentState);
     scrollToVirtualHash(trimmed);
     if (!hasAuthCallbackInLocation()) {
       window.history.replaceState({ virtualRoute: currentState }, '', buildCleanRootUrl());
@@ -302,6 +526,8 @@ export function navigateVirtual(
     nonce: currentState.nonce + 1,
   };
   currentState = nextState;
+  savePersistedRoute(nextState);
+  savePersistedScroll(nextState.page, nextState.hash, 0);
 
   if (!hasAuthCallbackInLocation()) {
     if (options?.replace) {
@@ -325,6 +551,12 @@ export function navigateVirtual(
 export function installGlobalCleanUrlRouter(): () => void {
   if (typeof window === 'undefined') return () => undefined;
 
+  if ('scrollRestoration' in window.history) {
+    window.history.scrollRestoration = 'manual';
+  }
+
+  savePersistedRoute(currentState);
+
   if (!hasAuthCallbackInLocation()) {
     window.history.replaceState({ virtualRoute: currentState }, '', buildCleanRootUrl());
   } else {
@@ -335,6 +567,36 @@ export function installGlobalCleanUrlRouter(): () => void {
       }
     }, 3500);
   }
+
+  let scrollSaveTimer: number | null = null;
+  const persistCurrentScrollNow = () => {
+    // Do not overwrite saved scroll while an initial reload restore is still pending/running
+    if (pendingReloadScrollY !== null || cancelActiveScrollRestore !== null) return;
+    savePersistedScroll(currentState.page, currentState.hash, window.scrollY);
+  };
+
+  const handleWindowScroll = () => {
+    if (scrollSaveTimer !== null) {
+      window.clearTimeout(scrollSaveTimer);
+    }
+    scrollSaveTimer = window.setTimeout(() => {
+      scrollSaveTimer = null;
+      persistCurrentScrollNow();
+    }, 120);
+  };
+
+  const handlePageLeave = () => {
+    savePersistedRoute(currentState);
+    if (pendingReloadScrollY === null && cancelActiveScrollRestore === null) {
+      savePersistedScroll(currentState.page, currentState.hash, window.scrollY);
+    }
+  };
+
+  const handleVisibilityChange = () => {
+    if (document.visibilityState === 'hidden') {
+      handlePageLeave();
+    }
+  };
 
   const handleDocumentClick = (event: MouseEvent) => {
     if (
@@ -375,6 +637,8 @@ export function installGlobalCleanUrlRouter(): () => void {
   };
 
   const handlePopState = (event: PopStateEvent) => {
+    stopActiveScrollRestore();
+    pendingReloadScrollY = null;
     const stored = (event.state as { virtualRoute?: VirtualRouteState } | null)?.virtualRoute;
     if (stored && stored.page) {
       currentState = {
@@ -392,9 +656,22 @@ export function installGlobalCleanUrlRouter(): () => void {
 
   document.addEventListener('click', handleDocumentClick);
   window.addEventListener('popstate', handlePopState);
+  window.addEventListener('scroll', handleWindowScroll, { passive: true });
+  window.addEventListener('pagehide', handlePageLeave);
+  window.addEventListener('beforeunload', handlePageLeave);
+  document.addEventListener('visibilitychange', handleVisibilityChange);
 
   return () => {
+    if (scrollSaveTimer !== null) {
+      window.clearTimeout(scrollSaveTimer);
+      scrollSaveTimer = null;
+    }
+    stopActiveScrollRestore();
     document.removeEventListener('click', handleDocumentClick);
     window.removeEventListener('popstate', handlePopState);
+    window.removeEventListener('scroll', handleWindowScroll);
+    window.removeEventListener('pagehide', handlePageLeave);
+    window.removeEventListener('beforeunload', handlePageLeave);
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
   };
 }

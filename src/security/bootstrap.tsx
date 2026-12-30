@@ -4,6 +4,7 @@ import {
   getCurrentVirtualRoute,
   installGlobalCleanUrlRouter,
   resolvePageKeyFromPathname,
+  restorePendingReloadScroll,
   scrollToVirtualHash,
   setInitialVirtualPageIfHome,
   subscribeVirtualRoute,
@@ -53,6 +54,17 @@ function inferInitialKeyFromComponent(PageComponent: React.ComponentType): Virtu
   return 'home';
 }
 
+function RouteScrollSync({ route }: { route: VirtualRouteState }) {
+  useEffect(() => {
+    const restoredScroll = restorePendingReloadScroll();
+    if (!restoredScroll && route.hash && route.page !== 'tramites') {
+      scrollToVirtualHash(route.hash);
+    }
+  }, [route.page, route.hash, route.nonce]);
+
+  return null;
+}
+
 function CleanUrlAppShell({
   InitialComponent,
   initialPageKey,
@@ -73,14 +85,13 @@ function CleanUrlAppShell({
     };
   }, []);
 
-  useEffect(() => {
-    if (route.hash && route.page !== 'tramites') {
-      scrollToVirtualHash(route.hash);
-    }
-  }, [route.page, route.hash, route.nonce]);
-
   if (route.page === initialPageKey) {
-    return <InitialComponent />;
+    return (
+      <>
+        <InitialComponent />
+        <RouteScrollSync route={route} />
+      </>
+    );
   }
 
   const LazyPage = LAZY_PAGES[route.page] ?? LAZY_PAGES.home;
@@ -93,6 +104,7 @@ function CleanUrlAppShell({
       }
     >
       <LazyPage />
+      <RouteScrollSync route={route} />
     </Suspense>
   );
 }

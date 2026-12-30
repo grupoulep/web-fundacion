@@ -128,6 +128,42 @@ type AdminSection =
   | 'form-empresa'
   | 'auditoria';
 
+const ADMIN_PANEL_STATE_STORAGE_KEY = 'ulep_admin_panel_state_v1';
+const VALID_ADMIN_SECTIONS = new Set<AdminSection>([
+  'pagos',
+  'paz-y-salvo',
+  'pqrs',
+  'form-empresa',
+  'auditoria',
+]);
+
+function loadSavedAdminPanelState(): {
+  activeSection: AdminSection;
+  sidebarCollapsed: boolean;
+} {
+  if (typeof window === 'undefined') {
+    return { activeSection: 'pagos', sidebarCollapsed: false };
+  }
+  try {
+    const raw = window.sessionStorage.getItem(ADMIN_PANEL_STATE_STORAGE_KEY);
+    if (!raw) return { activeSection: 'pagos', sidebarCollapsed: false };
+    const parsed = JSON.parse(raw) as {
+      activeSection?: AdminSection;
+      sidebarCollapsed?: boolean;
+    };
+    const activeSection =
+      parsed.activeSection && VALID_ADMIN_SECTIONS.has(parsed.activeSection)
+        ? parsed.activeSection
+        : 'pagos';
+    return {
+      activeSection,
+      sidebarCollapsed: Boolean(parsed.sidebarCollapsed),
+    };
+  } catch {
+    return { activeSection: 'pagos', sidebarCollapsed: false };
+  }
+}
+
 const CEDULA_REGEX = /^[0-9]{5,15}$/;
 const DATE_REGEX = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 const HTTPS_URL_REGEX = /^https:\/\/.+/;
@@ -376,9 +412,25 @@ export default function AdminPortalOverlay({
   const [geoCoords, setGeoCoords] = useState<string>('');
   const [geoStatus, setGeoStatus] = useState<'idle' | 'requesting' | 'active' | 'denied'>('idle');
 
-  // Active left-sidebar tab & collapsed icon-only rail state
-  const [activeSection, setActiveSection] = useState<AdminSection>('pagos');
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  // Active left-sidebar tab & collapsed icon-only rail state (restored across reloads)
+  const [activeSection, setActiveSection] = useState<AdminSection>(
+    () => loadSavedAdminPanelState().activeSection
+  );
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(
+    () => loadSavedAdminPanelState().sidebarCollapsed
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.sessionStorage.setItem(
+        ADMIN_PANEL_STATE_STORAGE_KEY,
+        JSON.stringify({ activeSection, sidebarCollapsed })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [activeSection, sidebarCollapsed]);
 
   const handleSelectSection = useCallback((section: AdminSection) => {
     setActiveSection(section);
@@ -2792,6 +2844,21 @@ export default function AdminPortalOverlay({
     );
     logReportExport('FORM_EMPRESA', rowsToExport.length);
   };
+
+  // Brief session restoration view on reload while Firebase Auth checks/restores existing admin session
+  if (!authToken && (!firebaseAuthReady || isFirebaseAdmin)) {
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Restaurando sesión administrativa"
+        className="fixed inset-0 z-50 bg-surface flex flex-col items-center justify-center gap-3 text-brand-dark"
+      >
+        <div className="w-7 h-7 rounded-full border-2 border-brand/25 border-t-brand animate-spin" />
+        <p className="text-sm font-semibold">Cargando panel administrativo...</p>
+      </div>
+    );
+  }
 
   // Full-screen Login View
   if (!authToken) {

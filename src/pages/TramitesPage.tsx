@@ -1657,11 +1657,31 @@ export default function TramitesPage() {
     }
     return null;
   });
-  const [adminOpen, setAdminOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.sessionStorage.getItem('ulep_tramites_admin_open_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [donationReturnNotice, setDonationReturnNotice] = useState<DonationReturnStatus | null>(
     null
   );
   const panelContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (adminOpen) {
+        window.sessionStorage.setItem('ulep_tramites_admin_open_v1', '1');
+      } else {
+        window.sessionStorage.removeItem('ulep_tramites_admin_open_v1');
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [adminOpen]);
 
   useEffect(() => {
     const syncPanel = (rawHash: string) => {
