@@ -436,13 +436,16 @@ begin
       bp.status,
       bp.payment_method,
       bp.amount_display,
-      coalesce(nullif(bp.transaction_date, ''), bp.updated_at::text) as transaction_date
+      case
+        when bp.status = 'APPROVED' then coalesce(nullif(bp.transaction_date, ''), bp.updated_at::text)
+        else bp.updated_at::text
+      end as transaction_date
     from public.bold_payments bp
     where bp.cedula = v_clean
       and (
         bp.status = 'APPROVED'
         or (
-          bp.status in ('PENDING', 'REJECTED', 'VOIDED')
+          bp.status in ('PENDING', 'REJECTED', 'VOIDED', 'EXPIRED')
           and bp.updated_at >= (now() - interval '24 hours')
         )
       )

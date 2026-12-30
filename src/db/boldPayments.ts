@@ -20,7 +20,7 @@ export interface CreateBoldSessionInput {
 export interface UpsertBoldWebhookInput {
   webhookEventId: string;
   eventType: string;
-  status: 'APPROVED' | 'REJECTED' | 'VOIDED' | 'PENDING';
+  status: 'APPROVED' | 'REJECTED' | 'VOIDED' | 'EXPIRED' | 'PENDING';
   boldPaymentId: string;
   boldSubject: string;
   metadataReference: string;
@@ -96,23 +96,43 @@ export async function recordBoldWebhookEvent(
     )
   ).slice(0, 10);
 
-  // Locate matching checkout session across all Bold candidate identifiers
+  const hasExplicitOrderCandidate = allCandidates.some(
+    (c) =>
+      /^ULEP-/i.test(c) ||
+      /^DON-ULEP-/i.test(c) ||
+      /^LNK_/i.test(c) ||
+      (cleanBoldPaymentId && c === cleanBoldPaymentId)
+  );
+
+  // Two-stage lookup: match exact order/payment IDs first so different attempts for the same
+  // reference never overwrite an existing APPROVED record.
   let matched: BoldPaymentRow | undefined;
   if (allCandidates.length > 0) {
-    const byCandidate = await db
+    const byExactOrder = await db
       .select()
       .from(boldPayments)
       .where(
         or(
           inArray(boldPayments.paymentLinkId, allCandidates),
-          inArray(boldPayments.reference, allCandidates),
           inArray(boldPayments.boldPaymentId, allCandidates),
           inArray(boldPayments.boldSubject, allCandidates)
         )
       )
       .orderBy(desc(boldPayments.createdAt))
       .limit(1);
-    matched = byCandidate[0];
+    matched = byExactOrder[0];
+
+    if (!matched && !hasExplicitOrderCandidate) {
+      const byPendingRef = await db
+        .select()
+        .from(boldPayments)
+        .where(
+          and(eq(boldPayments.status, 'PENDING'), inArray(boldPayments.reference, allCandidates))
+        )
+        .orderBy(desc(boldPayments.createdAt))
+        .limit(1);
+      matched = byPendingRef[0];
+    }
   }
 
   const formattedCop =
@@ -121,9 +141,13 @@ export async function recordBoldWebhookEvent(
       : '';
 
   if (matched) {
+    const existingUpper = String(matched.status || '').toUpperCase();
+    const isProtectedDowngrade =
+      existingUpper === 'APPROVED' && input.status !== 'APPROVED' && input.status !== 'VOIDED';
     // Per Bold Webhook docs, VOID_REJECTED means an attempted void failed; keep the prior sale status.
+    // Also never downgrade an APPROVED payment to PENDING/REJECTED/EXPIRED from out-of-order events.
     const nextStatus =
-      cleanEventType === 'VOID_REJECTED' ? matched.status : input.status;
+      cleanEventType === 'VOID_REJECTED' || isProtectedDowngrade ? matched.status : input.status;
     const shouldResetSync =
       nextStatus === 'APPROVED' && matched.status !== 'APPROVED'
         ? false
@@ -157,7 +181,9 @@ export async function recordBoldWebhookEvent(
   }
 
   const primaryLinkId =
-    allCandidates.find((c) => c.startsWith('LNK_') || c.startsWith('ULEP-')) || '';
+    allCandidates.find(
+      (c) => c.startsWith('LNK_') || c.startsWith('ULEP-') || c.startsWith('DON-ULEP-')
+    ) || '';
 
   // Record standalone Bold webhook payment even if initiated outside /api/bold/create-link
   const inserted = await db

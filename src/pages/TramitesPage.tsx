@@ -122,6 +122,7 @@ interface BoldWebhookRecord {
   paymentMethod: string;
   amountDisplay: string;
   transactionDate: string;
+  status?: string;
 }
 
 interface BoldReturnNoticeState {
@@ -130,6 +131,35 @@ interface BoldReturnNoticeState {
 }
 
 const BOLD_PENDING_WINDOW_MS = 24 * 60 * 60 * 1000;
+const BOLD_AUTO_WAIT_WINDOW_MS = 20 * 60 * 1000;
+const BOLD_DISMISSED_STORAGE_KEY = 'ulep_bold_dismissed_v1';
+
+function loadDismissedPendingMap(): Record<string, number> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.sessionStorage.getItem(BOLD_DISMISSED_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+        out[k] = v;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveDismissedPendingMap(map: Record<string, number>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(BOLD_DISMISSED_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota/privacy errors
+  }
+}
 
 function parseTimestampMs(raw?: string): number {
   if (!raw || typeof raw !== 'string') return 0;
@@ -144,10 +174,10 @@ function parseTimestampMs(raw?: string): number {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-function isWithin24Hours(rawDate?: string, nowMs = Date.now()): boolean {
+function isWithinWindow(rawDate?: string, windowMs = BOLD_PENDING_WINDOW_MS, nowMs = Date.now()): boolean {
   const ts = parseTimestampMs(rawDate);
   if (ts <= 0) return false;
-  return nowMs - ts < BOLD_PENDING_WINDOW_MS;
+  return nowMs - ts < windowMs;
 }
 
 async function verifyBoldTransactionStatus(orderId: string): Promise<{
@@ -245,9 +275,10 @@ function PublicConsultaPagosPanel({
   const [boldInProcessList, setBoldInProcessList] = useState<BoldWebhookRecord[]>([]);
   const [boldCancelledList, setBoldCancelledList] = useState<BoldWebhookRecord[]>([]);
   const [activeWaitingIds, setActiveWaitingIds] = useState<Record<string, number>>({});
+  const [activeOrderIdByInvoice, setActiveOrderIdByInvoice] = useState<Record<string, string>>({});
   const [dismissedPendingByInvoice, setDismissedPendingByInvoice] = useState<
     Record<string, number>
-  >({});
+  >(() => loadDismissedPendingMap());
   const [billingSettings, setBillingSettings] = useState<BillingSettings>({
     ...DEFAULT_BILLING_SETTINGS,
   });
@@ -280,18 +311,29 @@ function PublicConsultaPagosPanel({
   };
 
   const matchesBoldEntry = (invoice: PaymentRecord, entry: BoldWebhookRecord): boolean => {
-    if (entry.invoiceId && entry.invoiceId === invoice.id) return true;
+    const entryInvId = (entry.invoiceId || '').trim();
+    if (entryInvId && entryInvId.toUpperCase() === 'DONACION') return false;
+    if (entryInvId && entryInvId === invoice.id) return true;
+    // If the Bold record explicitly belongs to a DIFFERENT invoice ID, never cross-match it
+    if (entryInvId && invoice.id && entryInvId !== invoice.id) return false;
+
     const refLower = invoice.reference.trim().toLowerCase();
     const entryRefLower = entry.reference.trim().toLowerCase();
     if (entryRefLower && entryRefLower === refLower) return true;
+
     const refSlug = normalizeRefSlug(invoice.reference);
     const entryRefSlug = normalizeRefSlug(entry.reference);
-    if (refSlug && entryRefSlug && (entryRefSlug === refSlug || refSlug.startsWith(entryRefSlug))) {
-      return true;
+    if (refSlug && entryRefSlug) {
+      if (entryRefSlug === refSlug) return true;
+      // Bold orderId truncates refSlug to 18 chars: only allow prefix matching for >= 16 chars
+      // so short references like FAC-1 never collide with FAC-10.
+      if (entryRefSlug.length >= 16 && refSlug.startsWith(entryRefSlug)) return true;
     }
+
     if (refSlug && entry.paymentLinkId) {
       const linkLower = entry.paymentLinkId.toLowerCase();
       if (linkLower.includes(`-${refSlug}-`)) return true;
+      if (refSlug.length >= 16 && linkLower.includes(`-${refSlug.slice(0, 18)}-`)) return true;
     }
     return false;
   };
@@ -299,12 +341,12 @@ function PublicConsultaPagosPanel({
   const findLatestMatching = (
     invoice: PaymentRecord,
     list: BoldWebhookRecord[],
-    require24h: boolean
+    windowMs: number | null
   ): BoldWebhookRecord | undefined => {
     let best: BoldWebhookRecord | undefined;
     let bestTs = -1;
     for (const entry of list) {
-      if (require24h && !isWithin24Hours(entry.transactionDate, nowMs)) continue;
+      if (windowMs !== null && !isWithinWindow(entry.transactionDate, windowMs, nowMs)) continue;
       if (!matchesBoldEntry(invoice, entry)) continue;
       const ts = parseTimestampMs(entry.transactionDate);
       if (!best || ts >= bestTs) {
@@ -316,7 +358,7 @@ function PublicConsultaPagosPanel({
   };
 
   const getInvoiceWebhookState = (invoice: PaymentRecord) => {
-    const approvedMatch = findLatestMatching(invoice, boldApprovedList, false);
+    const approvedMatch = findLatestMatching(invoice, boldApprovedList, null);
     const effectiveIsPaid = invoice.isPaid || Boolean(approvedMatch);
     if (effectiveIsPaid) {
       return {
@@ -328,12 +370,31 @@ function PublicConsultaPagosPanel({
       };
     }
 
-    const pendingMatch = findLatestMatching(invoice, boldInProcessList, true);
-    const deniedMatch = findLatestMatching(invoice, boldCancelledList, true);
-    const pendingTs = pendingMatch ? parseTimestampMs(pendingMatch.transactionDate) : 0;
-    const deniedTs = deniedMatch ? parseTimestampMs(deniedMatch.transactionDate) : 0;
+    const activeOrderId = (activeOrderIdByInvoice[invoice.id] || '').trim();
     const localStartedTs = activeWaitingIds[invoice.id] || 0;
     const dismissedAt = dismissedPendingByInvoice[invoice.id] || 0;
+
+    // Exact active orderId denial check first (immune to browser/server clock skew)
+    const exactActiveDenied = activeOrderId
+      ? boldCancelledList.find((e) => e.paymentLinkId && e.paymentLinkId === activeOrderId)
+      : undefined;
+    if (exactActiveDenied) {
+      return {
+        effectiveIsPaid: false,
+        isWaitingWebhook: false,
+        isDeniedByWebhook: true,
+        approvedMatch: undefined as BoldWebhookRecord | undefined,
+        deniedMatch: exactActiveDenied,
+      };
+    }
+
+    // Use shorter auto-wait window (20 min) for uninitiated DB PENDING rows so abandoned sessions
+    // from hours earlier don't lock out the PAGAR button, while active sessions wait normally.
+    const pendingWindow = localStartedTs > 0 ? BOLD_PENDING_WINDOW_MS : BOLD_AUTO_WAIT_WINDOW_MS;
+    const pendingMatch = findLatestMatching(invoice, boldInProcessList, pendingWindow);
+    const deniedMatch = findLatestMatching(invoice, boldCancelledList, BOLD_PENDING_WINDOW_MS);
+    const pendingTs = pendingMatch ? parseTimestampMs(pendingMatch.transactionDate) : 0;
+    const deniedTs = deniedMatch ? parseTimestampMs(deniedMatch.transactionDate) : 0;
 
     const latestPendingTs = Math.max(pendingTs, localStartedTs);
     const hasActivePending = latestPendingTs > dismissedAt && latestPendingTs >= deniedTs;
@@ -393,13 +454,17 @@ function PublicConsultaPagosPanel({
     return out;
   };
 
-  const handleBoldCheckoutStarted = (invoice: PaymentRecord) => {
+  const handleBoldCheckoutStarted = (invoice: PaymentRecord, orderId?: string) => {
     const startedAt = Date.now();
     setActiveWaitingIds((prev) => ({ ...prev, [invoice.id]: startedAt }));
+    if (orderId && orderId.trim()) {
+      setActiveOrderIdByInvoice((prev) => ({ ...prev, [invoice.id]: orderId.trim() }));
+    }
     setDismissedPendingByInvoice((prev) => {
       if (!(invoice.id in prev)) return prev;
       const next = { ...prev };
       delete next[invoice.id];
+      saveDismissedPendingMap(next);
       return next;
     });
     setBoldReturnNotice({
@@ -408,7 +473,10 @@ function PublicConsultaPagosPanel({
     });
   };
 
-  const runLookup = async (cleanCedula: string, autoExpandRef?: string) => {
+  const runLookup = async (
+    cleanCedula: string,
+    autoExpandRef?: string
+  ): Promise<PaymentRecord[]> => {
     setErrorMsg('');
     setLoading(true);
     setSearchedCedula(cleanCedula);
@@ -470,7 +538,8 @@ function PublicConsultaPagosPanel({
         const match = syncedPayments.find(
           (item) =>
             item.reference.trim().toLowerCase() === targetLower ||
-            (targetSlug && normalizeRefSlug(item.reference) === targetSlug)
+            (targetSlug && normalizeRefSlug(item.reference) === targetSlug) ||
+            (targetSlug.length >= 16 && normalizeRefSlug(item.reference).startsWith(targetSlug))
         );
         if (match) {
           setSelectedInvoiceId(match.id);
@@ -480,8 +549,10 @@ function PublicConsultaPagosPanel({
       } else {
         setSelectedInvoiceId(null);
       }
+      return syncedPayments;
     } catch {
       setErrorMsg('No se pudieron consultar tus facturas en este momento. Intenta de nuevo.');
+      return [];
     } finally {
       setLoading(false);
     }
@@ -510,11 +581,17 @@ function PublicConsultaPagosPanel({
         };
 
         // Reconcile pending Bold orders against Bold's REST API every ~5 seconds
+        // Prioritize the exact orderId opened in this browser session over older DB PENDING rows
         if (ticks % 2 === 1) {
           const pendingOrderIds = Array.from(
             new Set(
               waitingInvoices
-                .map((inv) => findLatestMatching(inv, boldInProcessList, true)?.paymentLinkId)
+                .map(
+                  (inv) =>
+                    activeOrderIdByInvoice[inv.id] ||
+                    findLatestMatching(inv, boldInProcessList, BOLD_PENDING_WINDOW_MS)
+                      ?.paymentLinkId
+                )
                 .filter((id): id is string => Boolean(id && id.trim()))
             )
           ).slice(0, 2);
@@ -554,22 +631,38 @@ function PublicConsultaPagosPanel({
             continue;
           }
 
-          const latestPending = findLatestMatching(inv, nextInProcess, true);
-          const latestDenied = findLatestMatching(inv, nextCancelled, true);
+          const currentOrderId = (activeOrderIdByInvoice[inv.id] || '').trim();
+          const exactDenied = currentOrderId
+            ? nextCancelled.find((e) => e.paymentLinkId && e.paymentLinkId === currentOrderId)
+            : undefined;
+          const latestPending = findLatestMatching(inv, nextInProcess, BOLD_PENDING_WINDOW_MS);
+          const latestDenied =
+            exactDenied || findLatestMatching(inv, nextCancelled, BOLD_PENDING_WINDOW_MS);
           const pendingTs = latestPending ? parseTimestampMs(latestPending.transactionDate) : 0;
+          const localStartedTs = activeWaitingIds[inv.id] || 0;
+          const effectivePendingTs = Math.max(pendingTs, localStartedTs);
           const deniedTs = latestDenied ? parseTimestampMs(latestDenied.transactionDate) : 0;
 
-          if (latestDenied && deniedTs > pendingTs) {
+          if (exactDenied || (latestDenied && deniedTs > effectivePendingTs)) {
             newlyDeniedIds.add(inv.id);
+            const isExpired = String(latestDenied?.status || '').toUpperCase() === 'EXPIRED';
             setBoldReturnNotice({
               tone: 'err',
-              text: `Pago negado por Bold para la factura Ref. ${inv.reference}. La factura sigue pendiente y puedes intentarlo nuevamente.`,
+              text: isExpired
+                ? `La sesión de pago en Bold expiró para la factura Ref. ${inv.reference}. La factura sigue pendiente y puedes intentarlo nuevamente.`
+                : `Pago negado por Bold para la factura Ref. ${inv.reference}. La factura sigue pendiente y puedes intentarlo nuevamente.`,
             });
           }
         }
 
         if (newlyPaidIds.size > 0 || newlyDeniedIds.size > 0) {
           setActiveWaitingIds((prev) => {
+            const next = { ...prev };
+            newlyPaidIds.forEach((id) => delete next[id]);
+            newlyDeniedIds.forEach((id) => delete next[id]);
+            return next;
+          });
+          setActiveOrderIdByInvoice((prev) => {
             const next = { ...prev };
             newlyPaidIds.forEach((id) => delete next[id]);
             newlyDeniedIds.forEach((id) => delete next[id]);
@@ -655,7 +748,15 @@ function PublicConsultaPagosPanel({
       window.removeEventListener('focus', handleFocusOrVisible);
       document.removeEventListener('visibilitychange', handleFocusOrVisible);
     };
-  }, [searchedCedula, loading, hasAnyWaitingInvoice, results, boldInProcessList, activeWaitingIds]);
+  }, [
+    searchedCedula,
+    loading,
+    hasAnyWaitingInvoice,
+    results,
+    boldInProcessList,
+    activeWaitingIds,
+    activeOrderIdByInvoice,
+  ]);
 
   // Handle return redirect from Bold (?bold-order-id=ULEP-<cedula>-<refSlug>-<suffix>)
   useEffect(() => {
@@ -668,32 +769,89 @@ function PublicConsultaPagosPanel({
     ) {
       return;
     }
+    const rawTxStatus = (params.get('bold-tx-status') || '').trim().toLowerCase();
     const hasBoldReturn =
-      params.get('bold_return') === '1' ||
-      Boolean(params.get('bold-tx-status')) ||
-      Boolean(boldOrderId);
+      params.get('bold_return') === '1' || Boolean(rawTxStatus) || Boolean(boldOrderId);
     if (!hasBoldReturn) return;
 
     const parsedOrder = /^ULEP-([0-9]{5,15})-([A-Za-z0-9_]+?)-[A-Za-z0-9]{4,}$/i.exec(boldOrderId);
-    const resolvedCedula = (params.get('cedula') || parsedOrder?.[1] || '').replace(/\D/g, '');
-    const resolvedRef = (params.get('ref') || parsedOrder?.[2] || '').trim();
+    const initialCedula = (params.get('cedula') || parsedOrder?.[1] || '').replace(/\D/g, '');
+    const initialRef = (params.get('ref') || parsedOrder?.[2] || '').trim();
 
     clearVirtualSearchParams();
     updateVirtualHash('consulta-pagos');
 
-    if (CEDULA_REGEX.test(resolvedCedula)) {
-      setCedulaInput(resolvedCedula);
-      setBoldReturnNotice({
-        tone: 'info',
-        text: 'Regresaste de Bold. Verificando el estado de confirmación para tu factura...',
-      });
-      void (async () => {
-        if (boldOrderId) {
-          await verifyBoldTransactionStatus(boldOrderId);
-        }
-        await runLookup(resolvedCedula, resolvedRef);
-      })();
+    if (CEDULA_REGEX.test(initialCedula)) {
+      setCedulaInput(initialCedula);
     }
+    setBoldReturnNotice({
+      tone: 'info',
+      text: 'Regresaste de Bold. Verificando el estado de confirmación para tu factura...',
+    });
+
+    void (async () => {
+      const verified = boldOrderId ? await verifyBoldTransactionStatus(boldOrderId) : null;
+      const finalCedula = (
+        CEDULA_REGEX.test(initialCedula) ? initialCedula : verified?.cedula || ''
+      ).replace(/\D/g, '');
+      const finalRef = (initialRef || verified?.reference || '').trim();
+
+      let loadedInvoices: PaymentRecord[] = [];
+      if (CEDULA_REGEX.test(finalCedula)) {
+        setCedulaInput(finalCedula);
+        loadedInvoices = await runLookup(finalCedula, finalRef);
+      }
+
+      const targetSlug = normalizeRefSlug(finalRef);
+      const matchedInv = loadedInvoices.find(
+        (item) =>
+          (finalRef && item.reference.trim().toLowerCase() === finalRef.toLowerCase()) ||
+          (targetSlug && normalizeRefSlug(item.reference) === targetSlug) ||
+          (targetSlug.length >= 16 && normalizeRefSlug(item.reference).startsWith(targetSlug))
+      );
+
+      if (verified?.status === 'APPROVED' || matchedInv?.isPaid) {
+        setBoldReturnNotice({
+          tone: 'ok',
+          text: matchedInv
+            ? `¡Pago aceptado por Bold! La factura Ref. ${matchedInv.reference} ya aparece como pagada.`
+            : '¡Pago aceptado por Bold! Tu factura fue confirmada exitosamente.',
+        });
+      } else if (
+        verified?.status === 'REJECTED' ||
+        verified?.status === 'VOIDED' ||
+        rawTxStatus === 'rejected' ||
+        rawTxStatus === 'failed'
+      ) {
+        setBoldReturnNotice({
+          tone: 'err',
+          text: matchedInv
+            ? `Pago negado por Bold para la factura Ref. ${matchedInv.reference}. La factura sigue pendiente y puedes intentarlo nuevamente.`
+            : 'El pago fue negado o cancelado en Bold. Puedes intentarlo nuevamente.',
+        });
+      } else if (verified?.status === 'EXPIRED' || rawTxStatus === 'expired') {
+        setBoldReturnNotice({
+          tone: 'err',
+          text: matchedInv
+            ? `La sesión de pago en Bold expiró para la factura Ref. ${matchedInv.reference}. Puedes intentarlo nuevamente.`
+            : 'La sesión de pago en Bold expiró. Puedes intentarlo nuevamente.',
+        });
+      } else {
+        // Still PENDING or awaiting Bold webhook: arm active polling for the matched invoice
+        if (matchedInv && !matchedInv.isPaid) {
+          setActiveWaitingIds((prev) => ({ ...prev, [matchedInv.id]: Date.now() }));
+          if (boldOrderId) {
+            setActiveOrderIdByInvoice((prev) => ({ ...prev, [matchedInv.id]: boldOrderId }));
+          }
+        }
+        setBoldReturnNotice({
+          tone: 'info',
+          text: matchedInv
+            ? `Tu pago en Bold para la factura Ref. ${matchedInv.reference} sigue en confirmación bancaria. Se actualizará automáticamente.`
+            : 'Tu pago en Bold sigue en confirmación bancaria. Consulta nuevamente con tu cédula en unos segundos.',
+        });
+      }
+    })();
   }, []);
 
   const handleDownloadInvoice = async (
@@ -1330,11 +1488,20 @@ function PublicConsultaPagosPanel({
                       <button
                         type="button"
                         onClick={() => {
-                          setDismissedPendingByInvoice((prev) => ({
-                            ...prev,
-                            [activeDetails.invoice.id]: Date.now(),
-                          }));
+                          setDismissedPendingByInvoice((prev) => {
+                            const next = {
+                              ...prev,
+                              [activeDetails.invoice.id]: Date.now(),
+                            };
+                            saveDismissedPendingMap(next);
+                            return next;
+                          });
                           setActiveWaitingIds((prev) => {
+                            const next = { ...prev };
+                            delete next[activeDetails.invoice.id];
+                            return next;
+                          });
+                          setActiveOrderIdByInvoice((prev) => {
                             const next = { ...prev };
                             delete next[activeDetails.invoice.id];
                             return next;
@@ -1351,7 +1518,12 @@ function PublicConsultaPagosPanel({
                       {activeDetails.isDeniedByWebhook && (
                         <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800 flex items-center gap-2">
                           <AlertCircle className="w-4 h-4 text-red-700 shrink-0" />
-                          <span>Pago negado por Bold. Puedes intentar nuevamente.</span>
+                          <span>
+                            {String(activeDetails.deniedMatch?.status || '').toUpperCase() ===
+                            'EXPIRED'
+                              ? 'La sesión de pago en Bold expiró. Puedes intentar nuevamente.'
+                              : 'Pago negado por Bold. Puedes intentar nuevamente.'}
+                          </span>
                         </div>
                       )}
 

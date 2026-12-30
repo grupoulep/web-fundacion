@@ -242,13 +242,15 @@ Deno.serve(async (req: Request) => {
       : {};
   const cardObj = { ...topCardObj, ...nestedCardObj };
 
-  let mappedStatus: 'APPROVED' | 'REJECTED' | 'VOIDED' | 'PENDING' = 'PENDING';
+  let mappedStatus: 'APPROVED' | 'REJECTED' | 'VOIDED' | 'EXPIRED' | 'PENDING' = 'PENDING';
   if (eventType === 'SALE_APPROVED' || eventType === 'APPROVED' || eventType === 'PAID') {
     mappedStatus = 'APPROVED';
   } else if (eventType === 'SALE_REJECTED' || eventType === 'REJECTED' || eventType === 'FAILED') {
     mappedStatus = 'REJECTED';
   } else if (eventType === 'VOID_APPROVED' || eventType === 'VOIDED' || eventType === 'CANCELLED') {
     mappedStatus = 'VOIDED';
+  } else if (eventType === 'SALE_EXPIRED' || eventType === 'EXPIRED') {
+    mappedStatus = 'EXPIRED';
   }
 
   const descriptionText = String(dataObj.description ?? event.description ?? '').trim();
@@ -318,34 +320,73 @@ Deno.serve(async (req: Request) => {
 
   const normalizeRefKey = (raw: string) => raw.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
   const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const quotePostgrestFilterVal = (raw: string): string =>
+    `"${raw.replace(/[\r\n\0]/g, '').replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 
-  // Locate existing pending session in bold_payments first
+  // Locate existing session in bold_payments using two-stage matching:
+  // Stage 1: Exact order/payment match (payment_link_id or bold_payment_id) so separate attempts
+  // for the same invoice reference never overwrite an earlier APPROVED payment.
   let existingPending: {
     id: number;
     invoice_id: string;
     cedula: string;
     reference: string;
     status: string;
+    firestore_synced?: boolean;
   } | null = null;
+  const primaryOrderCandidates = candidateRefs.filter(
+    (c) =>
+      /^ULEP-/i.test(c) ||
+      /^DON-ULEP-/i.test(c) ||
+      /^LNK_/i.test(c) ||
+      (boldPaymentId && c === boldPaymentId)
+  );
   if (candidateRefs.length > 0) {
-    const orClauses = candidateRefs
-      .slice(0, 5)
-      .flatMap((c) => [`payment_link_id.eq.${c}`, `reference.eq.${c}`, `bold_payment_id.eq.${c}`])
+    const exactClauses = candidateRefs
+      .slice(0, 6)
+      .flatMap((c) => {
+        const q = quotePostgrestFilterVal(c);
+        return [`payment_link_id.eq.${q}`, `bold_payment_id.eq.${q}`];
+      })
       .join(',');
-    const { data: pendingRows } = await supabase
+    const { data: exactRows } = await supabase
       .from('bold_payments')
-      .select('id, invoice_id, cedula, reference, status')
-      .or(orClauses)
+      .select('id, invoice_id, cedula, reference, status, firestore_synced')
+      .or(exactClauses)
       .order('created_at', { ascending: false })
       .limit(1);
-    if (pendingRows?.[0]) {
-      existingPending = pendingRows[0] as {
+    if (exactRows?.[0]) {
+      existingPending = exactRows[0] as {
         id: number;
         invoice_id: string;
         cedula: string;
         reference: string;
         status: string;
+        firestore_synced?: boolean;
       };
+    } else if (primaryOrderCandidates.length === 0) {
+      // Stage 2 fallback: only when webhook has no explicit order/link ID, match a PENDING row by reference
+      const refClauses = candidateRefs
+        .slice(0, 5)
+        .map((c) => `reference.eq.${quotePostgrestFilterVal(c)}`)
+        .join(',');
+      const { data: pendingRefRows } = await supabase
+        .from('bold_payments')
+        .select('id, invoice_id, cedula, reference, status, firestore_synced')
+        .eq('status', 'PENDING')
+        .or(refClauses)
+        .order('created_at', { ascending: false })
+        .limit(1);
+      if (pendingRefRows?.[0]) {
+        existingPending = pendingRefRows[0] as {
+          id: number;
+          invoice_id: string;
+          cedula: string;
+          reference: string;
+          status: string;
+          firestore_synced?: boolean;
+        };
+      }
     }
   }
 
@@ -362,9 +403,15 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  // When Bold confirms SALE_APPROVED, automatically mark the matched invoice as paid in public.payments
-  let paymentMarkedPaid = false;
-  if (mappedStatus === 'APPROVED') {
+  const isDonationWebhook =
+    matchedCedula.toUpperCase() === 'DONACION' ||
+    matchedInvoiceId.toUpperCase() === 'DONACION' ||
+    candidateRefs.some((c) => /^DON-ULEP-/i.test(c)) ||
+    /\bdonaci[oó]n\b/i.test(descriptionText);
+
+  // When Bold confirms SALE_APPROVED for an invoice (never donations), mark it paid in public.payments
+  let paymentMarkedPaid = Boolean(existingPending?.firestore_synced);
+  if (mappedStatus === 'APPROVED' && !isDonationWebhook) {
     const markPaymentRowPaid = async (rowId: string): Promise<boolean> => {
       const { error: patchErr } = await supabase
         .from('payments')
@@ -410,9 +457,10 @@ Deno.serve(async (req: Request) => {
         rows.find((r) => r.reference.trim().toLowerCase() === targetLower) ||
         rows.find((r) => {
           const rSlug = normalizeRefKey(r.reference);
-          return Boolean(
-            targetSlug && rSlug && (rSlug === targetSlug || rSlug.startsWith(targetSlug))
-          );
+          if (!targetSlug || !rSlug) return false;
+          if (rSlug === targetSlug) return true;
+          // Bold orderId truncates refSlug to 18 chars: only allow prefix match for >= 16 chars
+          return targetSlug.length >= 16 && rSlug.startsWith(targetSlug);
         });
       if (!matchedPayment && amountCop >= 1000) {
         const unpaidByAmount = rows.filter(
@@ -420,7 +468,7 @@ Deno.serve(async (req: Request) => {
         );
         if (unpaidByAmount.length === 1) matchedPayment = unpaidByAmount[0];
       }
-      if (!matchedPayment) {
+      if (!matchedPayment && (!targetSlug || targetSlug.length < 4)) {
         const unpaidOnly = rows.filter((r) => !r.is_paid);
         if (unpaidOnly.length === 1) matchedPayment = unpaidOnly[0];
       }
@@ -475,9 +523,14 @@ Deno.serve(async (req: Request) => {
   }
 
   const targetRowId = existingDuplicateId ?? existingPending?.id ?? null;
+  const existingStatusUpper = String(existingPending?.status ?? '').toUpperCase();
+  const isProtectedApprovedDowngrade =
+    existingStatusUpper === 'APPROVED' &&
+    mappedStatus !== 'APPROVED' &&
+    mappedStatus !== 'VOIDED';
   const effectiveStatus =
-    eventType === 'VOID_REJECTED' && existingPending?.status
-      ? existingPending.status
+    eventType === 'VOID_REJECTED' || isProtectedApprovedDowngrade
+      ? existingPending?.status || mappedStatus
       : mappedStatus;
   let dbErr: unknown = null;
   if (targetRowId !== null) {
@@ -495,9 +548,12 @@ Deno.serve(async (req: Request) => {
       card_brand: cardBrand || undefined,
       webhook_event_id: webhookEventId || undefined,
       transaction_date: transactionDate || new Date().toISOString(),
-      firestore_synced: paymentMarkedPaid,
+      firestore_synced:
+        eventType === 'VOID_REJECTED' || isProtectedApprovedDowngrade
+          ? Boolean(existingPending?.firestore_synced)
+          : paymentMarkedPaid,
     };
-    if (eventType !== 'VOID_REJECTED') {
+    if (eventType !== 'VOID_REJECTED' && !isProtectedApprovedDowngrade) {
       updatePayload.status = mappedStatus;
     }
     const { error } = await supabase
@@ -551,8 +607,9 @@ Deno.serve(async (req: Request) => {
     );
   }
 
-  if (existingDuplicateId === null) {
+  if (existingDuplicateId === null && !isProtectedApprovedDowngrade) {
     const isDonation =
+      isDonationWebhook ||
       matchedCedula === 'DONACION' ||
       matchedInvoiceId === 'DONACION' ||
       /^DON/i.test(matchedRef) ||
@@ -564,6 +621,8 @@ Deno.serve(async (req: Request) => {
         ? 'Rechazado'
         : effectiveStatus === 'VOIDED'
         ? 'Anulado'
+        : effectiveStatus === 'EXPIRED'
+        ? 'Expirado'
         : effectiveStatus;
     const amountText =
       amountCop > 0 ? `$${amountCop.toLocaleString('es-CO')} ${currency}` : 'No informado';

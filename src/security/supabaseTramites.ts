@@ -716,7 +716,7 @@ export async function getPublicBoldStatusByCedulaFromSupabase(
       const mapped = mapBoldStatusRow(rawRow);
       if (status === 'APPROVED') {
         approved.push(mapped);
-      } else if (status === 'REJECTED' || status === 'VOIDED') {
+      } else if (status === 'REJECTED' || status === 'VOIDED' || status === 'EXPIRED') {
         cancelled.push(mapped);
       } else if (status === 'PENDING') {
         inProcess.push(mapped);

@@ -770,16 +770,19 @@ Deno.serve(async (req: Request) => {
       );
     }
 
+    const quotePostgrestFilterVal = (raw: string): string =>
+      `"${raw.replace(/[\r\n\0]/g, '').replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
     const supabase =
       supabaseUrl && serviceRoleKey
         ? createServiceSupabaseClient(supabaseUrl, serviceRoleKey)
         : null;
     let existingRow: Record<string, unknown> | null = null;
     if (supabase) {
+      const qOrder = quotePostgrestFilterVal(orderId);
       const { data: rows } = await supabase
         .from('bold_payments')
         .select('*')
-        .or(`payment_link_id.eq.${orderId},bold_payment_id.eq.${orderId},reference.eq.${orderId}`)
+        .or(`payment_link_id.eq.${qOrder},bold_payment_id.eq.${qOrder}`)
         .order('updated_at', { ascending: false })
         .limit(1);
       if (rows?.[0]) existingRow = rows[0] as Record<string, unknown>;
@@ -839,12 +842,19 @@ Deno.serve(async (req: Request) => {
         if (!existingRow?.reference) knownRef = ulepMatch[2];
       }
 
+      const isDonation =
+        knownCedula.toUpperCase() === 'DONACION' ||
+        knownInvoiceId.toUpperCase() === 'DONACION' ||
+        /^DON-ULEP-/i.test(orderId);
+
       if (supabase && normalizedStatus !== 'PENDING') {
-        const persistedStatus =
+        const persistedStatus: 'APPROVED' | 'REJECTED' | 'VOIDED' | 'EXPIRED' =
           normalizedStatus === 'APPROVED'
             ? 'APPROVED'
             : normalizedStatus === 'VOIDED'
             ? 'VOIDED'
+            : normalizedStatus === 'EXPIRED'
+            ? 'EXPIRED'
             : 'REJECTED';
         const apiEventType =
           normalizedStatus === 'APPROVED'
@@ -856,38 +866,108 @@ Deno.serve(async (req: Request) => {
             : 'API_VERIFIED_REJECTED';
 
         let invoiceSynced = Boolean(existingRow?.firestore_synced);
-        if (persistedStatus === 'APPROVED' && UUID_REGEX.test(knownInvoiceId)) {
-          const { error: patchErr } = await supabase
-            .from('payments')
-            .update({ is_paid: true, updated_by: 'bold-api-verify' })
-            .eq('id', knownInvoiceId);
-          if (!patchErr) invoiceSynced = true;
-        }
-
-        if (existingRow?.id) {
-          await supabase
-            .from('bold_payments')
-            .update({
-              status: persistedStatus,
-              event_type: apiEventType,
-              bold_payment_id: remotePaymentId || undefined,
-              payment_method: paymentMethod || undefined,
-              amount_cop: safeAmountCop > 0 ? String(safeAmountCop) : undefined,
-              currency,
-              transaction_date: transactionDate,
-              firestore_synced: invoiceSynced,
-            })
-            .eq('id', existingRow.id);
+        if (persistedStatus === 'APPROVED' && !isDonation) {
+          if (UUID_REGEX.test(knownInvoiceId)) {
+            const { error: patchErr } = await supabase
+              .from('payments')
+              .update({ is_paid: true, updated_by: 'bold-api-verify' })
+              .eq('id', knownInvoiceId);
+            if (!patchErr) invoiceSynced = true;
+          } else if (knownCedula && /^[0-9]{5,15}$/.test(knownCedula)) {
+            const normalizeRefSlug = (raw: string) =>
+              raw.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+            const { data: cedulaRows } = await supabase
+              .from('payments')
+              .select('id, cedula, reference, is_paid')
+              .eq('cedula', knownCedula)
+              .order('updated_at', { ascending: false })
+              .limit(50);
+            const list = (cedulaRows ?? []) as {
+              id: string;
+              cedula: string;
+              reference: string;
+              is_paid: boolean;
+            }[];
+            const targetLower = knownRef.trim().toLowerCase();
+            const targetSlug = normalizeRefSlug(knownRef);
+            const matched =
+              list.find((r) => r.reference.trim().toLowerCase() === targetLower) ||
+              list.find((r) => {
+                const rSlug = normalizeRefSlug(r.reference);
+                if (!targetSlug || !rSlug) return false;
+                if (rSlug === targetSlug) return true;
+                return targetSlug.length >= 16 && rSlug.startsWith(targetSlug);
+              });
+            if (matched) {
+              knownInvoiceId = String(matched.id);
+              knownRef = String(matched.reference);
+              if (matched.is_paid) {
+                invoiceSynced = true;
+              } else {
+                const { error: patchErr } = await supabase
+                  .from('payments')
+                  .update({ is_paid: true, updated_by: 'bold-api-verify' })
+                  .eq('id', matched.id);
+                if (!patchErr) invoiceSynced = true;
+              }
+            }
+          }
         }
 
         const prevStatus = String(existingRow?.status ?? '').toUpperCase();
-        if (prevStatus !== persistedStatus) {
-          const isDonation = knownCedula === 'DONACION' || knownInvoiceId === 'DONACION' || /^DON/i.test(orderId);
+        const isProtectedDowngrade =
+          prevStatus === 'APPROVED' && persistedStatus !== 'APPROVED' && persistedStatus !== 'VOIDED';
+
+        if (existingRow?.id) {
+          if (!isProtectedDowngrade) {
+            await supabase
+              .from('bold_payments')
+              .update({
+                invoice_id: knownInvoiceId || undefined,
+                cedula: knownCedula || undefined,
+                reference: knownRef || undefined,
+                status: persistedStatus,
+                event_type: apiEventType,
+                bold_payment_id: remotePaymentId || undefined,
+                payment_method: paymentMethod || undefined,
+                amount_cop: safeAmountCop > 0 ? String(safeAmountCop) : undefined,
+                currency,
+                transaction_date: transactionDate,
+                firestore_synced: invoiceSynced,
+              })
+              .eq('id', existingRow.id);
+          }
+        } else {
+          await supabase.from('bold_payments').insert({
+            payment_link_id: orderId.slice(0, 120),
+            invoice_id: knownInvoiceId,
+            cedula: isDonation ? 'DONACION' : knownCedula,
+            reference: knownRef || orderId,
+            concept: isDonation
+              ? 'Donación verificada vía API Bold'
+              : 'Pago verificado vía API Bold',
+            amount_display:
+              safeAmountCop > 0 ? `$${safeAmountCop.toLocaleString('es-CO')}` : '',
+            amount_cop: String(safeAmountCop),
+            currency,
+            status: persistedStatus,
+            event_type: apiEventType,
+            bold_payment_id: remotePaymentId,
+            bold_subject: orderId,
+            payment_method: paymentMethod,
+            transaction_date: transactionDate,
+            firestore_synced: invoiceSynced,
+          });
+        }
+
+        if (!isProtectedDowngrade && prevStatus !== persistedStatus) {
           const statusLabel =
             persistedStatus === 'APPROVED'
               ? 'Aprobado'
               : persistedStatus === 'VOIDED'
               ? 'Anulado'
+              : persistedStatus === 'EXPIRED'
+              ? 'Expirado'
               : 'Rechazado';
           const amountText =
             safeAmountCop > 0

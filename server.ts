@@ -1005,7 +1005,7 @@ interface FallbackBoldLedgerItem {
   amountDisplay: string;
   amountCop: number;
   currency: string;
-  status: 'APPROVED' | 'REJECTED' | 'VOIDED' | 'PENDING';
+  status: 'APPROVED' | 'REJECTED' | 'VOIDED' | 'EXPIRED' | 'PENDING';
   eventType: string;
   boldPaymentId: string;
   boldSubject: string;
@@ -1101,16 +1101,30 @@ function recordFallbackBoldSession(input: {
 
 function findFallbackBoldByCandidates(candidates: string[]): FallbackBoldLedgerItem | null {
   const items = ensureFallbackLedgerLoaded();
-  const cleanSet = new Set(candidates.map((c) => c.trim()).filter(Boolean));
+  const cleanList = candidates.map((c) => c.trim()).filter(Boolean);
+  const cleanSet = new Set(cleanList);
   if (cleanSet.size === 0) return null;
+
+  // Stage 1: Exact order/payment match only
   for (const item of items) {
     if (
       (item.paymentLinkId && cleanSet.has(item.paymentLinkId)) ||
       (item.boldPaymentId && cleanSet.has(item.boldPaymentId)) ||
-      (item.boldSubject && cleanSet.has(item.boldSubject)) ||
-      (item.reference && cleanSet.has(item.reference))
+      (item.boldSubject && cleanSet.has(item.boldSubject))
     ) {
       return item;
+    }
+  }
+
+  // Stage 2: Reference fallback ONLY for PENDING rows when no explicit order/link ID is in candidates
+  const hasExplicitOrder = cleanList.some(
+    (c) => /^ULEP-/i.test(c) || /^DON-ULEP-/i.test(c) || /^LNK_/i.test(c)
+  );
+  if (!hasExplicitOrder) {
+    for (const item of items) {
+      if (item.status === 'PENDING' && item.reference && cleanSet.has(item.reference)) {
+        return item;
+      }
     }
   }
   return null;
@@ -1122,7 +1136,7 @@ function upsertFallbackBoldConfirmation(input: {
   cedula: string;
   reference: string;
   description?: string;
-  status: 'APPROVED' | 'REJECTED' | 'VOIDED' | 'PENDING';
+  status: 'APPROVED' | 'REJECTED' | 'VOIDED' | 'EXPIRED' | 'PENDING';
   eventType: string;
   boldPaymentId: string;
   boldSubject: string;
@@ -1146,8 +1160,11 @@ function upsertFallbackBoldConfirmation(input: {
     input.amountCop > 0 ? `$${Math.round(input.amountCop).toLocaleString('es-CO')}` : '';
   const existing = findFallbackBoldByCandidates(input.candidates);
   if (existing) {
+    const isProtectedDowngrade =
+      existing.status === 'APPROVED' && input.status !== 'APPROVED' && input.status !== 'VOIDED';
     // Per Bold Webhook docs, VOID_REJECTED means an attempted void failed; keep the prior sale status.
-    if (cleanEventType !== 'VOID_REJECTED') {
+    // Also never downgrade an APPROVED payment on out-of-order PENDING/REJECTED/EXPIRED events.
+    if (cleanEventType !== 'VOID_REJECTED' && !isProtectedDowngrade) {
       existing.status = input.status;
     }
     existing.eventType = cleanEventType || existing.eventType;
@@ -1174,7 +1191,9 @@ function upsertFallbackBoldConfirmation(input: {
   }
 
   const primaryLinkId =
-    input.candidates.find((c) => c.startsWith('ULEP-') || c.startsWith('LNK_')) || '';
+    input.candidates.find(
+      (c) => c.startsWith('ULEP-') || c.startsWith('DON-ULEP-') || c.startsWith('LNK_')
+    ) || '';
   const created: FallbackBoldLedgerItem = {
     id: fallbackNextId++,
     paymentLinkId: primaryLinkId.slice(0, 120),
@@ -1250,6 +1269,12 @@ async function recordBoldSessionInSupabase(input: {
   }
 }
 
+function quotePostgrestFilterVal(raw: string): string {
+  return encodeURIComponent(
+    `"${raw.replace(/[\r\n\0]/g, '').replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+  );
+}
+
 async function findPendingBoldSessionInSupabase(
   candidates: string[]
 ): Promise<{
@@ -1262,23 +1287,17 @@ async function findPendingBoldSessionInSupabase(
   amountCop: number;
   paymentMethod: string;
   transactionDate: string;
+  firestoreSynced: boolean;
 } | null> {
   const sb = getServerSupabaseConfig();
   const cleanCandidates = Array.from(
     new Set(candidates.map((c) => c.trim().slice(0, 120)).filter((c) => c.length >= 2))
   );
   if (!sb || cleanCandidates.length === 0) return null;
-  try {
-    const clauses: string[] = [];
-    for (const candidate of cleanCandidates.slice(0, 5)) {
-      const encoded = encodeURIComponent(candidate);
-      clauses.push(
-        `payment_link_id.eq.${encoded}`,
-        `bold_payment_id.eq.${encoded}`,
-        `reference.eq.${encoded}`
-      );
-    }
-    const queryUrl = `${sb.url}/rest/v1/bold_payments?select=id,invoice_id,cedula,reference,status,amount_display,amount_cop,payment_method,transaction_date&or=(${clauses.join(
+
+  const querySupabaseBoldRow = async (orClauses: string[], onlyPending: boolean) => {
+    const statusFilter = onlyPending ? '&status=eq.PENDING' : '';
+    const queryUrl = `${sb.url}/rest/v1/bold_payments?select=id,invoice_id,cedula,reference,status,amount_display,amount_cop,payment_method,transaction_date,firestore_synced${statusFilter}&or=(${orClauses.join(
       ','
     )})&order=created_at.desc&limit=1`;
     const res = await fetch(queryUrl, {
@@ -1300,6 +1319,7 @@ async function findPendingBoldSessionInSupabase(
           amount_cop?: string;
           payment_method?: string;
           transaction_date?: string;
+          firestore_synced?: boolean;
         }[]
       | null;
     const match = Array.isArray(rows) ? rows[0] : undefined;
@@ -1314,7 +1334,31 @@ async function findPendingBoldSessionInSupabase(
       amountCop: Number(match.amount_cop) || 0,
       paymentMethod: String(match.payment_method ?? ''),
       transactionDate: String(match.transaction_date ?? ''),
+      firestoreSynced: Boolean(match.firestore_synced),
     };
+  };
+
+  try {
+    // Stage 1: Exact order/payment match only (payment_link_id / bold_payment_id)
+    const exactClauses: string[] = [];
+    for (const candidate of cleanCandidates.slice(0, 6)) {
+      const quoted = quotePostgrestFilterVal(candidate);
+      exactClauses.push(`payment_link_id.eq.${quoted}`, `bold_payment_id.eq.${quoted}`);
+    }
+    const exactMatch = await querySupabaseBoldRow(exactClauses, false);
+    if (exactMatch) return exactMatch;
+
+    // Stage 2: Reference fallback ONLY for PENDING rows when no explicit order/link ID exists
+    const hasExplicitOrder = cleanCandidates.some(
+      (c) => /^ULEP-/i.test(c) || /^DON-ULEP-/i.test(c) || /^LNK_/i.test(c)
+    );
+    if (!hasExplicitOrder) {
+      const refClauses = cleanCandidates
+        .slice(0, 5)
+        .map((c) => `reference.eq.${quotePostgrestFilterVal(c)}`);
+      return await querySupabaseBoldRow(refClauses, true);
+    }
+    return null;
   } catch (err) {
     markServerSupabaseUnreachable(err);
     return null;
@@ -1422,14 +1466,14 @@ async function markInvoicePaidInSupabase(params: {
             r.reference.trim().toLowerCase() === targetLower
         );
         if (!match && targetSlug) {
-          match = rows.find(
-            (r) =>
-              typeof r.id === 'string' &&
-              r.reference &&
-              (normalizeRefKey(r.reference) === targetSlug ||
-                normalizeRefKey(r.reference).startsWith(targetSlug) ||
-                targetSlug.startsWith(normalizeRefKey(r.reference)))
-          );
+          match = rows.find((r) => {
+            if (typeof r.id !== 'string' || !r.reference) return false;
+            const rSlug = normalizeRefKey(r.reference);
+            if (!rSlug) return false;
+            if (rSlug === targetSlug) return true;
+            // Bold orderId truncates refSlug to 18 chars: only allow prefix match for >= 16 chars
+            return targetSlug.length >= 16 && rSlug.startsWith(targetSlug);
+          });
         }
         if (!match && params.amountCop >= 1000) {
           const unpaidByAmount = rows.filter(
@@ -1442,7 +1486,7 @@ async function markInvoicePaidInSupabase(params: {
             match = unpaidByAmount[0];
           }
         }
-        if (!match) {
+        if (!match && (!targetSlug || targetSlug.length < 4)) {
           const singleUnpaid = rows.filter((r) => typeof r.id === 'string' && !r.is_paid);
           if (singleUnpaid.length === 1) {
             match = singleUnpaid[0];
@@ -1543,7 +1587,7 @@ async function mirrorConfirmedBoldToSupabase(params: {
   cedula?: string;
   reference: string;
   description?: string;
-  status: 'APPROVED' | 'REJECTED' | 'VOIDED' | 'PENDING';
+  status: 'APPROVED' | 'REJECTED' | 'VOIDED' | 'EXPIRED' | 'PENDING';
   eventType: string;
   boldPaymentId: string;
   boldSubject: string;
@@ -1587,10 +1631,17 @@ async function mirrorConfirmedBoldToSupabase(params: {
       if (pendingMatch.reference) {
         resolvedReference = pendingMatch.reference;
       }
+      supabasePaymentUpdated = pendingMatch.firestoreSynced;
     }
 
-    // When Bold confirms SALE_APPROVED, automatically mark the matched invoice as paid in public.payments
-    if (params.status === 'APPROVED') {
+    const isDonation =
+      resolvedCedula.toUpperCase() === 'DONACION' ||
+      resolvedInvoiceId.toUpperCase() === 'DONACION' ||
+      params.candidates.some((c) => /^DON-ULEP-/i.test(c)) ||
+      /\bdonaci[oó]n\b/i.test(params.description || '');
+
+    // When Bold confirms SALE_APPROVED for an invoice (never donations), mark it paid in public.payments
+    if (params.status === 'APPROVED' && !isDonation) {
       const paidRes = await markInvoicePaidInSupabase({
         invoiceId: resolvedInvoiceId,
         cedula: resolvedCedula,
@@ -1602,8 +1653,6 @@ async function mirrorConfirmedBoldToSupabase(params: {
       if (paidRes.matchedInvoiceId) resolvedInvoiceId = paidRes.matchedInvoiceId;
       if (paidRes.matchedCedula) resolvedCedula = paidRes.matchedCedula;
       if (paidRes.matchedReference) resolvedReference = paidRes.matchedReference;
-    } else {
-      supabasePaymentUpdated = false;
     }
 
     const cleanEventType = (params.eventType || 'UNKNOWN').trim().toUpperCase();
@@ -1611,6 +1660,11 @@ async function mirrorConfirmedBoldToSupabase(params: {
       params.amountCop > 0 ? `$${Math.round(params.amountCop).toLocaleString('es-CO')}` : '';
 
     if (pendingMatch) {
+      const existingStatusUpper = pendingMatch.status.toUpperCase();
+      const isProtectedDowngrade =
+        existingStatusUpper === 'APPROVED' &&
+        params.status !== 'APPROVED' &&
+        params.status !== 'VOIDED';
       const patchPayload: Record<string, unknown> = {
         invoice_id: resolvedInvoiceId || undefined,
         cedula: resolvedCedula || undefined,
@@ -1624,9 +1678,12 @@ async function mirrorConfirmedBoldToSupabase(params: {
         transaction_date: params.transactionDate || new Date().toISOString(),
         amount_cop: params.amountCop > 0 ? String(params.amountCop) : undefined,
         amount_display: formattedCop || undefined,
-        firestore_synced: supabasePaymentUpdated,
+        firestore_synced:
+          cleanEventType === 'VOID_REJECTED' || isProtectedDowngrade
+            ? pendingMatch.firestoreSynced
+            : supabasePaymentUpdated,
       };
-      if (cleanEventType !== 'VOID_REJECTED') {
+      if (cleanEventType !== 'VOID_REJECTED' && !isProtectedDowngrade) {
         patchPayload.status = params.status;
       }
       await fetch(`${sb.url}/rest/v1/bold_payments?id=eq.${pendingMatch.id}`, {
@@ -1641,7 +1698,9 @@ async function mirrorConfirmedBoldToSupabase(params: {
       });
     } else {
       const primaryLinkId =
-        params.candidates.find((c) => c.startsWith('ULEP-') || c.startsWith('LNK_')) || '';
+        params.candidates.find(
+          (c) => c.startsWith('ULEP-') || c.startsWith('DON-ULEP-') || c.startsWith('LNK_')
+        ) || '';
       await fetch(`${sb.url}/rest/v1/bold_payments`, {
         method: 'POST',
         headers: {
@@ -1993,8 +2052,8 @@ async function startServer() {
           : {};
       const cardObj = { ...topCardObj, ...nestedCardObj };
 
-      // Official Bold event types: SALE_APPROVED, SALE_REJECTED, VOID_APPROVED, VOID_REJECTED
-      let mappedStatus: 'APPROVED' | 'REJECTED' | 'VOIDED' | 'PENDING' = 'PENDING';
+      // Official Bold event types: SALE_APPROVED, SALE_REJECTED, VOID_APPROVED, VOID_REJECTED, SALE_EXPIRED
+      let mappedStatus: 'APPROVED' | 'REJECTED' | 'VOIDED' | 'EXPIRED' | 'PENDING' = 'PENDING';
       if (eventType === 'SALE_APPROVED' || eventType === 'APPROVED' || eventType === 'PAID') {
         mappedStatus = 'APPROVED';
       } else if (
@@ -2009,6 +2068,8 @@ async function startServer() {
         eventType === 'CANCELLED'
       ) {
         mappedStatus = 'VOIDED';
+      } else if (eventType === 'SALE_EXPIRED' || eventType === 'EXPIRED') {
+        mappedStatus = 'EXPIRED';
       }
 
       const descriptionText = String(dataObj.description || event.description || '').trim();
@@ -3200,12 +3261,14 @@ async function startServer() {
                       ? 'API_VERIFIED_EXPIRED'
                       : 'API_VERIFIED_REJECTED';
 
-              const persistedStatus: 'APPROVED' | 'REJECTED' | 'VOIDED' =
+              const persistedStatus: 'APPROVED' | 'REJECTED' | 'VOIDED' | 'EXPIRED' =
                 normalizedStatus === 'APPROVED'
                   ? 'APPROVED'
                   : normalizedStatus === 'VOIDED'
                     ? 'VOIDED'
-                    : 'REJECTED';
+                    : normalizedStatus === 'EXPIRED'
+                      ? 'EXPIRED'
+                      : 'REJECTED';
 
               const sbSync = await mirrorConfirmedBoldToSupabase({
                 candidates: [rawId, remotePaymentId].filter(Boolean),
@@ -3444,12 +3507,14 @@ async function startServer() {
           ).trim();
           const remotePaymentId = String(payload.payment_id ?? payload.transaction_id ?? '').trim();
 
-          const persistedStatus: 'APPROVED' | 'REJECTED' | 'VOIDED' =
+          const persistedStatus: 'APPROVED' | 'REJECTED' | 'VOIDED' | 'EXPIRED' =
             normalized === 'APPROVED'
               ? 'APPROVED'
               : normalized === 'VOIDED'
                 ? 'VOIDED'
-                : 'REJECTED';
+                : normalized === 'EXPIRED'
+                  ? 'EXPIRED'
+                  : 'REJECTED';
 
           const sbSync = await mirrorConfirmedBoldToSupabase({
             candidates: [orderId, remotePaymentId].filter(Boolean),
@@ -3542,7 +3607,7 @@ async function startServer() {
       paymentMethod: string;
       amountDisplay: string;
       transactionDate: string;
-      status: 'APPROVED' | 'PENDING' | 'REJECTED' | 'VOIDED';
+      status: 'APPROVED' | 'PENDING' | 'REJECTED' | 'VOIDED' | 'EXPIRED';
     };
 
     const approvedList: PublicBoldEntry[] = [];
@@ -3562,7 +3627,11 @@ async function startServer() {
         if (seenInProcess.has(key)) return;
         seenInProcess.add(key);
         inProcessList.push(entry);
-      } else if (entry.status === 'REJECTED' || entry.status === 'VOIDED') {
+      } else if (
+        entry.status === 'REJECTED' ||
+        entry.status === 'VOIDED' ||
+        entry.status === 'EXPIRED'
+      ) {
         if (seenCancelled.has(key)) return;
         seenCancelled.add(key);
         cancelledList.push(entry);
@@ -3582,7 +3651,7 @@ async function startServer() {
       return Boolean(parsed) && !Number.isNaN(parsed) && parsed >= cutoffMs;
     };
 
-    // 1. SQL rows (if Cloud SQL configured): APPROVED permanently; PENDING / REJECTED / VOIDED within 24h
+    // 1. SQL rows (if Cloud SQL configured): APPROVED permanently; PENDING / REJECTED / VOIDED / EXPIRED within 24h
     if (isSqlConfigured) {
       try {
         const rows = await listBoldPaymentsByCedula(cleanCedula, 100);
@@ -3599,7 +3668,10 @@ async function startServer() {
               transactionDate: ts,
               status: 'APPROVED',
             });
-          } else if ((st === 'PENDING' || st === 'REJECTED' || st === 'VOIDED') && isFreshWithin24h(row.updatedAt || row.transactionDate)) {
+          } else if (
+            (st === 'PENDING' || st === 'REJECTED' || st === 'VOIDED' || st === 'EXPIRED') &&
+            isFreshWithin24h(row.updatedAt || row.transactionDate)
+          ) {
             pushCategorized({
               invoiceId: row.invoiceId,
               reference: row.reference,
@@ -3607,7 +3679,7 @@ async function startServer() {
               paymentMethod: row.paymentMethod,
               amountDisplay: row.amountDisplay,
               transactionDate: row.updatedAt.toISOString(),
-              status: st as 'PENDING' | 'REJECTED' | 'VOIDED',
+              status: st as 'PENDING' | 'REJECTED' | 'VOIDED' | 'EXPIRED',
             });
           }
         }
@@ -3647,7 +3719,10 @@ async function startServer() {
                   transactionDate: String(row.transaction_date || row.updated_at || ''),
                   status: 'APPROVED',
                 });
-              } else if ((st === 'PENDING' || st === 'REJECTED' || st === 'VOIDED') && isFreshWithin24h(effectiveTs)) {
+              } else if (
+                (st === 'PENDING' || st === 'REJECTED' || st === 'VOIDED' || st === 'EXPIRED') &&
+                isFreshWithin24h(effectiveTs)
+              ) {
                 pushCategorized({
                   invoiceId: String(row.invoice_id ?? ''),
                   reference: String(row.reference ?? ''),
@@ -3655,7 +3730,7 @@ async function startServer() {
                   paymentMethod: String(row.payment_method ?? ''),
                   amountDisplay: String(row.amount_display ?? ''),
                   transactionDate: effectiveTs,
-                  status: st as 'PENDING' | 'REJECTED' | 'VOIDED',
+                  status: st as 'PENDING' | 'REJECTED' | 'VOIDED' | 'EXPIRED',
                 });
               }
             }
@@ -3681,7 +3756,10 @@ async function startServer() {
           transactionDate: item.transactionDate || effectiveTs,
           status: 'APPROVED',
         });
-      } else if ((st === 'PENDING' || st === 'REJECTED' || st === 'VOIDED') && isFreshWithin24h(effectiveTs)) {
+      } else if (
+        (st === 'PENDING' || st === 'REJECTED' || st === 'VOIDED' || st === 'EXPIRED') &&
+        isFreshWithin24h(effectiveTs)
+      ) {
         pushCategorized({
           invoiceId: item.invoiceId,
           reference: item.reference,
@@ -3689,7 +3767,7 @@ async function startServer() {
           paymentMethod: item.paymentMethod,
           amountDisplay: item.amountDisplay,
           transactionDate: effectiveTs,
-          status: st as 'PENDING' | 'REJECTED' | 'VOIDED',
+          status: st as 'PENDING' | 'REJECTED' | 'VOIDED' | 'EXPIRED',
         });
       }
     }
