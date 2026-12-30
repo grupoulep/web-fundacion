@@ -32,7 +32,6 @@ import {
   resolveSupabaseEdgeFunction,
   shouldUseSameOriginApi,
 } from '../lib/apiUrl';
-import { notifySiteActivity } from '../lib/activityNotifier';
 import { FaqAccordionContent } from './PreguntasFrecuentesPage';
 import { withBase } from '../security/paths';
 import { getMediaData, getOrgData } from '../security/vault';
@@ -890,19 +889,6 @@ function PublicConsultaPagosPanel({
         logoUrl,
         ...extra,
       });
-      notifySiteActivity({
-        eventType: 'pago',
-        title: `Descarga de factura PDF (${invoice.reference})`,
-        summary: `Un usuario descargó la factura ${invoice.reference} (${effectiveIsPaid ? 'Pagada' : 'Pendiente'}).`,
-        details: [
-          { label: 'Cédula / Documento', value: invoice.cedula },
-          { label: 'Referencia', value: invoice.reference },
-          { label: 'Concepto', value: invoice.concept },
-          { label: 'Valor', value: invoice.amount },
-          { label: 'Estado', value: effectiveIsPaid ? 'Pagada' : 'Pendiente' },
-        ],
-        pagePath: '/tramites.html#consulta-pagos',
-      });
     } catch {
       setErrorMsg('No se pudo generar la factura en PDF. Intenta de nuevo.');
     } finally {
@@ -921,13 +907,6 @@ function PublicConsultaPagosPanel({
     }
 
     await runLookup(cleanCedula);
-    notifySiteActivity({
-      eventType: 'pago',
-      title: `Consulta de estado de pagos (Cédula ${cleanCedula})`,
-      summary: `Se realizó una consulta de pagos en línea para el documento ${cleanCedula}.`,
-      details: [{ label: 'Documento consultado', value: cleanCedula }],
-      pagePath: '/tramites.html#consulta-pagos',
-    });
   };
 
   const activeInvoice = selectedInvoiceId
@@ -1600,16 +1579,6 @@ function PublicPazYSalvoPanel({
     try {
       const results = await getPublicPazYSalvosByCedulaFromFirestore(cleanCedula);
       setItems(results);
-      notifySiteActivity({
-        eventType: 'paz_y_salvo',
-        title: `Consulta de Paz y Salvo (Cédula ${cleanCedula})`,
-        summary: `Se consultaron certificados de Paz y Salvo para el documento ${cleanCedula} (${results.length} encontrado${results.length === 1 ? '' : 's'}).`,
-        details: [
-          { label: 'Documento consultado', value: cleanCedula },
-          { label: 'Certificados encontrados', value: String(results.length) },
-        ],
-        pagePath: '/tramites.html#paz-y-salvo',
-      });
     } catch {
       setErrorMsg('No se pudo consultar tu Paz y Salvo en este momento. Intenta de nuevo.');
     } finally {

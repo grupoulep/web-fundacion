@@ -36,10 +36,7 @@ import type {
   EmpresaOperatorProfile,
   EmpresaPermissions,
 } from '../types/empresaChat.ts';
-import {
-  notifyActivityInBackground,
-  shouldNotifyChatFollowup,
-} from './resendNotifier.ts';
+import { notifyActivityInBackground } from './resendNotifier.ts';
 
 const SESSION_ID_REGEX = /^chat_[A-Za-z0-9_-]{18,64}$/;
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
@@ -529,22 +526,6 @@ export function createEmpresaChatRouter() {
           return;
         }
         broadcastChatEvent('message_created', sessionId, result);
-
-        if (shouldNotifyChatFollowup(sessionId)) {
-          const senderLabel = visitorName || result.session?.visitorName || 'Visitante';
-          notifyActivityInBackground({
-            eventType: 'conversacion',
-            title: `Nuevo mensaje en conversación de ${senderLabel}`,
-            summary: `${senderLabel} envió un nuevo mensaje en el chat en vivo de la página.`,
-            details: [
-              { label: 'Visitante', value: senderLabel },
-              ...(result.session?.topic ? [{ label: 'Tema', value: result.session.topic }] : []),
-              { label: 'Mensaje', value: text },
-              { label: 'ID de sesión', value: sessionId },
-            ],
-            pagePath: '/chat-en-linea',
-          });
-        }
 
         res.status(201).json(result);
       } catch (error) {

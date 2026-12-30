@@ -2263,7 +2263,13 @@ async function startServer() {
           }
         }
 
-        if (!duplicate) {
+        const isFinalWebhookStatus =
+          eventType !== 'VOID_REJECTED' &&
+          (resolvedStatus === 'APPROVED' ||
+            resolvedStatus === 'REJECTED' ||
+            resolvedStatus === 'VOIDED');
+
+        if (!duplicate && isFinalWebhookStatus) {
           const isDonation =
             resolvedCedula === 'DONACION' ||
             resolvedInvoiceId === 'DONACION' ||
@@ -2515,21 +2521,6 @@ async function startServer() {
     }
     await recordBoldSessionInSupabase(sessionPayload);
 
-    notifyActivityInBackground({
-      eventType: 'pago',
-      title: `Inicio de pago en línea (${reference})`,
-      summary: `Un usuario abrió el Botón de Pagos Bold para cancelar la factura ${reference}.`,
-      details: [
-        ...(rawCedula ? [{ label: 'Cédula / Documento', value: rawCedula }] : []),
-        { label: 'Referencia', value: reference },
-        { label: 'Concepto', value: sessionPayload.concept },
-        { label: 'Valor', value: sessionPayload.amountDisplay || `$${amountCop.toLocaleString('es-CO')} COP` },
-        { label: 'Orden Bold', value: orderId },
-      ],
-      pagePath: '/tramites.html',
-      dedupeKey: `bold-checkout:${orderId}`,
-    });
-
     res.status(201).json({
       apiKey: boldApiKey,
       orderId,
@@ -2540,7 +2531,7 @@ async function startServer() {
       redirectionUrl,
       originUrl,
       amountCop,
-      emailNotified: isResendConfigured(),
+      emailNotified: false,
     });
   });
 
@@ -2698,21 +2689,6 @@ async function startServer() {
       }
       await recordBoldSessionInSupabase(linkSessionPayload);
 
-      notifyActivityInBackground({
-        eventType: 'pago',
-        title: `Enlace de pago generado (${reference})`,
-        summary: `Se generó un enlace de pago en Bold para la referencia ${reference}.`,
-        details: [
-          ...(rawCedula ? [{ label: 'Cédula / Documento', value: rawCedula }] : []),
-          { label: 'Referencia', value: reference },
-          { label: 'Concepto', value: linkSessionPayload.concept },
-          { label: 'Valor', value: linkSessionPayload.amountDisplay || `$${amountCop.toLocaleString('es-CO')} COP` },
-          { label: 'ID Link Bold', value: paymentLinkId },
-        ],
-        pagePath: '/tramites.html',
-        dedupeKey: `bold-link:${paymentLinkId}`,
-      });
-
       res.status(201).json({
         paymentLinkId,
         url: checkoutUrl,
@@ -2858,20 +2834,6 @@ async function startServer() {
     }
     await recordBoldSessionInSupabase(donationSessionPayload);
 
-    notifyActivityInBackground({
-      eventType: 'donacion',
-      title: `Inicio de donación (${donationSessionPayload.amountDisplay})`,
-      summary: `Un visitante inició una donación voluntaria en línea a través de Bold.`,
-      details: [
-        ...(donorName ? [{ label: 'Donante', value: donorName }] : []),
-        { label: 'Valor', value: donationSessionPayload.amountDisplay },
-        { label: 'Descripción', value: description },
-        { label: 'Orden Bold', value: orderId },
-      ],
-      pagePath: '/donaciones.html',
-      dedupeKey: `bold-donation:${orderId}`,
-    });
-
     res.status(201).json({
       apiKey: boldApiKey,
       orderId,
@@ -2882,7 +2844,7 @@ async function startServer() {
       redirectionUrl,
       originUrl,
       amountCop,
-      emailNotified: isResendConfigured(),
+      emailNotified: false,
     });
   });
 
@@ -3034,25 +2996,6 @@ async function startServer() {
       } catch (persistErr) {
         console.error('Bold donation-link persistence warning:', persistErr);
       }
-
-      notifyActivityInBackground({
-        eventType: 'donacion',
-        title: `Enlace de donación generado (${
-          amountCop > 0 ? `$${amountCop.toLocaleString('es-CO')} COP` : 'Valor libre'
-        })`,
-        summary: `Se generó un enlace de donación en Bold desde el sitio web.`,
-        details: [
-          ...(donorName ? [{ label: 'Donante', value: donorName }] : []),
-          {
-            label: 'Valor',
-            value: amountCop > 0 ? `$${amountCop.toLocaleString('es-CO')} COP` : 'Valor libre',
-          },
-          { label: 'Descripción', value: description },
-          { label: 'ID Link Bold', value: paymentLinkId },
-        ],
-        pagePath: '/donaciones.html',
-        dedupeKey: `bold-donation-link:${paymentLinkId}`,
-      });
 
       res.status(201).json({
         paymentLinkId,

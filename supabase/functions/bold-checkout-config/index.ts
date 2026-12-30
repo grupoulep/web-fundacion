@@ -1073,7 +1073,12 @@ Deno.serve(async (req: Request) => {
           });
         }
 
-        if (!isProtectedDowngrade && prevStatus !== persistedStatus) {
+        const isFinalVerifiedStatus =
+          persistedStatus === 'APPROVED' ||
+          persistedStatus === 'REJECTED' ||
+          persistedStatus === 'VOIDED';
+
+        if (!isProtectedDowngrade && prevStatus !== persistedStatus && isFinalVerifiedStatus) {
           const statusLabel =
             persistedStatus === 'APPROVED'
               ? 'Aprobado'
@@ -1264,25 +1269,6 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    const donationEmailRes = await sendResendActivityEmail({
-      eventType: 'donacion',
-      title: `Inicio de donación (${
-        amountCop >= 1000 ? `$${amountCop.toLocaleString('es-CO')} COP` : 'Monto abierto'
-      })`,
-      summary: 'Un visitante abrió el Botón de Pagos Bold para realizar una donación voluntaria.',
-      details: [
-        ...(donorName ? [{ label: 'Donante', value: donorName }] : []),
-        {
-          label: 'Valor',
-          value: amountCop >= 1000 ? `$${amountCop.toLocaleString('es-CO')} COP` : 'Monto abierto',
-        },
-        { label: 'Descripción', value: description },
-        { label: 'Orden Bold', value: orderId },
-      ],
-      pagePath: '/donaciones.html',
-      dedupeKey: `bold-donation:${orderId}`,
-    });
-
     return new Response(
       JSON.stringify({
         apiKey: boldApiKey,
@@ -1295,7 +1281,7 @@ Deno.serve(async (req: Request) => {
         originUrl,
         amountCop,
         sessionPersisted,
-        emailNotified: donationEmailRes.sent,
+        emailNotified: false,
       }),
       { status: 201, headers }
     );
@@ -1385,21 +1371,6 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  const invoiceEmailRes = await sendResendActivityEmail({
-    eventType: 'pago',
-    title: `Inicio de pago en línea (${reference})`,
-    summary: `Un usuario abrió el Botón de Pagos Bold para cancelar la factura ${reference}.`,
-    details: [
-      { label: 'Cédula / Documento', value: rawCedula },
-      { label: 'Referencia', value: reference },
-      { label: 'Concepto', value: rawConcept || 'Pago institucional Fundación ULEP' },
-      { label: 'Valor', value: rawAmount || `$${amountCop.toLocaleString('es-CO')} COP` },
-      { label: 'Orden Bold', value: orderId },
-    ],
-    pagePath: '/tramites.html',
-    dedupeKey: `bold-checkout:${orderId}`,
-  });
-
   return new Response(
     JSON.stringify({
       apiKey: boldApiKey,
@@ -1412,7 +1383,7 @@ Deno.serve(async (req: Request) => {
       originUrl,
       amountCop,
       sessionPersisted,
-      emailNotified: invoiceEmailRes.sent,
+      emailNotified: false,
     }),
     { status: 201, headers }
   );

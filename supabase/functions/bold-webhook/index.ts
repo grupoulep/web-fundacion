@@ -607,7 +607,21 @@ Deno.serve(async (req: Request) => {
     );
   }
 
-  if (existingDuplicateId === null && !isProtectedApprovedDowngrade) {
+  const alreadyRecordedSameStatus =
+    Boolean(existingPending?.status) &&
+    String(existingPending.status).toUpperCase() === String(effectiveStatus).toUpperCase();
+  const isFinalWebhookStatus =
+    eventType !== 'VOID_REJECTED' &&
+    (effectiveStatus === 'APPROVED' ||
+      effectiveStatus === 'REJECTED' ||
+      effectiveStatus === 'VOIDED');
+
+  if (
+    existingDuplicateId === null &&
+    !isProtectedApprovedDowngrade &&
+    !alreadyRecordedSameStatus &&
+    isFinalWebhookStatus
+  ) {
     const isDonation =
       isDonationWebhook ||
       matchedCedula === 'DONACION' ||

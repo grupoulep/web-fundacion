@@ -15,7 +15,6 @@ import {
   resolveSupabaseEdgeFunction,
   shouldUseSameOriginApi,
 } from '../lib/apiUrl';
-import { notifySiteActivity } from '../lib/activityNotifier';
 
 const BOLD_BUTTON_SCRIPT_SRC = 'https://checkout.bold.co/library/boldPaymentButton.js';
 const PRESET_AMOUNTS = [20_000, 50_000, 100_000, 200_000];
@@ -313,27 +312,6 @@ export default function BoldDonationWidget({
             renderMode: 'embedded',
           });
           checkout.open();
-          notifySiteActivity({
-            eventType: 'donacion',
-            title: `Inicio de donación (${
-              parsedAmount >= MIN_DONATION_COP
-                ? `$${parsedAmount.toLocaleString('es-CO')} COP`
-                : 'Monto abierto'
-            })`,
-            summary: 'Un visitante abrió el Botón de Pagos Bold para realizar una donación voluntaria.',
-            details: [
-              ...(cleanName ? [{ label: 'Donante', value: cleanName }] : []),
-              {
-                label: 'Valor',
-                value:
-                  parsedAmount >= MIN_DONATION_COP
-                    ? `$${parsedAmount.toLocaleString('es-CO')} COP`
-                    : 'Monto abierto',
-              },
-              { label: 'Descripción', value: description },
-            ],
-            pagePath: '/donaciones.html',
-          });
           return true;
         } catch {
           return false;
@@ -392,39 +370,9 @@ export default function BoldDonationWidget({
           checkoutParams.originUrl = data.originUrl;
         }
 
-        const notifyDonationFallback = () => {
-          if (data.emailNotified) return;
-          notifySiteActivity({
-            eventType: 'donacion',
-            title: `Inicio de donación (${
-              parsedAmount >= MIN_DONATION_COP
-                ? `$${parsedAmount.toLocaleString('es-CO')} COP`
-                : 'Monto abierto'
-            })`,
-            summary: 'Un visitante abrió el Botón de Pagos Bold para realizar una donación voluntaria.',
-            details: [
-              ...(donorName.trim() ? [{ label: 'Donante', value: donorName.trim() }] : []),
-              {
-                label: 'Valor',
-                value:
-                  parsedAmount >= MIN_DONATION_COP
-                    ? `$${parsedAmount.toLocaleString('es-CO')} COP`
-                    : 'Monto abierto',
-              },
-              {
-                label: 'Descripción',
-                value: checkoutParams.description || 'Donación voluntaria Fundación ULEP',
-              },
-              ...(data.orderId ? [{ label: 'Orden Bold', value: data.orderId }] : []),
-            ],
-            pagePath: '/donaciones.html',
-          });
-        };
-
         try {
           document.querySelectorAll('bold-embedded-checkout').forEach((el) => el.remove());
           const checkout = new window.BoldCheckout(checkoutParams);
-          notifyDonationFallback();
           checkout.open();
           return;
         } catch {
@@ -433,7 +381,6 @@ export default function BoldDonationWidget({
               ...checkoutParams,
               renderMode: 'redirect',
             });
-            notifyDonationFallback();
             redirectCheckout.open();
             return;
           } catch {
