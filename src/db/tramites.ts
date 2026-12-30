@@ -1,4 +1,4 @@
-import { desc, eq } from 'drizzle-orm';
+import { desc, eq, inArray } from 'drizzle-orm';
 import { db } from './index.ts';
 import { adminCredentials, auditLogs, paymentQueries, pazYSalvos } from './schema.ts';
 
@@ -86,6 +86,27 @@ export async function listAuditLogs(limitCount = 200) {
   } catch (error) {
     console.error('Database query failed (listAuditLogs):', error);
     throw new Error('No se pudo cargar el historial de auditoría.', { cause: error });
+  }
+}
+
+export async function deleteAuditLogs(ids?: number[]): Promise<number> {
+  try {
+    if (Array.isArray(ids) && ids.length > 0) {
+      const safeIds = Array.from(
+        new Set(ids.filter((id) => Number.isInteger(id) && id > 0))
+      ).slice(0, 500);
+      if (safeIds.length === 0) return 0;
+      const deleted = await db
+        .delete(auditLogs)
+        .where(inArray(auditLogs.id, safeIds))
+        .returning({ id: auditLogs.id });
+      return deleted.length;
+    }
+    const deleted = await db.delete(auditLogs).returning({ id: auditLogs.id });
+    return deleted.length;
+  } catch (error) {
+    console.error('Database mutation failed (deleteAuditLogs):', error);
+    throw new Error('No se pudo eliminar el historial de auditoría.', { cause: error });
   }
 }
 

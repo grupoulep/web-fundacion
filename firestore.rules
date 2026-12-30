@@ -898,7 +898,8 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && isAdmin();
 
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(logId) && isPrimaryAdmin();
     }
 
     // Citizen PQRS submissions (validated public intake, admin-only PII access & status updates)

@@ -632,15 +632,128 @@ Deno.serve(async (req: Request) => {
     Deno.env.get('BOLD_SECRET_KEY') ?? Deno.env.get('BOLD_INTEGRITY_KEY')
   );
 
-  if (body.mode === 'admin_list_bold' || body.mode === 'admin_sync_bold') {
+  if (
+    body.mode === 'admin_list_bold' ||
+    body.mode === 'admin_sync_bold' ||
+    body.mode === 'admin_delete_bold' ||
+    body.mode === 'admin_verify_history_delete'
+  ) {
     const authorized = await isAuthorizedHybridAdmin(req, supabaseUrl, serviceRoleKey, anonKey);
     if (!authorized) {
       return new Response(
         JSON.stringify({
-          error: 'Debes conectar la cuenta Google administradora autorizada para consultar pagos Bold.',
+          error: 'Debes conectar la cuenta Google administradora autorizada para esta acción.',
         }),
         { status: 401, headers }
       );
+    }
+
+    if (body.mode === 'admin_delete_bold' || body.mode === 'admin_verify_history_delete') {
+      const providedPassword = typeof body.password === 'string' ? body.password.trim() : '';
+      const expectedDeletePassword = (
+        Deno.env.get('ADMIN_HISTORY_DELETE_PASSWORD') ??
+        Deno.env.get('BOLD_DELETE_PASSWORD') ??
+        Deno.env.get('DEFAULT_PANEL_PASS') ??
+        '902050377'
+      ).trim();
+
+      if (!providedPassword) {
+        return new Response(
+          JSON.stringify({ error: 'Ingresa la contraseña de confirmación.' }),
+          { status: 400, headers }
+        );
+      }
+
+      const providedDigest = await sha256Hex(providedPassword);
+      const expectedDigest = await sha256Hex(expectedDeletePassword);
+      if (!timingSafeEqualStr(providedDigest, expectedDigest)) {
+        return new Response(
+          JSON.stringify({ error: 'Contraseña incorrecta. No se eliminó ningún registro.' }),
+          { status: 403, headers }
+        );
+      }
+
+      if (body.mode === 'admin_verify_history_delete') {
+        let deletedSupabaseCount = 0;
+        if (supabaseUrl && serviceRoleKey) {
+          const supabase = createServiceSupabaseClient(supabaseUrl, serviceRoleKey);
+          const rawIds: unknown[] = Array.isArray(body.ids) ? body.ids : [];
+          const uuidIds = rawIds
+            .map((v) => String(v ?? '').trim())
+            .filter((v) => UUID_REGEX.test(v))
+            .slice(0, 500);
+          const deleteAll = rawIds.length === 0 || body.all === true;
+
+          if (deleteAll) {
+            const { data: deletedRows } = await supabase
+              .from('audit_logs')
+              .delete()
+              .not('id', 'is', null)
+              .select('id');
+            if (Array.isArray(deletedRows)) deletedSupabaseCount = deletedRows.length;
+          } else if (uuidIds.length > 0) {
+            const { data: deletedRows } = await supabase
+              .from('audit_logs')
+              .delete()
+              .in('id', uuidIds)
+              .select('id');
+            if (Array.isArray(deletedRows)) deletedSupabaseCount = deletedRows.length;
+          }
+        }
+        return new Response(
+          JSON.stringify({ ok: true, deletedCount: deletedSupabaseCount }),
+          { status: 200, headers }
+        );
+      }
+
+      // admin_delete_bold
+      if (!supabaseUrl || !serviceRoleKey) {
+        return new Response(
+          JSON.stringify({ error: 'La base de datos de pasarela Bold en Supabase no está configurada.' }),
+          { status: 503, headers }
+        );
+      }
+      const rawIds: unknown[] = Array.isArray(body.ids)
+        ? body.ids
+        : body.id !== undefined
+        ? [body.id]
+        : [];
+      const safeIds = Array.from(
+        new Set(
+          rawIds
+            .map((v) => Number.parseInt(String(v), 10))
+            .filter((n) => Number.isInteger(n) && n > 0)
+        )
+      ).slice(0, 300);
+
+      if (safeIds.length === 0) {
+        return new Response(
+          JSON.stringify({ error: 'Selecciona al menos un registro válido de Pagos Bold.' }),
+          { status: 400, headers }
+        );
+      }
+
+      const supabase = createServiceSupabaseClient(supabaseUrl, serviceRoleKey);
+      const { data: deletedRows, error: delErr } = await supabase
+        .from('bold_payments')
+        .delete()
+        .in('id', safeIds)
+        .select('id');
+
+      if (delErr) {
+        return new Response(
+          JSON.stringify({ error: 'No se pudieron eliminar los registros de Pagos Bold.' }),
+          { status: 500, headers }
+        );
+      }
+
+      const deletedIds = Array.isArray(deletedRows)
+        ? deletedRows
+            .map((r) => Number((r as { id?: unknown }).id))
+            .filter((n) => Number.isInteger(n) && n > 0)
+        : safeIds;
+
+      return new Response(JSON.stringify({ ok: true, deletedIds }), { status: 200, headers });
     }
 
     if (!supabaseUrl || !serviceRoleKey) {

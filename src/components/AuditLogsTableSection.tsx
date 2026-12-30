@@ -15,6 +15,8 @@ import {
   Monitor,
   ShieldCheck,
   AlertCircle,
+  Trash2,
+  Lock,
 } from 'lucide-react';
 import type { FirestoreAuditLogRecord } from '../security/firestoreAudit';
 
@@ -29,6 +31,11 @@ interface AuditLogsTableSectionProps {
   onRequestGps: () => void;
   onRefresh: () => void;
   onExportCsv: (filteredLogs: FirestoreAuditLogRecord[]) => void;
+  onDeleteLogs?: (
+    targetLogs: FirestoreAuditLogRecord[],
+    password: string,
+    deleteAll: boolean
+  ) => Promise<{ ok: boolean; message: string }>;
   formatDateTime: (isoStr: string) => string;
   getActionMeta: (action: string) => { label: string; colorClass: string };
   getModuleLabel: (moduleName: string) => string;
@@ -56,6 +63,7 @@ export default function AuditLogsTableSection({
   onRequestGps,
   onRefresh,
   onExportCsv,
+  onDeleteLogs,
   formatDateTime,
   getActionMeta,
   getModuleLabel,
@@ -68,6 +76,12 @@ export default function AuditLogsTableSection({
   const [sortDesc, setSortDesc] = useState(true);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteScope, setDeleteScope] = useState<'all' | 'filtered'>('all');
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteError, setDeleteError] = useState('');
+  const [deletingHistory, setDeletingHistory] = useState(false);
+  const [deleteSuccessMsg, setDeleteSuccessMsg] = useState('');
 
   const uniqueUsers = useMemo(() => {
     const set = new Set<string>();
@@ -132,6 +146,52 @@ export default function AuditLogsTableSection({
     setPage(1);
   };
 
+  const openDeleteModal = () => {
+    setDeleteScope(hasActiveFilters && filteredLogs.length < logs.length ? 'filtered' : 'all');
+    setDeletePassword('');
+    setDeleteError('');
+    setDeleteSuccessMsg('');
+    setDeleteModalOpen(true);
+  };
+
+  const closeDeleteModal = () => {
+    if (deletingHistory) return;
+    setDeleteModalOpen(false);
+    setDeletePassword('');
+    setDeleteError('');
+  };
+
+  const handleConfirmDeleteHistory = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!onDeleteLogs || deletingHistory) return;
+    if (!deletePassword.trim()) {
+      setDeleteError('Ingresa la contraseña para eliminar el historial.');
+      return;
+    }
+    const isAll = deleteScope === 'all';
+    const targets = isAll ? logs : filteredLogs;
+    if (targets.length === 0) {
+      setDeleteError('No hay registros seleccionados para eliminar.');
+      return;
+    }
+    setDeletingHistory(true);
+    setDeleteError('');
+    try {
+      const result = await onDeleteLogs(targets, deletePassword, isAll);
+      if (result.ok) {
+        setDeleteModalOpen(false);
+        setDeletePassword('');
+        setDeleteError('');
+        setDeleteSuccessMsg(result.message);
+        setPage(1);
+      } else {
+        setDeleteError(result.message);
+      }
+    } finally {
+      setDeletingHistory(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* Section Header */}
@@ -176,6 +236,18 @@ export default function AuditLogsTableSection({
             <Download className="w-3.5 h-3.5 text-brand" />
             <span>Exportar CSV</span>
           </button>
+
+          {onDeleteLogs && (
+            <button
+              type="button"
+              disabled={!isFirebaseAdmin || logs.length === 0}
+              onClick={openDeleteModal}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 disabled:opacity-50 text-red-700 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Eliminar historial</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -225,6 +297,23 @@ export default function AuditLogsTableSection({
             >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{error}</span>
+            </div>
+          )}
+
+          {deleteSuccessMsg && (
+            <div
+              role="status"
+              className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center justify-between gap-2"
+            >
+              <span>{deleteSuccessMsg}</span>
+              <button
+                type="button"
+                onClick={() => setDeleteSuccessMsg('')}
+                aria-label="Cerrar aviso"
+                className="p-1 rounded text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
           )}
 
@@ -536,6 +625,144 @@ export default function AuditLogsTableSection({
             </div>
           )}
         </>
+      )}
+
+      {/* Password-Confirmed History Deletion Modal */}
+      {deleteModalOpen && (
+        <div
+          className="fixed inset-0 z-[130] bg-slate-950/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="audit-delete-modal-title"
+          onClick={closeDeleteModal}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-border-subtle bg-surface shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-border-subtle flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-red-50 border border-red-200 text-red-700 flex items-center justify-center shrink-0">
+                  <Trash2 className="w-4 h-4" />
+                </div>
+                <div>
+                  <h4 id="audit-delete-modal-title" className="text-sm font-extrabold text-brand-dark">
+                    Eliminar historial de auditoría
+                  </h4>
+                  <p className="text-[11px] text-ink-muted">
+                    Requiere contraseña administrativa de confirmación
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={deletingHistory}
+                onClick={closeDeleteModal}
+                aria-label="Cerrar ventana"
+                className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-surface-secondary cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmDeleteHistory} className="p-5 space-y-4" noValidate>
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 leading-relaxed space-y-1">
+                <p className="font-bold flex items-center gap-1.5">
+                  <Download className="w-4 h-4 text-amber-700 shrink-0" />
+                  <span>Respaldo automático obligatorio</span>
+                </p>
+                <p className="text-amber-900">
+                  Antes de eliminar, se descargará automáticamente un respaldo CSV con{' '}
+                  <strong>todo el historial ({logs.length} registro(s))</strong>.
+                </p>
+              </div>
+
+              {hasActiveFilters && filteredLogs.length < logs.length && (
+                <div className="space-y-1.5 text-xs">
+                  <p className="font-semibold text-ink">Alcance de la eliminación</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDeleteScope('filtered')}
+                      className={`px-3 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                        deleteScope === 'filtered'
+                          ? 'border-red-300 bg-red-50 text-red-900 font-bold'
+                          : 'border-border-subtle bg-surface-secondary text-ink'
+                      }`}
+                    >
+                      Solo filtrados ({filteredLogs.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteScope('all')}
+                      className={`px-3 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                        deleteScope === 'all'
+                          ? 'border-red-300 bg-red-50 text-red-900 font-bold'
+                          : 'border-border-subtle bg-surface-secondary text-ink'
+                      }`}
+                    >
+                      Todo el historial ({logs.length})
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="audit-delete-password-input"
+                  className="block text-xs font-semibold text-ink mb-1"
+                >
+                  Contraseña de confirmación *
+                </label>
+                <input
+                  id="audit-delete-password-input"
+                  type="password"
+                  autoComplete="current-password"
+                  autoFocus
+                  disabled={deletingHistory}
+                  value={deletePassword}
+                  onChange={(e) => {
+                    setDeletePassword(e.target.value);
+                    if (deleteError) setDeleteError('');
+                  }}
+                  placeholder="Ingresa la contraseña para confirmar"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-surface border border-border-subtle text-sm text-ink focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
+                />
+              </div>
+
+              {deleteError && (
+                <p
+                  role="alert"
+                  className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-red-800 flex items-center gap-2"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{deleteError}</span>
+                </p>
+              )}
+
+              <div className="pt-2 border-t border-border-subtle flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  disabled={deletingHistory}
+                  onClick={closeDeleteModal}
+                  className="px-4 py-2 rounded-lg border border-border-subtle bg-surface hover:bg-surface-secondary text-ink text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={deletingHistory || !deletePassword.trim()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+                >
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {deletingHistory ? 'Validando y eliminando...' : 'Descargar respaldo y eliminar'}
+                  </span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

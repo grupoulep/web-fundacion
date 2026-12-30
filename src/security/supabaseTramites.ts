@@ -875,4 +875,95 @@ export async function markBoldPaymentSyncedViaEdge(
   }
 }
 
+export async function deleteAdminBoldPaymentsViaEdge(
+  ids: number[],
+  password: string,
+  options: {
+    firebaseIdToken?: string | null;
+    supabaseAccessToken?: string | null;
+  }
+): Promise<{ ok: boolean; deletedIds?: number[]; error?: string } | null> {
+  const edgeFn = resolveSupabaseEdgeFunction('bold-checkout-config');
+  if (!edgeFn) return null;
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    apikey: edgeFn.anonKey,
+    Authorization: `Bearer ${options.supabaseAccessToken || edgeFn.anonKey}`,
+  };
+  if (options.firebaseIdToken) {
+    headers['X-Firebase-Token'] = options.firebaseIdToken;
+  }
+
+  try {
+    const res = await fetch(edgeFn.url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ mode: 'admin_delete_bold', ids, password }),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      deletedIds?: number[];
+      error?: string;
+    };
+    if (!res.ok || !json.ok) {
+      return {
+        ok: false,
+        error: json.error || 'Contraseña incorrecta o error al eliminar registros de Pagos Bold.',
+      };
+    }
+    return { ok: true, deletedIds: Array.isArray(json.deletedIds) ? json.deletedIds : ids };
+  } catch {
+    return null;
+  }
+}
+
+export async function verifyAdminHistoryDeleteViaEdge(
+  ids: string[],
+  password: string,
+  deleteAll: boolean,
+  options: {
+    firebaseIdToken?: string | null;
+    supabaseAccessToken?: string | null;
+  }
+): Promise<{ ok: boolean; error?: string } | null> {
+  const edgeFn = resolveSupabaseEdgeFunction('bold-checkout-config');
+  if (!edgeFn) return null;
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    apikey: edgeFn.anonKey,
+    Authorization: `Bearer ${options.supabaseAccessToken || edgeFn.anonKey}`,
+  };
+  if (options.firebaseIdToken) {
+    headers['X-Firebase-Token'] = options.firebaseIdToken;
+  }
+
+  try {
+    const res = await fetch(edgeFn.url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        mode: 'admin_verify_history_delete',
+        ids,
+        all: deleteAll,
+        password,
+      }),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+    };
+    if (!res.ok || !json.ok) {
+      return {
+        ok: false,
+        error: json.error || 'Contraseña incorrecta. No se eliminó el historial.',
+      };
+    }
+    return { ok: true };
+  } catch {
+    return null;
+  }
+}
+
 

@@ -9,6 +9,7 @@ import {
   serverTimestamp,
   setDoc,
   Timestamp,
+  writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
 import {
@@ -267,5 +268,36 @@ export async function fetchFirestoreAuditLogsOnce(): Promise<FirestoreAuditLogRe
     );
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, AUDIT_LOGS_COLLECTION);
+  }
+}
+
+/**
+ * Deletes verified admin audit log documents from Firestore /audit_logs in chunks of 400.
+ * Caller must verify the server-side admin history deletion password first.
+ */
+export async function deleteFirestoreAuditLogs(ids: string[]): Promise<number> {
+  if (!isFirebaseAdminUser(auth.currentUser)) {
+    throw new Error('Debes conectar tu cuenta Google administradora para eliminar el historial.');
+  }
+  const cleanIds = Array.from(
+    new Set(ids.map((id) => String(id ?? '').trim()).filter(Boolean))
+  );
+  if (cleanIds.length === 0) return 0;
+
+  const CHUNK_SIZE = 400;
+  let deleted = 0;
+  try {
+    for (let i = 0; i < cleanIds.length; i += CHUNK_SIZE) {
+      const chunk = cleanIds.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const id of chunk) {
+        batch.delete(doc(db, AUDIT_LOGS_COLLECTION, id));
+      }
+      await batch.commit();
+      deleted += chunk.length;
+    }
+    return deleted;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, AUDIT_LOGS_COLLECTION);
   }
 }

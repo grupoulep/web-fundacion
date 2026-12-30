@@ -34,11 +34,13 @@ import {
   supabaseProjectUrl,
 } from '../lib/supabase';
 import {
+  deleteAdminBoldPaymentsViaEdge,
   fetchAdminBoldLedgerViaEdge,
   listAdminBoldPaymentsFromSupabase,
   markBoldPaymentSyncedInSupabase,
   markBoldPaymentSyncedViaEdge,
   subscribeAdminBoldPaymentsSupabase,
+  verifyAdminHistoryDeleteViaEdge,
 } from '../security/supabaseTramites';
 import type { User as SupabaseUser } from '@supabase/supabase-js';
 import {
@@ -49,6 +51,7 @@ import {
 } from '../security/firebase';
 import {
   appendFirestoreAuditLog,
+  deleteFirestoreAuditLogs,
   fetchFirestoreAuditLogsOnce,
   subscribeFirestoreAuditLogs,
   type AuditNetworkContext,
@@ -2019,38 +2022,63 @@ export default function AdminPortalOverlay({
     if (!password.trim()) {
       return { ok: false, message: 'Ingresa la contraseña de confirmación.' };
     }
-    if (!hasBackendServerApi) {
-      return {
-        ok: false,
-        message: 'La eliminación con contraseña requiere el servidor administrativo activo.',
-      };
-    }
 
     // Capture full pre-deletion snapshot of ALL Bold transactions for automatic mandatory backup
     const fullBackupSnapshot = [...boldPayments];
 
     try {
-      const res = await fetch(resolveApiUrl('/api/admin/bold-payments/delete'), {
-        method: 'POST',
-        headers: buildAuditHeaders(authToken, true),
-        body: JSON.stringify({
-          ids: items.map((item) => item.id),
+      let deletedIdsResult: number[] | null = null;
+      let lastErrorMsg = '';
+
+      if (hasBackendServerApi) {
+        const res = await fetch(resolveApiUrl('/api/admin/bold-payments/delete'), {
+          method: 'POST',
+          headers: buildAuditHeaders(authToken, true),
+          body: JSON.stringify({
+            ids: items.map((item) => item.id),
+            password,
+          }),
+        });
+        const ct = res.headers.get('content-type') || '';
+        if (ct.toLowerCase().includes('application/json')) {
+          const payload = (await res.json().catch(() => ({}))) as {
+            ok?: boolean;
+            deletedIds?: number[];
+            error?: string;
+          };
+          if (res.ok && payload.ok) {
+            deletedIdsResult = payload.deletedIds ?? items.map((i) => i.id);
+          } else {
+            lastErrorMsg =
+              payload.error ||
+              'Contraseña incorrecta o error al eliminar el registro de Pagos Bold.';
+            if (res.status === 403 || res.status === 400 || res.status === 401) {
+              return { ok: false, message: lastErrorMsg };
+            }
+          }
+        }
+      }
+
+      if (!deletedIdsResult && isSupabaseConfigured) {
+        const tokens = await getHybridBoldTokens();
+        const edgeRes = await deleteAdminBoldPaymentsViaEdge(
+          items.map((item) => item.id),
           password,
-        }),
-      });
+          tokens
+        );
+        if (edgeRes?.ok) {
+          deletedIdsResult = edgeRes.deletedIds ?? items.map((i) => i.id);
+        } else if (edgeRes?.error) {
+          return { ok: false, message: edgeRes.error };
+        }
+      }
 
-      const payload = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        deletedIds?: number[];
-        error?: string;
-      };
-
-      if (!res.ok || !payload.ok) {
+      if (!deletedIdsResult) {
         return {
           ok: false,
           message:
-            payload.error ||
-            'Contraseña incorrecta o error al eliminar el registro de Pagos Bold.',
+            lastErrorMsg ||
+            'No se pudo validar la contraseña en el servidor para eliminar los registros de Pagos Bold.',
         };
       }
 
@@ -2065,7 +2093,7 @@ export default function AdminPortalOverlay({
         buildBoldReportCsvFile(fullBackupSnapshot, backupFilename);
       }
 
-      const deletedSet = new Set(payload.deletedIds ?? items.map((i) => i.id));
+      const deletedSet = new Set(deletedIdsResult);
       setBoldPayments((prev) => prev.filter((row) => !deletedSet.has(row.id)));
 
       const deletedCount = deletedSet.size;
@@ -2090,6 +2118,147 @@ export default function AdminPortalOverlay({
       return {
         ok: false,
         message: 'No se pudo conectar con el servidor para validar la contraseña y eliminar el registro.',
+      };
+    }
+  };
+
+  const handleDeleteAuditLogs = async (
+    targetLogs: FirestoreAuditLogRecord[],
+    password: string,
+    deleteAll: boolean
+  ): Promise<{ ok: boolean; message: string }> => {
+    if (!authToken || !isFirebaseAdmin) {
+      return {
+        ok: false,
+        message: 'Conecta tu cuenta Google administradora para eliminar el historial.',
+      };
+    }
+    if (!password.trim()) {
+      return { ok: false, message: 'Ingresa la contraseña de confirmación.' };
+    }
+    if (!targetLogs || targetLogs.length === 0) {
+      return { ok: false, message: 'No hay registros en el historial para eliminar.' };
+    }
+
+    const fullSnapshot = [...auditLogs];
+    const targetIds = targetLogs.map((entry) => entry.id);
+
+    try {
+      let verified = false;
+      let lastErrorMsg = '';
+
+      if (hasBackendServerApi) {
+        const res = await fetch(resolveApiUrl('/api/admin/audit-logs/delete'), {
+          method: 'POST',
+          headers: buildAuditHeaders(authToken, true),
+          body: JSON.stringify({
+            ids: targetIds,
+            all: deleteAll,
+            password,
+          }),
+        });
+        const ct = res.headers.get('content-type') || '';
+        if (ct.toLowerCase().includes('application/json')) {
+          const payload = (await res.json().catch(() => ({}))) as {
+            ok?: boolean;
+            error?: string;
+          };
+          if (res.ok && payload.ok) {
+            verified = true;
+          } else {
+            lastErrorMsg =
+              payload.error || 'Contraseña incorrecta. No se eliminó el historial.';
+            if (res.status === 403 || res.status === 400 || res.status === 401) {
+              return { ok: false, message: lastErrorMsg };
+            }
+          }
+        }
+      }
+
+      if (!verified && isSupabaseConfigured) {
+        const tokens = await getHybridBoldTokens();
+        const edgeRes = await verifyAdminHistoryDeleteViaEdge(
+          targetIds,
+          password,
+          deleteAll,
+          tokens
+        );
+        if (edgeRes?.ok) {
+          verified = true;
+        } else if (edgeRes?.error) {
+          return { ok: false, message: edgeRes.error };
+        }
+      }
+
+      if (!verified) {
+        return {
+          ok: false,
+          message:
+            lastErrorMsg ||
+            'No se pudo validar la contraseña en el servidor para eliminar el historial.',
+        };
+      }
+
+      // Mandatory automatic backup CSV before deletion
+      const now = new Date();
+      const dateStamp = getTodayDateStamp();
+      const timeStamp = `${String(now.getHours()).padStart(2, '0')}${String(
+        now.getMinutes()
+      ).padStart(2, '0')}`;
+      const backupFilename = `respaldo_historial_admin_${dateStamp}_${timeStamp}.csv`;
+      if (fullSnapshot.length > 0) {
+        downloadCsvTemplate(
+          backupFilename,
+          [
+            'id',
+            'fecha_hora',
+            'accion',
+            'modulo',
+            'objetivo',
+            'resumen',
+            'detalles',
+            'usuario',
+            'direccion_ip',
+            'ubicacion_aproximada',
+            'equipo',
+            'zona_horaria',
+            'idioma',
+            'pantalla',
+            'ruta',
+          ],
+          fullSnapshot.map((entry) => [
+            entry.id,
+            formatDateTime(entry.createdAt),
+            getActionMeta(entry.action).label,
+            getModuleLabel(entry.module),
+            entry.targetKey,
+            entry.summary,
+            entry.details,
+            entry.actor,
+            entry.ipAddress,
+            entry.location,
+            entry.deviceInfo,
+            entry.timezone,
+            entry.locale,
+            entry.screenInfo,
+            entry.requestMethod,
+          ])
+        );
+      }
+
+      const deletedCount = await deleteFirestoreAuditLogs(targetIds);
+      const deletedSet = new Set(targetIds);
+      setAuditLogs((prev) => prev.filter((row) => !deletedSet.has(row.id)));
+
+      return {
+        ok: true,
+        message: `Se descargó el respaldo completo (${fullSnapshot.length} registro(s)) en "${backupFilename}" y se eliminaron ${deletedCount} registro(s) del historial.`,
+      };
+    } catch {
+      return {
+        ok: false,
+        message:
+          'No se pudo eliminar el historial en Firestore. Verifica tu conexión y permisos de administrador.',
       };
     }
   };
@@ -3402,6 +3571,7 @@ export default function AdminPortalOverlay({
               onRequestGps={requestExactLocation}
               onRefresh={() => void refreshFirestoreAuditLogs()}
               onExportCsv={handleExportAuditCsv}
+              onDeleteLogs={handleDeleteAuditLogs}
               formatDateTime={formatDateTime}
               getActionMeta={getActionMeta}
               getModuleLabel={getModuleLabel}

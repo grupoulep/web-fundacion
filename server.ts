@@ -9,6 +9,7 @@ import { createServer as createViteServer } from 'vite';
 import {
   claimAdminCredentialsOnce,
   createPazYSalvo,
+  deleteAuditLogs,
   deletePaymentByCedula,
   deletePazYSalvoById,
   getPaymentByCedula,
@@ -284,23 +285,13 @@ async function verifyBoldDeletePassword(rawPassword: string): Promise<boolean> {
   const password = rawPassword.trim();
   if (!password) return false;
 
-  const dedicatedSecret = process.env.BOLD_DELETE_PASSWORD?.trim();
+  const dedicatedSecret = (
+    process.env.ADMIN_HISTORY_DELETE_PASSWORD?.trim() ||
+    process.env.BOLD_DELETE_PASSWORD?.trim() ||
+    ''
+  ).trim();
   if (dedicatedSecret) {
     return safeEqualStrings(password, dedicatedSecret);
-  }
-
-  const envAdminPass = process.env.ADMIN_PASSWORD?.trim();
-  if (envAdminPass) {
-    return safeEqualStrings(password, envAdminPass);
-  }
-
-  const stored = await getStoredAdminCredentials();
-  if (stored) {
-    const passBuf = scryptDigest(password, stored.salt);
-    const expectedPass = Buffer.from(stored.passwordHash, 'hex');
-    if (passBuf.length === expectedPass.length && crypto.timingSafeEqual(passBuf, expectedPass)) {
-      return true;
-    }
   }
 
   if (DEFAULT_ADMIN_PANEL_PASSWORD && safeEqualStrings(password, DEFAULT_ADMIN_PANEL_PASSWORD)) {
@@ -4391,6 +4382,70 @@ async function startServer() {
     } catch (error: unknown) {
       const message =
         error instanceof Error ? error.message : 'No se pudo registrar la exportación.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  // ADMIN: Password-verified deletion of admin audit history (SQL + Supabase + verifies passcode for Firestore)
+  app.post('/api/admin/audit-logs/delete', requireAdmin, async (req: AuthRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const rawPassword = typeof req.body?.password === 'string' ? req.body.password : '';
+    const passwordOk = await verifyBoldDeletePassword(rawPassword);
+    if (!passwordOk) {
+      res.status(403).json({ error: 'Contraseña incorrecta. No se eliminó el historial.' });
+      return;
+    }
+
+    const rawIds: unknown[] = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    const numericIds = rawIds
+      .map((v) => Number.parseInt(String(v), 10))
+      .filter((n) => Number.isInteger(n) && n > 0);
+    const uuidIds = rawIds
+      .map((v) => String(v ?? '').trim())
+      .filter((v) => UUID_REGEX.test(v));
+    const deleteAll = rawIds.length === 0 || req.body?.all === true;
+
+    try {
+      let deletedCount = 0;
+
+      if (isSqlConfigured) {
+        if (deleteAll) {
+          deletedCount += await deleteAuditLogs();
+        } else if (numericIds.length > 0) {
+          deletedCount += await deleteAuditLogs(numericIds);
+        }
+      }
+
+      const sb = getServerSupabaseConfig();
+      if (sb) {
+        const deleteUrl = deleteAll
+          ? `${sb.url}/rest/v1/audit_logs?id=not.is.null`
+          : uuidIds.length > 0
+            ? `${sb.url}/rest/v1/audit_logs?id=in.(${uuidIds.join(',')})`
+            : '';
+        if (deleteUrl) {
+          const sbRes = await fetch(deleteUrl, {
+            method: 'DELETE',
+            headers: {
+              apikey: sb.serviceKey,
+              Authorization: `Bearer ${sb.serviceKey}`,
+              Prefer: 'return=representation',
+            },
+            signal: AbortSignal.timeout(8000),
+          });
+          if (sbRes.ok) {
+            const rows = (await sbRes.json().catch(() => [])) as unknown[];
+            if (Array.isArray(rows)) {
+              deletedCount += rows.length;
+            }
+          }
+        }
+      }
+
+      res.json({ ok: true, deletedCount });
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error ? error.message : 'No se pudo eliminar el historial de auditoría.';
       res.status(500).json({ error: message });
     }
   });
