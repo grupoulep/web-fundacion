@@ -1,9 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowRight,
   ArrowUpRight,
+  BookOpen,
+  Building2,
   ChevronDown,
   ChevronRight,
+  Handshake,
+  Lock,
   Menu,
+  Scale,
+  ShieldCheck,
   X,
   MapPin,
   Phone,
@@ -35,6 +42,14 @@ interface SectionHighlight {
   subtitle?: string;
   href: string;
   icon?: React.ComponentType<{ className?: string }>;
+  external?: boolean;
+}
+
+interface SectionVisualCard {
+  label: string;
+  subtitle: string;
+  href: string;
+  image: string;
 }
 
 interface SubItem {
@@ -44,6 +59,20 @@ interface SubItem {
   href: string;
   highlights: SectionHighlight[];
   showRedirects?: boolean;
+  previewImage?: string;
+  previewImageAlt?: string;
+  previewImageContain?: boolean;
+  previewCards?: SectionVisualCard[];
+  primaryAction?: {
+    label: string;
+    href: string;
+    external?: boolean;
+  };
+  secondaryAction?: {
+    label: string;
+    href: string;
+    external?: boolean;
+  };
   targetId?: string;
 }
 
@@ -64,8 +93,10 @@ const navGroups: NavGroup[] = [
         label: 'Inicio',
         title: 'Fundación ULEP',
         description:
-          'Conoce Fundación ULEP, nuestra misión educativa, nuestra trayectoria institucional y el impacto social que impulsamos desde Popayán para estudiantes, emprendedores y comunidades de toda Colombia.',
+          'Conoce nuestra misión educativa, nuestra trayectoria institucional y el impacto social que impulsamos desde Popayán para estudiantes, emprendedores y comunidades de toda Colombia.',
         href: '/',
+        previewImage: '/assets/aistudio/1_44bf1e1f.png',
+        previewImageAlt: 'Fundación ULEP — Educación, formación y desarrollo comunitario',
         highlights: []
       },
       {
@@ -112,9 +143,20 @@ const navGroups: NavGroup[] = [
         label: 'Donaciones',
         title: 'Donaciones y Apoyo Social',
         description:
-          'Descubre cómo tu aporte voluntario apoya becas, programas de formación y oportunidades educativas para emprendedores y estudiantes en distintas regiones de Colombia.',
+          'Tu aporte voluntario impulsa becas, programas de formación y oportunidades educativas. Dona en línea con Bold o escanea nuestro código QR Bre-B.',
         href: '/tramites.html#donaciones',
-        highlights: []
+        previewImage: '/assets/aistudio/IMG_1797019804416_3f542513.png',
+        previewImageAlt: 'Código QR Bre-B para donaciones a la Fundación ULEP',
+        previewImageContain: true,
+        highlights: [],
+        primaryAction: {
+          label: 'Donar en línea',
+          href: '/tramites.html#donaciones'
+        },
+        secondaryAction: {
+          label: 'Preguntas frecuentes',
+          href: '/tramites.html#preguntas-frecuentes'
+        }
       }
     ]
   },
@@ -127,9 +169,38 @@ const navGroups: NavGroup[] = [
         label: 'Cursos',
         title: 'Cursos y Formación Práctica',
         description:
-          'Explora nuestra oferta de programas virtuales prácticos en negocios, emprendimiento y desarrollo productivo, diseñados para fortalecer habilidades reales y acompañar tu crecimiento paso a paso.',
+          'Explora nuestros programas virtuales prácticos en negocios, emprendimiento y desarrollo productivo diseñados para impulsar tus habilidades.',
         href: '/estudiantes.html',
-        highlights: []
+        highlights: [],
+        previewCards: [
+          {
+            label: 'Construye tu Negocio',
+            subtitle: 'Emprendimiento',
+            href: '/estudiantes.html',
+            image: '/assets/aistudio/Gemini_Generated_Image_a36yv5a36yv5a36y_df32dc59.jpeg'
+          },
+          {
+            label: 'Escuela de Negocios desde Cero',
+            subtitle: 'Administrativos',
+            href: '/estudiantes.html',
+            image: '/assets/aistudio/Gemini_Generated_Image_so5qapso5qapso5q_3ace9032.jpeg'
+          },
+          {
+            label: 'Ruta Emprendedora 360',
+            subtitle: 'Emprendimiento',
+            href: '/estudiantes.html',
+            image: '/assets/aistudio/Gemini_Generated_Image_3jed523jed523jed_091990e8.jpeg'
+          }
+        ],
+        primaryAction: {
+          label: 'Ver todos los cursos',
+          href: '/estudiantes.html'
+        },
+        secondaryAction: {
+          label: 'Ir al Campus Virtual',
+          href: 'https://campus.fundacionulep.fun/',
+          external: true
+        }
       }
     ]
   },
@@ -142,33 +213,89 @@ const navGroups: NavGroup[] = [
         label: 'Convenios',
         title: 'Convenios Empresariales',
         description:
-          'Conoce los convenios empresariales de la FUNDACIÓN ULEP, con programas de formación corporativa, respaldo institucional y beneficios pensados para fortalecer a tus equipos de trabajo.',
+          'Programas de formación corporativa, respaldo institucional y alianzas diseñadas para fortalecer a tus equipos de trabajo y potenciar el crecimiento organizacional.',
         href: '/empresa.html',
+        previewImage: '/assets/aistudio/3_3ccb36be.png',
+        previewImageAlt: 'Alianzas y convenios empresariales Fundación ULEP',
         highlights: []
       },
       {
         label: 'Proyectos',
         title: 'Proyectos de Impacto',
         description:
-          'Explora nuestras iniciativas de impacto social, fortalecimiento a comercios y pymes, empleabilidad y desarrollo regional sostenible ejecutadas junto a aliados estratégicos.',
+          'Iniciativas de impacto social, fortalecimiento a comercios y pymes, empleabilidad y desarrollo regional sostenible ejecutadas junto a aliados estratégicos.',
         href: '/empresa.html#proyectos',
+        previewImage: '/assets/aistudio/1796353006411_d17574b7.jpg',
+        previewImageAlt: 'Proyectos de impacto comunitario y empresarial Fundación ULEP',
         highlights: []
       },
       {
         label: 'Alianzas',
         title: 'Solicitar Alianza Estratégica',
         description:
-          'Postula tu empresa u organización para formalizar alianzas estratégicas, convenios marco o procesos de capacitación a la medida con acompañamiento directo de nuestro equipo.',
+          'Postula tu empresa u organización para formalizar alianzas estratégicas, convenios marco o capacitaciones a la medida con acompañamiento directo de nuestro equipo.',
         href: '/empresa.html#formulario-empresa',
-        highlights: []
+        showRedirects: true,
+        highlights: [
+          {
+            label: 'Formulario de Alianza',
+            subtitle: 'Postula tu empresa u organización',
+            href: '/empresa.html#formulario-empresa',
+            icon: Handshake
+          },
+          {
+            label: 'Beneficios y Alcance',
+            subtitle: 'Conoce cómo trabajamos juntos',
+            href: '/empresa.html#beneficios',
+            icon: Building2
+          },
+          {
+            label: 'Oferta de Formación',
+            subtitle: 'Programas virtuales disponibles',
+            href: '/estudiantes.html',
+            icon: BookOpen
+          },
+          {
+            label: 'Canal PQRS',
+            subtitle: 'Solicitudes formales en línea',
+            href: '/tramites.html#pqrs',
+            icon: FileText
+          }
+        ]
       },
       {
         label: 'Transparencia',
         title: 'Transparencia y Control',
         description:
-          'Consulta nuestra información institucional abierta, incluyendo identidad jurídica, principios de gestión, documentos públicos, política de protección de datos y canales de control.',
+          'Consulta nuestra información institucional abierta: identidad jurídica, documentos públicos, política de protección de datos y canales de control.',
         href: '/transparencia.html',
-        highlights: []
+        showRedirects: true,
+        highlights: [
+          {
+            label: 'Identidad Jurídica',
+            subtitle: 'NIT, registro y representación legal',
+            href: '/transparencia.html#identidad-juridica',
+            icon: Scale
+          },
+          {
+            label: 'Documentos Públicos',
+            subtitle: 'Estatutos e informes de gestión',
+            href: '/transparencia.html#documentos-publicos',
+            icon: FileCheck2
+          },
+          {
+            label: 'Protección de Datos',
+            subtitle: 'Tratamiento y habeas data',
+            href: '/transparencia.html#proteccion-datos',
+            icon: Lock
+          },
+          {
+            label: 'Canales de Control',
+            subtitle: 'Contacto y atención ciudadana',
+            href: '/transparencia.html#canales-control',
+            icon: ShieldCheck
+          }
+        ]
       }
     ]
   }
@@ -297,7 +424,16 @@ export default function SiteLayout({ children, subHeader }: SiteLayoutProps) {
 
   const activeGroupData = navGroups.find((group) => group.id === activeDesktopGroup) ?? null;
   const activeSubData =
-    activeGroupData?.subitems.find((sub) => sub.label === hoveredSubLabel) ?? null;
+    activeGroupData?.subitems.find((sub) => sub.label === hoveredSubLabel) ??
+    activeGroupData?.subitems[0] ??
+    null;
+
+  const closeAllMenus = () => {
+    clearCloseTimeout();
+    setMobileMenuOpen(false);
+    setActiveDesktopGroup(null);
+    setHoveredSubLabel(null);
+  };
 
   return (
     <>
@@ -405,7 +541,7 @@ export default function SiteLayout({ children, subHeader }: SiteLayoutProps) {
           </div>
         </div>
 
-        {/* Unified Full-Width White Frosted Panel with Blue Typography (Left Names -> Center-Left Section Preview on Hover) */}
+        {/* Unified Full-Width White Frosted Panel with Section Explanations, Images & Action Buttons */}
         <div
           aria-hidden={!activeGroupData}
           className={`hidden md:block absolute left-0 right-0 top-full w-full z-50 transition-all duration-300 ease-out ${
@@ -417,11 +553,11 @@ export default function SiteLayout({ children, subHeader }: SiteLayoutProps) {
           {activeGroupData && (
             <div className="w-full bg-gradient-to-b from-white/95 via-white/92 to-white/88 backdrop-blur-[48px] shadow-[0_24px_60px_-20px_rgba(23,37,84,0.16)] text-brand-dark">
               <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 py-7 lg:py-9">
-                <div className="flex items-stretch gap-8 lg:gap-12 min-h-[300px] lg:min-h-[340px] max-h-[58vh]">
-                  {/* Left Column: Pure Text Section Names (Scale Slightly Larger on Hover) */}
-                  <div className="w-52 lg:w-60 shrink-0 border-r border-brand/15 pr-6 flex flex-col justify-center gap-3.5">
+                <div className="flex items-stretch gap-8 lg:gap-12 min-h-[300px] lg:min-h-[340px] max-h-[62vh]">
+                  {/* Left Column: Section Names */}
+                  <div className="w-48 lg:w-56 shrink-0 border-r border-brand/15 pr-6 flex flex-col justify-center gap-3.5">
                     {activeGroupData.subitems.map((sub) => {
-                      const isSubHovered = hoveredSubLabel === sub.label;
+                      const isSubActive = activeSubData?.label === sub.label;
                       return (
                         <a
                           key={sub.label}
@@ -430,7 +566,7 @@ export default function SiteLayout({ children, subHeader }: SiteLayoutProps) {
                           onFocus={() => setHoveredSubLabel(sub.label)}
                           onClick={(e) => handleSubitemClick(e, sub)}
                           className={`inline-block w-fit py-1 text-lg lg:text-xl tracking-tight origin-left transition-all duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand rounded ${
-                            isSubHovered
+                            isSubActive
                               ? 'scale-110 font-bold text-brand'
                               : 'scale-100 font-semibold text-brand-dark hover:scale-110 hover:text-brand'
                           }`}
@@ -441,53 +577,221 @@ export default function SiteLayout({ children, subHeader }: SiteLayoutProps) {
                     })}
                   </div>
 
-                  {/* Right Area: Description or Trámites Service Buttons on Hover */}
-                  <div
-                    className={`flex-1 flex items-center text-left overflow-y-auto ${
-                      activeSubData?.showRedirects ? 'max-w-3xl' : 'max-w-xl'
-                    }`}
-                  >
+                  {/* Right Area: Contextual Explanation + Tailored Buttons or Images */}
+                  <div className="flex-1 flex items-center text-left overflow-y-auto pr-1">
                     {activeSubData && (
-                      <div className="w-full space-y-4 transition-all duration-200">
-                        {activeSubData.showRedirects && activeSubData.highlights.length > 0 ? (
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                            {activeSubData.highlights.map((hl) => {
-                              const HighlightIcon = hl.icon;
-                              return (
-                                <a
-                                  key={hl.label}
-                                  href={withBase(hl.href)}
-                                  onClick={() => {
-                                    clearCloseTimeout();
-                                    setMobileMenuOpen(false);
-                                    setActiveDesktopGroup(null);
-                                    setHoveredSubLabel(null);
-                                  }}
-                                  className="group w-full text-left rounded-xl border border-slate-200/80 bg-white/80 hover:border-brand/50 hover:bg-sky-50/50 px-4 py-3 transition-all duration-200 ease-out cursor-pointer flex items-center justify-between gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
-                                >
-                                  <div className="flex items-center gap-3 min-w-0">
-                                    {HighlightIcon && (
-                                      <HighlightIcon className="w-5 h-5 text-brand group-hover:text-brand-dark shrink-0 transition-colors duration-200" />
+                      <div className="w-full space-y-5 transition-all duration-200">
+                        {/* Layout A: Visual Gallery Cards (e.g. Estudiantes -> Cursos) */}
+                        {activeSubData.previewCards && activeSubData.previewCards.length > 0 ? (
+                          <>
+                            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+                              <div className="space-y-1 max-w-2xl">
+                                <h3 className="text-lg font-extrabold text-brand-dark tracking-tight">
+                                  {activeSubData.title}
+                                </h3>
+                                <p className="text-[14px] leading-relaxed text-brand-dark/80">
+                                  {activeSubData.description}
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                {activeSubData.primaryAction && (
+                                  <a
+                                    href={withBase(activeSubData.primaryAction.href)}
+                                    onClick={closeAllMenus}
+                                    className="inline-flex items-center gap-1.5 rounded-xl bg-brand-dark hover:bg-brand text-white text-xs font-bold px-4 py-2.5 transition-colors cursor-pointer"
+                                  >
+                                    <span>{activeSubData.primaryAction.label}</span>
+                                    <ArrowRight className="w-3.5 h-3.5" />
+                                  </a>
+                                )}
+                                {activeSubData.secondaryAction && (
+                                  <a
+                                    href={activeSubData.secondaryAction.href}
+                                    target={activeSubData.secondaryAction.external ? '_blank' : undefined}
+                                    rel={
+                                      activeSubData.secondaryAction.external
+                                        ? 'noopener noreferrer'
+                                        : undefined
+                                    }
+                                    onClick={closeAllMenus}
+                                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:border-brand/50 hover:bg-sky-50/60 text-brand-dark hover:text-brand text-xs font-bold px-4 py-2.5 transition-colors cursor-pointer"
+                                  >
+                                    <span>{activeSubData.secondaryAction.label}</span>
+                                    {activeSubData.secondaryAction.external && (
+                                      <ArrowUpRight className="w-3.5 h-3.5" />
                                     )}
-                                    <div className="min-w-0">
-                                      <span className="block text-sm font-extrabold text-brand-dark group-hover:text-brand transition-colors truncate">
-                                        {hl.label}
-                                      </span>
-                                      {hl.subtitle && (
-                                        <span className="block text-xs text-ink-muted mt-0.5 truncate">
-                                          {hl.subtitle}
-                                        </span>
-                                      )}
-                                    </div>
+                                  </a>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-3.5">
+                              {activeSubData.previewCards.map((card) => (
+                                <a
+                                  key={card.label}
+                                  href={withBase(card.href)}
+                                  onClick={closeAllMenus}
+                                  className="group rounded-xl overflow-hidden border border-slate-200/90 bg-white hover:border-brand/60 hover:shadow-md transition-all duration-200 flex flex-col cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                                >
+                                  <div className="aspect-[16/10] w-full overflow-hidden bg-slate-100">
+                                    <img
+                                      src={withBase(card.image)}
+                                      alt={card.label}
+                                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                    />
                                   </div>
-                                  <ChevronRight className="w-4 h-4 text-ink-muted group-hover:text-brand group-hover:translate-x-0.5 transition-all shrink-0" />
+                                  <div className="p-3 flex items-center justify-between gap-2">
+                                    <div className="min-w-0">
+                                      <span className="block text-[13px] font-extrabold text-brand-dark group-hover:text-brand transition-colors truncate">
+                                        {card.label}
+                                      </span>
+                                      <span className="block text-[11.5px] text-ink-muted truncate mt-0.5">
+                                        {card.subtitle}
+                                      </span>
+                                    </div>
+                                    <ChevronRight className="w-4 h-4 text-ink-muted group-hover:text-brand group-hover:translate-x-0.5 transition-all shrink-0" />
+                                  </div>
                                 </a>
-                              );
-                            })}
+                              ))}
+                            </div>
+                          </>
+                        ) : activeSubData.previewImage ? (
+                          /* Layout B: Explanation + Buttons on Left, Featured Image on Right */
+                          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+                            <div className="lg:col-span-7 space-y-4">
+                              <div className="space-y-1.5">
+                                <h3 className="text-lg font-extrabold text-brand-dark tracking-tight">
+                                  {activeSubData.title}
+                                </h3>
+                                <p className="text-[14.5px] leading-relaxed font-medium text-brand-dark/80">
+                                  {activeSubData.description}
+                                </p>
+                              </div>
+
+                              {activeSubData.highlights.length > 0 && (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                  {activeSubData.highlights.map((hl) => {
+                                    const HighlightIcon = hl.icon;
+                                    return (
+                                      <a
+                                        key={hl.label}
+                                        href={withBase(hl.href)}
+                                        onClick={closeAllMenus}
+                                        className="group w-full text-left rounded-xl border border-slate-200/85 bg-white/85 hover:border-brand/50 hover:bg-sky-50/50 px-3.5 py-2.5 transition-all duration-200 cursor-pointer flex items-center justify-between gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                                      >
+                                        <div className="flex items-center gap-2.5 min-w-0">
+                                          {HighlightIcon && (
+                                            <HighlightIcon className="w-4 h-4 text-brand shrink-0" />
+                                          )}
+                                          <div className="min-w-0">
+                                            <span className="block text-[13px] font-bold text-brand-dark group-hover:text-brand truncate">
+                                              {hl.label}
+                                            </span>
+                                            {hl.subtitle && (
+                                              <span className="block text-[11.5px] text-ink-muted truncate">
+                                                {hl.subtitle}
+                                              </span>
+                                            )}
+                                          </div>
+                                        </div>
+                                        <ChevronRight className="w-3.5 h-3.5 text-ink-muted group-hover:text-brand shrink-0" />
+                                      </a>
+                                    );
+                                  })}
+                                </div>
+                              )}
+
+                              {(activeSubData.primaryAction || activeSubData.secondaryAction) && (
+                                <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                                  {activeSubData.primaryAction && (
+                                    <a
+                                      href={withBase(activeSubData.primaryAction.href)}
+                                      onClick={closeAllMenus}
+                                      className="inline-flex items-center gap-2 rounded-xl bg-brand-dark hover:bg-brand text-white text-xs font-bold px-4 py-2.5 transition-colors cursor-pointer"
+                                    >
+                                      <span>{activeSubData.primaryAction.label}</span>
+                                      <ArrowRight className="w-3.5 h-3.5" />
+                                    </a>
+                                  )}
+                                  {activeSubData.secondaryAction && (
+                                    <a
+                                      href={withBase(activeSubData.secondaryAction.href)}
+                                      onClick={closeAllMenus}
+                                      className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white hover:border-brand/50 hover:bg-sky-50/60 text-brand-dark hover:text-brand text-xs font-bold px-4 py-2.5 transition-colors cursor-pointer"
+                                    >
+                                      <span>{activeSubData.secondaryAction.label}</span>
+                                      <ChevronRight className="w-3.5 h-3.5" />
+                                    </a>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+
+                            <a
+                              href={withBase(activeSubData.href)}
+                              onClick={closeAllMenus}
+                              className={`lg:col-span-5 group block rounded-2xl overflow-hidden border border-slate-200/90 shadow-sm hover:border-brand/50 hover:shadow-md transition-all duration-200 cursor-pointer ${
+                                activeSubData.previewImageContain
+                                  ? 'bg-white p-4 max-w-[230px] mx-auto'
+                                  : 'bg-slate-100 aspect-[16/10]'
+                              }`}
+                            >
+                              <img
+                                src={withBase(activeSubData.previewImage)}
+                                alt={activeSubData.previewImageAlt || activeSubData.title}
+                                className={
+                                  activeSubData.previewImageContain
+                                    ? 'w-full h-auto max-h-[195px] object-contain mx-auto group-hover:scale-[1.03] transition-transform duration-300'
+                                    : 'w-full h-full object-cover group-hover:scale-105 transition-transform duration-300'
+                                }
+                              />
+                            </a>
+                          </div>
+                        ) : activeSubData.showRedirects && activeSubData.highlights.length > 0 ? (
+                          /* Layout C: Action Buttons Grid (e.g. Trámites, Alianzas, Transparencia) */
+                          <div className="space-y-4 max-w-3xl">
+                            <div className="space-y-1">
+                              <h3 className="text-lg font-extrabold text-brand-dark tracking-tight">
+                                {activeSubData.title}
+                              </h3>
+                              <p className="text-[14px] leading-relaxed text-brand-dark/80">
+                                {activeSubData.description}
+                              </p>
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                              {activeSubData.highlights.map((hl) => {
+                                const HighlightIcon = hl.icon;
+                                return (
+                                  <a
+                                    key={hl.label}
+                                    href={withBase(hl.href)}
+                                    onClick={closeAllMenus}
+                                    className="group w-full text-left rounded-xl border border-slate-200/80 bg-white/85 hover:border-brand/50 hover:bg-sky-50/50 px-4 py-3 transition-all duration-200 ease-out cursor-pointer flex items-center justify-between gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
+                                  >
+                                    <div className="flex items-center gap-3 min-w-0">
+                                      {HighlightIcon && (
+                                        <HighlightIcon className="w-5 h-5 text-brand group-hover:text-brand-dark shrink-0 transition-colors duration-200" />
+                                      )}
+                                      <div className="min-w-0">
+                                        <span className="block text-sm font-extrabold text-brand-dark group-hover:text-brand transition-colors truncate">
+                                          {hl.label}
+                                        </span>
+                                        {hl.subtitle && (
+                                          <span className="block text-xs text-ink-muted mt-0.5 truncate">
+                                            {hl.subtitle}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                    <ChevronRight className="w-4 h-4 text-ink-muted group-hover:text-brand group-hover:translate-x-0.5 transition-all shrink-0" />
+                                  </a>
+                                );
+                              })}
+                            </div>
                           </div>
                         ) : (
                           activeSubData.description && (
-                            <p className="text-[15px] lg:text-base leading-relaxed font-medium text-brand-dark/85">
+                            <p className="text-[15px] lg:text-base leading-relaxed font-medium text-brand-dark/85 max-w-xl">
                               {activeSubData.description}
                             </p>
                           )

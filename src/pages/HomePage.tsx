@@ -54,16 +54,19 @@ export default function HomePage() {
   const carouselImages = [
     {
       url: withBase('/assets/aistudio/1_44bf1e1f.png'),
+      mobileUrl: withBase('/assets/aistudio/1_5218ba87.png'),
       title: 'Fundación ULEP',
       subtitle: 'Educación, formación y desarrollo comunitario'
     },
     {
       url: withBase('/assets/aistudio/1796923723081_70336589.jpg'),
+      mobileUrl: withBase('/assets/aistudio/3_db9f73cb.png'),
       title: '¡Ahora recibe tus regalías por MOVii o dale!',
       subtitle: 'Recibe el pago de tus regalías de manera rápida, fácil y directa en tu cuenta digital.'
     },
     {
       url: withBase('/assets/aistudio/3_3ccb36be.png'),
+      mobileUrl: withBase('/assets/aistudio/2_4abc50a1.png'),
       title: 'Alegra, nuestros aliados en Contabilidad Inteligente',
       subtitle: 'Alianza Fundación ULEP y Alegra'
     }
@@ -378,7 +381,7 @@ export default function HomePage() {
                   toggleCarouselPause();
                 }
               }}
-              className="relative w-full aspect-[4000/1500] overflow-hidden bg-white group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+              className="relative w-full aspect-square md:aspect-[4000/1500] overflow-hidden bg-white group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
             >
               {carouselImages.map((slide, index) => (
                 <div
@@ -387,14 +390,15 @@ export default function HomePage() {
                     index === currentIndex ? 'opacity-100 z-10' : 'opacity-0 z-0 pointer-events-none'
                   }`}
                 >
-                  <img
-                    src={slide.url}
-                    alt={slide.title}
-                    width={4000}
-                    height={1500}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover aspect-[4000/1500] select-none"
-                  />
+                  <picture className="block w-full h-full">
+                    <source media="(max-width: 767px)" srcSet={slide.mobileUrl} />
+                    <img
+                      src={slide.url}
+                      alt={slide.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover select-none"
+                    />
+                  </picture>
                 </div>
               ))}
 
