@@ -310,3 +310,109 @@
     animation: none;
   }
 }
+
+/* ============================================================================
+   ConVerTIC — Accesibilidad Visual y Auditiva (MinTIC Colombia)
+   ============================================================================ */
+
+.skip-to-content-link {
+  position: fixed;
+  top: -120px;
+  left: 16px;
+  z-index: 200;
+  background-color: #172554;
+  color: #ffffff;
+  padding: 10px 18px;
+  border-radius: 10px;
+  font-weight: 700;
+  font-size: 14px;
+  box-shadow: 0 10px 25px -5px rgba(23, 37, 84, 0.45);
+  transition: top 150ms ease;
+}
+
+.skip-to-content-link:focus {
+  top: 16px;
+  outline: 3px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+html.a11y-grayscale .a11y-page-content {
+  filter: grayscale(100%);
+}
+
+html.a11y-high-contrast .a11y-page-content {
+  filter: contrast(1.32) saturate(1.12);
+}
+
+html.a11y-high-contrast .a11y-page-content a,
+html.a11y-high-contrast .a11y-page-content button {
+  outline-offset: 2px;
+}
+
+html.a11y-dark-contrast .a11y-page-content {
+  background-color: #0b0f19 !important;
+  color: #fef08a !important;
+}
+
+html.a11y-dark-contrast .a11y-page-content section,
+html.a11y-dark-contrast .a11y-page-content article,
+html.a11y-dark-contrast .a11y-page-content header,
+html.a11y-dark-contrast .a11y-page-content footer,
+html.a11y-dark-contrast .a11y-page-content main,
+html.a11y-dark-contrast .a11y-page-content div[class*="bg-white"],
+html.a11y-dark-contrast .a11y-page-content div[class*="bg-slate-"],
+html.a11y-dark-contrast .a11y-page-content div[class*="bg-sky-"] {
+  background-color: #0f172a !important;
+  background-image: none !important;
+  color: #f8fafc !important;
+  border-color: #facc15 !important;
+}
+
+html.a11y-dark-contrast .a11y-page-content h1,
+html.a11y-dark-contrast .a11y-page-content h2,
+html.a11y-dark-contrast .a11y-page-content h3,
+html.a11y-dark-contrast .a11y-page-content h4,
+html.a11y-dark-contrast .a11y-page-content a {
+  color: #fde047 !important;
+}
+
+html.a11y-dark-contrast .a11y-page-content p,
+html.a11y-dark-contrast .a11y-page-content li,
+html.a11y-dark-contrast .a11y-page-content span {
+  color: #f8fafc !important;
+}
+
+html.a11y-highlight-links .a11y-page-content a {
+  text-decoration: underline !important;
+  text-decoration-thickness: 2px !important;
+  text-underline-offset: 4px !important;
+}
+
+html.a11y-highlight-links .a11y-page-content a:focus-visible,
+html.a11y-highlight-links .a11y-page-content button:focus-visible,
+html.a11y-highlight-links .a11y-page-content input:focus-visible,
+html.a11y-highlight-links .a11y-page-content select:focus-visible,
+html.a11y-highlight-links .a11y-page-content textarea:focus-visible {
+  outline: 3px solid #f59e0b !important;
+  outline-offset: 3px !important;
+}
+
+html.a11y-readable-spacing .a11y-page-content {
+  letter-spacing: 0.03em;
+  word-spacing: 0.08em;
+}
+
+html.a11y-readable-spacing .a11y-page-content p,
+html.a11y-readable-spacing .a11y-page-content li {
+  line-height: 1.85 !important;
+}
+
+html.a11y-readable-spacing .tech-float-slow,
+html.a11y-readable-spacing .tech-float-reverse,
+html.a11y-readable-spacing .tech-node-pulse,
+html.a11y-readable-spacing .campus-arrow-nudge,
+html.a11y-readable-spacing .campus-cta-sheen,
+html.a11y-readable-spacing .cifra-float {
+  animation: none !important;
+}
+

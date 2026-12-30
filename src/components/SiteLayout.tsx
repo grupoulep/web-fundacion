@@ -23,6 +23,7 @@ import { withBase } from '../security/paths';
 import { getMediaData, getOrgData } from '../security/vault';
 import LiveChatWidget from './LiveChatWidget';
 import EmpresaChatPortalModal from './EmpresaChatPortalModal';
+import ConverticAccessibilityWidget from './ConverticAccessibilityWidget';
 
 interface SiteLayoutProps {
   children: React.ReactNode;
@@ -270,7 +271,11 @@ export default function SiteLayout({ children, subHeader }: SiteLayoutProps) {
     activeGroupData?.subitems.find((sub) => sub.label === hoveredSubLabel) ?? null;
 
   return (
-    <div className="min-h-screen bg-surface text-ink flex flex-col">
+    <>
+      <a href="#contenido-principal" className="skip-to-content-link">
+        Saltar al contenido principal
+      </a>
+      <div className="a11y-page-content min-h-screen bg-surface text-ink flex flex-col">
       {/* Sticky Navigation Header: White at Top, Transparent Gradient on Scroll, Unified Frosted White When Expanded */}
       <header
         onMouseEnter={clearCloseTimeout}
@@ -526,7 +531,9 @@ export default function SiteLayout({ children, subHeader }: SiteLayoutProps) {
       </header>
 
       {/* Page Content */}
-      {children}
+      <div id="contenido-principal" className="flex-1 flex flex-col">
+        {children}
+      </div>
 
       {/* Institutional Footer */}
       <footer className="w-full bg-brand-dark text-on-brand mt-auto border-t-[3px] border-accent">
@@ -681,12 +688,14 @@ export default function SiteLayout({ children, subHeader }: SiteLayoutProps) {
           </div>
         </div>
       </footer>
+      </div>
 
+      <ConverticAccessibilityWidget />
       <LiveChatWidget />
       <EmpresaChatPortalModal
         isOpen={empresaChatOpen}
         onClose={() => setEmpresaChatOpen(false)}
       />
-    </div>
+    </>
   );
 }
