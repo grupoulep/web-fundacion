@@ -19,6 +19,7 @@ import { isValidEmail, isValidPhone } from '../security/security';
 import { createEmpresaSubmissionInFirestore } from '../security/firestoreForms';
 import { getEmpresaData, getOrgData } from '../security/vault';
 import { getCurrentVirtualRoute } from '../security/navigation';
+import { notifySiteActivity } from '../lib/activityNotifier';
 
 const benefitIconMap: Record<string, React.ComponentType<{ className?: string }>> = {
   grad: GraduationCap,
@@ -122,6 +123,23 @@ export default function EmpresaPage() {
         details: details.trim(),
       };
       await createEmpresaSubmissionInFirestore(payload);
+      notifySiteActivity({
+        eventType: 'empresa',
+        title: `Nueva solicitud empresarial: ${savedCompany}`,
+        summary: `${payload.contactName} (${savedCompany}) envió una solicitud de "${savedType}".`,
+        details: [
+          { label: 'Empresa / Organización', value: savedCompany },
+          ...(payload.nit ? [{ label: 'NIT', value: payload.nit }] : []),
+          { label: 'Tipo de solicitud', value: savedType },
+          { label: 'Contacto', value: payload.contactName },
+          ...(payload.role ? [{ label: 'Cargo', value: payload.role }] : []),
+          { label: 'Correo', value: savedEmail },
+          { label: 'Teléfono', value: payload.phone },
+          ...(payload.details ? [{ label: 'Detalles', value: payload.details }] : []),
+        ],
+        pagePath: '/empresa.html#formulario-empresa',
+        replyTo: savedEmail,
+      });
       setSubmittedRecord({
         companyName: savedCompany,
         requestType: savedType,

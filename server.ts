@@ -45,6 +45,13 @@ import {
   type AuthRequest,
 } from './src/middleware/auth.ts';
 import { createEmpresaChatRouter } from './src/server/empresaChatRoutes.ts';
+import {
+  getResendDiagnostics,
+  isResendConfigured,
+  notifyActivityInBackground,
+  sendActivitySummaryEmail,
+  type ActivityEventType,
+} from './src/server/resendNotifier.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2204,6 +2211,63 @@ async function startServer() {
           }
         }
 
+        if (!duplicate) {
+          const isDonation =
+            resolvedCedula === 'DONACION' ||
+            resolvedInvoiceId === 'DONACION' ||
+            /^DON/i.test(resolvedRef);
+          const statusLabel =
+            resolvedStatus === 'APPROVED'
+              ? 'Aprobado'
+              : resolvedStatus === 'REJECTED'
+              ? 'Rechazado'
+              : resolvedStatus === 'VOIDED'
+              ? 'Anulado'
+              : resolvedStatus;
+          const amountText =
+            amountCop > 0
+              ? `$${Math.round(amountCop).toLocaleString('es-CO')} ${currency}`
+              : 'No informado';
+
+          notifyActivityInBackground({
+            eventType: isDonation ? 'donacion' : 'pago',
+            title: isDonation
+              ? `Donación ${statusLabel.toLowerCase()} vía Bold (${amountText})`
+              : `Pago ${statusLabel.toLowerCase()} vía Bold (${resolvedRef || boldPaymentId || 'Sin referencia'})`,
+            summary: isDonation
+              ? `Bold confirmó una notificación de donación (${eventType || resolvedStatus}) por ${amountText}.`
+              : `Bold confirmó una actualización de pago (${eventType || resolvedStatus}) para la referencia ${
+                  resolvedRef || boldPaymentId || 'sin referencia'
+                }.`,
+            details: [
+              { label: 'Estado', value: `${statusLabel} (${eventType || 'WEBHOOK'})` },
+              { label: 'Valor', value: amountText },
+              ...(resolvedCedula && resolvedCedula !== 'DONACION'
+                ? [{ label: 'Cédula / Documento', value: resolvedCedula }]
+                : []),
+              ...(resolvedRef ? [{ label: 'Referencia / Orden', value: resolvedRef }] : []),
+              ...(descriptionText ? [{ label: 'Concepto', value: descriptionText }] : []),
+              ...(paymentMethod
+                ? [
+                    {
+                      label: 'Método de pago',
+                      value: cardBrand ? `${paymentMethod} (${cardBrand})` : paymentMethod,
+                    },
+                  ]
+                : []),
+              ...(boldPaymentId ? [{ label: 'ID Transacción Bold', value: boldPaymentId }] : []),
+              {
+                label: 'Factura actualizada automáticamente',
+                value: invoiceMarkedPaid ? 'Sí, marcada como pagada' : 'Pendiente / No aplica',
+              },
+            ],
+            pagePath: isDonation ? '/donaciones.html' : '/tramites.html',
+            dedupeKey: webhookEventId
+              ? `bold-webhook:${webhookEventId}`
+              : `bold-webhook:${boldPaymentId || resolvedRef}:${resolvedStatus}`,
+          });
+        }
+
         console.log(
           `[Bold Webhook] Evento procesado (${eventType || 'UNKNOWN'}): id=${
             webhookEventId || 'N/A'
@@ -2399,6 +2463,21 @@ async function startServer() {
     }
     await recordBoldSessionInSupabase(sessionPayload);
 
+    notifyActivityInBackground({
+      eventType: 'pago',
+      title: `Inicio de pago en línea (${reference})`,
+      summary: `Un usuario abrió el Botón de Pagos Bold para cancelar la factura ${reference}.`,
+      details: [
+        ...(rawCedula ? [{ label: 'Cédula / Documento', value: rawCedula }] : []),
+        { label: 'Referencia', value: reference },
+        { label: 'Concepto', value: sessionPayload.concept },
+        { label: 'Valor', value: sessionPayload.amountDisplay || `$${amountCop.toLocaleString('es-CO')} COP` },
+        { label: 'Orden Bold', value: orderId },
+      ],
+      pagePath: '/tramites.html',
+      dedupeKey: `bold-checkout:${orderId}`,
+    });
+
     res.status(201).json({
       apiKey: boldApiKey,
       orderId,
@@ -2566,6 +2645,21 @@ async function startServer() {
       }
       await recordBoldSessionInSupabase(linkSessionPayload);
 
+      notifyActivityInBackground({
+        eventType: 'pago',
+        title: `Enlace de pago generado (${reference})`,
+        summary: `Se generó un enlace de pago en Bold para la referencia ${reference}.`,
+        details: [
+          ...(rawCedula ? [{ label: 'Cédula / Documento', value: rawCedula }] : []),
+          { label: 'Referencia', value: reference },
+          { label: 'Concepto', value: linkSessionPayload.concept },
+          { label: 'Valor', value: linkSessionPayload.amountDisplay || `$${amountCop.toLocaleString('es-CO')} COP` },
+          { label: 'ID Link Bold', value: paymentLinkId },
+        ],
+        pagePath: '/tramites.html',
+        dedupeKey: `bold-link:${paymentLinkId}`,
+      });
+
       res.status(201).json({
         paymentLinkId,
         url: checkoutUrl,
@@ -2710,6 +2804,20 @@ async function startServer() {
       }
     }
     await recordBoldSessionInSupabase(donationSessionPayload);
+
+    notifyActivityInBackground({
+      eventType: 'donacion',
+      title: `Inicio de donación (${donationSessionPayload.amountDisplay})`,
+      summary: `Un visitante inició una donación voluntaria en línea a través de Bold.`,
+      details: [
+        ...(donorName ? [{ label: 'Donante', value: donorName }] : []),
+        { label: 'Valor', value: donationSessionPayload.amountDisplay },
+        { label: 'Descripción', value: description },
+        { label: 'Orden Bold', value: orderId },
+      ],
+      pagePath: '/donaciones.html',
+      dedupeKey: `bold-donation:${orderId}`,
+    });
 
     res.status(201).json({
       apiKey: boldApiKey,
@@ -2872,6 +2980,25 @@ async function startServer() {
       } catch (persistErr) {
         console.error('Bold donation-link persistence warning:', persistErr);
       }
+
+      notifyActivityInBackground({
+        eventType: 'donacion',
+        title: `Enlace de donación generado (${
+          amountCop > 0 ? `$${amountCop.toLocaleString('es-CO')} COP` : 'Valor libre'
+        })`,
+        summary: `Se generó un enlace de donación en Bold desde el sitio web.`,
+        details: [
+          ...(donorName ? [{ label: 'Donante', value: donorName }] : []),
+          {
+            label: 'Valor',
+            value: amountCop > 0 ? `$${amountCop.toLocaleString('es-CO')} COP` : 'Valor libre',
+          },
+          { label: 'Descripción', value: description },
+          { label: 'ID Link Bold', value: paymentLinkId },
+        ],
+        pagePath: '/donaciones.html',
+        dedupeKey: `bold-donation-link:${paymentLinkId}`,
+      });
 
       res.status(201).json({
         paymentLinkId,
@@ -5000,6 +5127,127 @@ async function startServer() {
       }
     }
   );
+
+  // RESEND EMAIL NOTIFICATIONS: Non-secret status & rate-limited site activity summary endpoint
+  const ALLOWED_ACTIVITY_TYPES = new Set<ActivityEventType>([
+    'pago',
+    'donacion',
+    'conversacion',
+    'pqrs',
+    'empresa',
+    'curso',
+    'encuesta',
+    'paz_y_salvo',
+    'actividad',
+  ]);
+  const activityNotifyAttempts = new Map<string, { count: number; resetAt: number }>();
+  const MAX_ACTIVITY_NOTIFY_ATTEMPTS = 25;
+  const ACTIVITY_NOTIFY_WINDOW_MS = 10 * 60 * 1000;
+
+  app.get('/api/notifications/status', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ configured: isResendConfigured() });
+  });
+
+  app.get(
+    '/api/admin/notifications/diagnostics',
+    requireAdmin,
+    async (_req: AuthRequest, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      const diag = await getResendDiagnostics();
+      res.json(diag);
+    }
+  );
+
+  app.post(
+    '/api/admin/notifications/test',
+    requireAdmin,
+    async (_req: AuthRequest, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      const result = await sendActivitySummaryEmail({
+        eventType: 'actividad',
+        title: `Prueba de conexión Resend (${new Date().toISOString().slice(11, 19)})`,
+        summary: 'Verificación directa de entrega desde el servidor de la Fundación ULEP.',
+        details: [{ label: 'Origen', value: 'Prueba administrativa de Resend' }],
+        pagePath: '/',
+      });
+      res.status(result.sent ? 200 : 502).json(result);
+    }
+  );
+
+  app.post('/api/notifications/activity', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const clientIp = extractClientIp(req);
+    const now = Date.now();
+    if (activityNotifyAttempts.size > 500) {
+      for (const [ipKey, entry] of activityNotifyAttempts.entries()) {
+        if (entry.resetAt <= now) activityNotifyAttempts.delete(ipKey);
+      }
+    }
+    const bucket = activityNotifyAttempts.get(clientIp);
+    if (!bucket || bucket.resetAt <= now) {
+      activityNotifyAttempts.set(clientIp, {
+        count: 1,
+        resetAt: now + ACTIVITY_NOTIFY_WINDOW_MS,
+      });
+    } else if (bucket.count >= MAX_ACTIVITY_NOTIFY_ATTEMPTS) {
+      res.status(429).json({ error: 'Límite temporal de notificaciones alcanzado.' });
+      return;
+    } else {
+      bucket.count += 1;
+    }
+
+    const rawType = typeof req.body?.eventType === 'string' ? req.body.eventType.trim() : '';
+    const eventType: ActivityEventType = ALLOWED_ACTIVITY_TYPES.has(rawType as ActivityEventType)
+      ? (rawType as ActivityEventType)
+      : 'actividad';
+
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 160) : '';
+    const summary =
+      typeof req.body?.summary === 'string' ? req.body.summary.trim().slice(0, 800) : '';
+    if (!title || !summary) {
+      res.status(400).json({ error: 'Se requiere título y resumen de la actividad.' });
+      return;
+    }
+
+    const rawDetails: unknown[] = Array.isArray(req.body?.details) ? req.body.details : [];
+    const details = rawDetails
+      .slice(0, 12)
+      .filter(
+        (item: unknown): item is { label: string; value: string } =>
+          Boolean(
+            item &&
+              typeof item === 'object' &&
+              typeof (item as { label?: unknown }).label === 'string' &&
+              typeof (item as { value?: unknown }).value === 'string'
+          )
+      )
+      .map((item: { label: string; value: string }) => ({
+        label: item.label.trim().slice(0, 60),
+        value: item.value.trim().slice(0, 500),
+      }))
+      .filter((item: { label: string; value: string }) => item.label && item.value);
+
+    const pagePath =
+      typeof req.body?.pagePath === 'string' ? req.body.pagePath.trim().slice(0, 160) : '';
+    const replyTo =
+      typeof req.body?.replyTo === 'string' ? req.body.replyTo.trim().slice(0, 160) : undefined;
+
+    const result = await sendActivitySummaryEmail({
+      eventType,
+      title,
+      summary,
+      details,
+      pagePath,
+      replyTo,
+    });
+
+    res.status(202).json({
+      ok: true,
+      sent: result.sent,
+      skipped: Boolean(result.skipped),
+    });
+  });
 
   // Modo Empresa live chat, line/WhatsApp toggle, conversation flow builder & RBAC API
   app.use(createEmpresaChatRouter());

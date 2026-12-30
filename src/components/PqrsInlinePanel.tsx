@@ -13,6 +13,7 @@ import { withBase } from '../security/paths';
 import { isValidEmail, isValidPhone } from '../security/security';
 import { createPqrsSubmissionInFirestore } from '../security/firestoreForms';
 import { getOrgData, getPqrsData } from '../security/vault';
+import { notifySiteActivity } from '../lib/activityNotifier';
 
 export default function PqrsInlinePanel() {
   const org = getOrgData();
@@ -89,6 +90,26 @@ export default function PqrsInlinePanel() {
         message: message.trim(),
       };
       const result = await createPqrsSubmissionInFirestore(payload);
+      notifySiteActivity({
+        eventType: 'pqrs',
+        title: `Nueva ${savedType} radicada (${result.radicado})`,
+        summary: `${savedName} radicó una solicitud de tipo ${savedType} desde Trámites en el área de ${area}.`,
+        details: [
+          { label: 'Radicado', value: result.radicado },
+          { label: 'Tipo', value: savedType },
+          { label: 'Área', value: area },
+          { label: 'Solicitante', value: savedName },
+          ...(payload.documentNumber
+            ? [{ label: 'Documento', value: payload.documentNumber }]
+            : []),
+          { label: 'Correo', value: savedEmail },
+          { label: 'Teléfono', value: payload.phone },
+          ...(payload.subject ? [{ label: 'Asunto', value: payload.subject }] : []),
+          { label: 'Mensaje', value: payload.message },
+        ],
+        pagePath: '/tramites.html#pqrs',
+        replyTo: savedEmail,
+      });
       setSubmittedRecord({
         radicado: result.radicado,
         pqrsType: savedType,

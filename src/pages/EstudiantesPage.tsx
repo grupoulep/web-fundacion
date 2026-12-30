@@ -10,6 +10,7 @@ import SiteLayout from '../components/SiteLayout';
 import { withBase } from '../security/paths';
 import { isValidEmail, isValidPhone, sanitizeFormAction } from '../security/security';
 import { getCoursesData, getMediaData, getOrgData } from '../security/vault';
+import { notifySiteActivity } from '../lib/activityNotifier';
 
 interface CourseItem {
   id: string;
@@ -252,6 +253,20 @@ export default function EstudiantesPage() {
     }
 
     setEnrollError('');
+    notifySiteActivity({
+      eventType: 'curso',
+      title: `Nueva inscripción al curso: ${enrollingCourse.name}`,
+      summary: `${studentName.trim()} envió su preinscripción al curso "${enrollingCourse.name}".`,
+      details: [
+        { label: 'Curso', value: enrollingCourse.name },
+        { label: 'Categoría', value: enrollingCourse.category },
+        { label: 'Estudiante', value: studentName.trim() },
+        { label: 'Correo', value: studentEmail.trim() },
+        { label: 'Teléfono', value: studentPhone.trim() },
+      ],
+      pagePath: '/estudiantes.html',
+      replyTo: studentEmail.trim(),
+    });
     window.setTimeout(() => {
       setEnrollSuccess(true);
     }, 300);

@@ -36,6 +36,10 @@ import type {
   EmpresaOperatorProfile,
   EmpresaPermissions,
 } from '../types/empresaChat.ts';
+import {
+  notifyActivityInBackground,
+  shouldNotifyChatFollowup,
+} from './resendNotifier.ts';
 
 const SESSION_ID_REGEX = /^chat_[A-Za-z0-9_-]{18,64}$/;
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
@@ -453,6 +457,22 @@ export function createEmpresaChatRouter() {
       });
 
       broadcastChatEvent('session_created', created.session.sessionId, created);
+
+      notifyActivityInBackground({
+        eventType: 'conversacion',
+        title: `Nueva conversación en el chat: ${visitorName}`,
+        summary: `${visitorName} inició una conversación en línea sobre "${topic}".`,
+        details: [
+          { label: 'Visitante', value: visitorName },
+          { label: 'Tema', value: topic },
+          { label: 'Primer mensaje', value: firstMessage },
+          ...(flowSummary ? [{ label: 'Resumen del recorrido / respuestas', value: flowSummary }] : []),
+          { label: 'ID de sesión', value: created.session.sessionId },
+        ],
+        pagePath: '/chat-en-linea',
+        dedupeKey: `chat-session:${created.session.sessionId}`,
+      });
+
       res.status(201).json(created);
     } catch (error) {
       console.error('Failed to create public chat session:', error);
@@ -509,6 +529,23 @@ export function createEmpresaChatRouter() {
           return;
         }
         broadcastChatEvent('message_created', sessionId, result);
+
+        if (shouldNotifyChatFollowup(sessionId)) {
+          const senderLabel = visitorName || result.session?.visitorName || 'Visitante';
+          notifyActivityInBackground({
+            eventType: 'conversacion',
+            title: `Nuevo mensaje en conversación de ${senderLabel}`,
+            summary: `${senderLabel} envió un nuevo mensaje en el chat en vivo de la página.`,
+            details: [
+              { label: 'Visitante', value: senderLabel },
+              ...(result.session?.topic ? [{ label: 'Tema', value: result.session.topic }] : []),
+              { label: 'Mensaje', value: text },
+              { label: 'ID de sesión', value: sessionId },
+            ],
+            pagePath: '/chat-en-linea',
+          });
+        }
+
         res.status(201).json(result);
       } catch (error) {
         console.error('Failed to append visitor chat message:', error);
